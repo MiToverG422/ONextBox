@@ -233,7 +233,6 @@ private fun PageIndicatorTapRow() {
     val options = listOf(
         LauncherIndicatorTap.BREENO to stringResource(R.string.page_indicator_tap_breeno),
         LauncherIndicatorTap.GOOGLE_SEARCH to stringResource(R.string.page_indicator_tap_google_search),
-        LauncherIndicatorTap.GOOGLE_ASSISTANT to stringResource(R.string.page_indicator_tap_google_assistant),
     )
     OptionDropdownRow(
         title = stringResource(R.string.page_indicator_tap_title),
