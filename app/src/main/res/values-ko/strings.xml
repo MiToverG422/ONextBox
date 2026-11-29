@@ -2452,5 +2452,4 @@
     <string name="page_indicator_tap_summary">홈 화면 페이지 표시기를 탭했을 때 실행할 앱입니다. 런처의 페이지 표시기 설정에서 Breeno 스위치를 켜 두어야 합니다</string>
     <string name="page_indicator_tap_breeno">Breeno</string>
     <string name="page_indicator_tap_google_search">Google 검색</string>
-    <string name="page_indicator_tap_google_assistant">Google 어시스턴트 / Gemini</string>
 </resources>
