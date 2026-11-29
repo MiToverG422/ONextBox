@@ -2445,4 +2445,10 @@
     <string name="wallet_swipe_shortcuts_summary">Ẩn hàng lối tắt dịch vụ bên dưới thẻ trên màn hình quẹt thẻ</string>
     <string name="theme_store_night_title">Giữ chủ đề đang dùng ở chế độ tối</string>
     <string name="theme_store_night_summary">Các ứng dụng trong phạm vi mô-đun sẽ dùng biểu tượng và tài nguyên của chủ đề đã chọn. Hãy mở lại ứng dụng sau khi thay đổi.</string>
+    <string name="launcher_group_page_indicator">Chỉ báo trang</string>
+    <string name="page_indicator_tap_title">Chạm vào chỉ báo trang</string>
+    <string name="page_indicator_tap_summary">Ứng dụng được mở khi chạm vào chỉ báo trang màn hình chính. Giữ công tắc Breeno gốc luôn bật trong cài đặt Chỉ báo trang</string>
+    <string name="page_indicator_tap_breeno">Breeno</string>
+    <string name="page_indicator_tap_google_search">Google Tìm kiếm</string>
+    <string name="page_indicator_tap_google_assistant">Trợ lý Google / Gemini</string>
 </resources>
