@@ -17,6 +17,7 @@ import androidx.compose.ui.res.stringResource
 import com.mi.onextbox.R
 import com.mi.onextbox.lsp.LspConfig
 import com.mi.onextbox.lsp.LauncherSearchWidth
+import com.mi.onextbox.lsp.LauncherIndicatorTap
 import com.mi.onextbox.lsp.FeatureSliderRules
 import com.mi.onextbox.ui.common.AssistantScreenOption
 import com.mi.onextbox.ui.settings.SettingsDivider
@@ -152,6 +153,9 @@ internal fun DesktopFeaturesPage(
         }
     }
 
+        SettingsSection(title = stringResource(R.string.launcher_group_page_indicator))
+        SettingsGroup { PageIndicatorTapRow() }
+
         SettingsSection(title = stringResource(R.string.launcher_group_dock))
         SettingsGroup { LauncherDockRows() }
 
@@ -218,6 +222,31 @@ private fun LauncherSearchWidthRow(key: String, title: Int, above: Boolean, belo
         onReset = { save(LauncherSearchWidth.DEFAULT) },
         hasDividerAbove = above,
         hasDividerBelow = below,
+    )
+}
+
+@Composable
+private fun PageIndicatorTapRow() {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var target by rememberSaveable { mutableStateOf(LauncherIndicatorTap.read(context)) }
+    val options = listOf(
+        LauncherIndicatorTap.BREENO to stringResource(R.string.page_indicator_tap_breeno),
+        LauncherIndicatorTap.GOOGLE_SEARCH to stringResource(R.string.page_indicator_tap_google_search),
+        LauncherIndicatorTap.GOOGLE_ASSISTANT to stringResource(R.string.page_indicator_tap_google_assistant),
+    )
+    OptionDropdownRow(
+        title = stringResource(R.string.page_indicator_tap_title),
+        summary = stringResource(R.string.page_indicator_tap_summary),
+        selectedLabel = options.firstOrNull { it.first == target }?.second ?: options.first().second,
+        options = options,
+        selectedValue = target,
+        onValueChange = { value ->
+            target = value
+            scope.launch { withContext(Dispatchers.IO) { LauncherIndicatorTap.save(context, value) } }
+        },
+        hasDividerAbove = false,
+        hasDividerBelow = false,
     )
 }
 
