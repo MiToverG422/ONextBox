@@ -23,7 +23,8 @@ internal object LauncherFreeFolder {
     private const val TAG = "LauncherFreeFolder"
     private val SPANS = arrayOf(
         intArrayOf(1, 1), intArrayOf(1, 2), intArrayOf(2, 1), intArrayOf(2, 2),
-        intArrayOf(3, 1), intArrayOf(4, 1), intArrayOf(3, 2),
+        intArrayOf(3, 1), intArrayOf(4, 1), intArrayOf(2, 3), intArrayOf(3, 2),
+        intArrayOf(4, 2), intArrayOf(3, 3), intArrayOf(4, 3), intArrayOf(2, 4), intArrayOf(4, 4),
     )
     private val INT = Int::class.javaPrimitiveType!!
     private val FLOAT = Float::class.javaPrimitiveType!!
@@ -175,7 +176,7 @@ internal object LauncherFreeFolder {
         throw NoSuchMethodException(name)
     }
 
-    private fun relayoutPreview(rule: Any) {
+    private fun relayoutPreview(rule: Any, ctx: Any?) {
         val type = rule.javaClass
         val info = field(type, "mInfo").get(rule) ?: return
         if (call(info, "hasExtendedGrids") != true) return
@@ -193,7 +194,14 @@ internal object LauncherFreeFolder {
         val edge = 0.07f * minOf(availX, availY)
         val cell = minOf((availX - 2f * edge) / cols, (availY - 2f * edge) / rows)
         if (cell <= 0f) return
-        val size = cell * 0.8f
+        // Match the stock 2×2 folder preview icon size (shrink only if the slot is too small).
+        val base = runCatching {
+            val cw = field(cfg.javaClass, "mCellWidth").getInt(cfg)
+            val ch = field(cfg.javaClass, "mCellHeight").getInt(cfg)
+            cfg.javaClass.getDeclaredMethod("getPreviewIconSize", android.content.Context::class.java,
+                INT, INT, INT, INT, BOOL, BOOL).open().invoke(cfg, ctx, cw, ch, 2, 2, false, true) as Float
+        }.getOrDefault(0f)
+        val size = if (base > 0f) minOf(base, cell * 0.85f) else cell * 0.8f
         val gap = (cell - size) / 2f
         val bubble = call(cfg, "getBubbleIconSize") as Int
         val stackPad = call(cfg, "getMStackedIconPadding") as Int
@@ -250,7 +258,7 @@ internal object LauncherFreeFolder {
         ModernHookRegistry.installFast("$TAG:layout", init) { chain ->
             val result = chain.proceed()
             if (enabled()) {
-                runCatching { relayoutPreview(chain.thisObject ?: return@runCatching) }
+                runCatching { relayoutPreview(chain.thisObject ?: return@runCatching, chain.getArg(0)) }
                     .onFailure { HookLog.w(TAG, "Folder preview relayout failed", it) }
             }
             result
