@@ -2452,5 +2452,4 @@
     <string name="page_indicator_tap_summary">ホーム画面のページインジケーターをタップしたときに開くアプリ。ページインジケーター設定で標準の Breeno スイッチをオンのままにしてください</string>
     <string name="page_indicator_tap_breeno">Breeno</string>
     <string name="page_indicator_tap_google_search">Google 検索</string>
-    <string name="page_indicator_tap_google_assistant">Google アシスタント / Gemini</string>
 </resources>
