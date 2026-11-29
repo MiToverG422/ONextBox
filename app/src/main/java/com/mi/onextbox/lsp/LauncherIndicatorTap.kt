@@ -14,14 +14,11 @@ internal object LauncherIndicatorTap {
     const val KEY = "launcher_page_indicator_tap_target"
     const val BREENO = 0
     const val GOOGLE_SEARCH = 1
-    const val GOOGLE_ASSISTANT = 2
-    val values = listOf(BREENO, GOOGLE_SEARCH, GOOGLE_ASSISTANT)
+    val values = listOf(BREENO, GOOGLE_SEARCH)
 
     private const val TAG = "ONextBox-Launcher"
     private const val ENTRY = "com.android.launcher3.search.IndicatorEntry"
     private const val GOOGLE_APP = "com.google.android.googlequicksearchbox"
-    private const val GOOGLE_ASSISTANT_APP = "com.google.android.apps.googleassistant"
-    private const val GOOGLE_GEMINI_APP = "com.google.android.apps.bard"
 
     fun read(context: Context): Int =
         LspPreferenceStore.prefs(context).getInt(KEY, BREENO).takeIf { it in values } ?: BREENO
