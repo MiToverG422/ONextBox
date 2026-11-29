@@ -57,6 +57,10 @@ object LauncherHooker {
                     (saved as? Array<*>)?.filterIsInstance<View>()?.forEach(::keepCardLabelHidden)
                 }
             })
+        if (classLoader != null) {
+            runCatching { LauncherIndicatorTap.install(classLoader) }
+                .onFailure { HookLog.w(TAG, "Page indicator tap target unavailable", it) }
+        }
         val hideWidgetLabels = LspConfig.isLauncherHideWidgetLabelsEnabledXposed()
         val searchBarMode = LspConfig.getLauncherSearchBarModeXposed()
         if (!hideWidgetLabels && searchBarMode == LspConfig.LAUNCHER_SEARCH_BAR_MODE_OFF) return
