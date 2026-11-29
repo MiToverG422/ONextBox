@@ -2447,4 +2447,10 @@
     <string name="wallet_swipe_shortcuts_summary">タッチ画面でカードの下に並ぶサービスへのショートカットを隠します</string>
     <string name="theme_store_night_title">ダークモードでも適用したテーマを使う</string>
     <string name="theme_store_night_summary">対象アプリで適用済みテーマのアイコンなどを読み込みます。変更後は対象アプリを開き直してください</string>
+    <string name="launcher_group_page_indicator">ページインジケーター</string>
+    <string name="page_indicator_tap_title">ページインジケーターのタップ</string>
+    <string name="page_indicator_tap_summary">ホーム画面のページインジケーターをタップしたときに開くアプリ。ページインジケーター設定で標準の Breeno スイッチをオンのままにしてください</string>
+    <string name="page_indicator_tap_breeno">Breeno</string>
+    <string name="page_indicator_tap_google_search">Google 検索</string>
+    <string name="page_indicator_tap_google_assistant">Google アシスタント / Gemini</string>
 </resources>
