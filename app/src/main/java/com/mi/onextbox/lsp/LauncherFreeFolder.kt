@@ -116,6 +116,7 @@ internal object LauncherFreeFolder {
             apply.invoke(mgr, x, y, target[0], target[1])
             animate.invoke(mgr, target[0], target[1], 0f, 0f, false)
             applied[host] = target.copyOf()
+            refreshPreview(item as View)
             null
         }
         runCatching {
@@ -124,6 +125,19 @@ internal object LauncherFreeFolder {
                 chain.proceed()
             }
         }
+    }
+
+    /** Recompute the folder preview after a span change: right away and once the resize animation settles. */
+    private fun refreshPreview(icon: View) {
+        val refresh = Runnable {
+            runCatching {
+                val manager = icon.javaClass.getMethod("getPreviewItemManager").invoke(icon)
+                manager?.javaClass?.getMethod("forceRecomputePreviewDrawingParams")?.invoke(manager)
+                icon.invalidate()
+            }.onFailure { HookLog.w(TAG, "Folder preview refresh failed", it) }
+        }
+        icon.post(refresh)
+        icon.postDelayed(refresh, 450)
     }
 
     private fun nearest(wantX: Int, wantY: Int, maxX: Int, maxY: Int): IntArray? =
@@ -162,6 +176,39 @@ internal object LauncherFreeFolder {
                 val sy = chain.getArg(1) as Int
                 val value = if (column) previewColumns(sx, sy) else previewRows(sx, sy)
                 if (value > 0) value else result
+            }
+        }
+
+        // Stock padding assumes a wide folder has a single row, so 3×2 rows would overlap.
+        // For the new multi-row sizes, centre square slots for the widened columns × rows instead.
+        val padding = sizeConfig.getDeclaredMethod("getContentPadding", android.content.Context::class.java,
+            INT, INT, INT, INT, BOOL, BOOL)
+        val bgHorizontal = sizeConfig.getDeclaredMethod("getBgHorizontalBySpan", android.content.Context::class.java, INT, INT).open()
+        val bgTop = sizeConfig.getDeclaredMethod("getBgPaddingTopBySpan", android.content.Context::class.java, INT, INT).open()
+        val bgBottom = sizeConfig.getDeclaredMethod("getBgPaddingBottomBySpan", android.content.Context::class.java, INT, INT).open()
+        ModernHookRegistry.installFast("$TAG:padding", padding) { chain ->
+            val result = chain.proceed()
+            if (!enabled() || chain.getArg(5) == true) return@installFast result
+            val cellW = chain.getArg(1) as Int
+            val cellH = chain.getArg(2) as Int
+            val sx = chain.getArg(3) as Int
+            val sy = chain.getArg(4) as Int
+            val cols = previewColumns(sx, sy)
+            val rows = previewRows(sx, sy)
+            if (cols <= 0 || rows <= 1 || sx == sy || result == null) return@installFast result
+            runCatching {
+                val pad = (result.javaClass.getMethod("c").invoke(result) as Number).toInt()
+                val ctx = chain.getArg(0)
+                val cfg = chain.thisObject
+                val w = cellW * sx - 2f * (bgHorizontal.invoke(cfg, ctx, cellW, sx) as Int)
+                val h = cellH * sy - (bgTop.invoke(cfg, ctx, cellW, cellH) as Int) - (bgBottom.invoke(cfg, ctx, cellW, cellH) as Int).toFloat()
+                val slot = minOf((w - 2f * pad) / cols, (h - 2f * pad) / rows)
+                if (slot <= 0f) return@installFast result
+                result.javaClass.getConstructor(Any::class.java, Any::class.java)
+                    .newInstance(Math.round((w - cols * slot) / 2f), Math.round((h - rows * slot) / 2f))
+            }.getOrElse {
+                HookLog.w(TAG, "Folder padding override failed", it)
+                result
             }
         }
 
