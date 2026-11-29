@@ -33,6 +33,8 @@ internal object LauncherFreeFolder {
     private val dragStart = WeakHashMap<Any, IntArray>()
     /** Span we applied last, per resize frame (the manager's CellAndSpan keeps the original). */
     private val applied = WeakHashMap<Any, IntArray>()
+    /** Frames whose folder changed span during the current drag. */
+    private val changed = WeakHashMap<Any, Boolean>()
 
     fun hook(loader: ClassLoader) {
         runCatching { hookResize(loader) }.onFailure { HookLog.w(TAG, "Free folder resize unavailable", it) }
@@ -91,6 +93,9 @@ internal object LauncherFreeFolder {
             if (dx == 0 && dy == 0) {
                 // Called once more with (0,0) on release: keep the size, next drag starts from here.
                 dragStart.remove(host)
+                // Stock only rebuilds the preview when the folder type changes (e.g. 1×1 → wide → big),
+                // so 2×1 → 3×1 → 4×1 kept the old 3-slot layout. Rebuild once the resize animation settles.
+                if (changed.remove(host) != null) rebuildPreviewLater(item as View)
                 return@installFast null
             }
             val x = cellX.getInt(cs)
@@ -116,27 +121,25 @@ internal object LauncherFreeFolder {
             apply.invoke(mgr, x, y, target[0], target[1])
             animate.invoke(mgr, target[0], target[1], 0f, 0f, false)
             applied[host] = target.copyOf()
+            changed[host] = true
             null
         }
         runCatching {
             ModernHookRegistry.installFast("$TAG:attach", frame.getDeclaredMethod("onAttachedToWindow")) { chain ->
-                chain.thisObject?.let { dragStart.remove(it); applied.remove(it) }
+                chain.thisObject?.let { dragStart.remove(it); applied.remove(it); changed.remove(it) }
                 chain.proceed()
             }
         }
     }
 
-    /** Recompute the folder preview after a span change: right away and once the resize animation settles. */
-    private fun refreshPreview(icon: View) {
-        val refresh = Runnable {
+    /** Run the stock size-change handler once the resize animation has settled (touching it mid-animation hides icons). */
+    private fun rebuildPreviewLater(icon: View) {
+        icon.postDelayed({
             runCatching {
-                val manager = icon.javaClass.getMethod("getPreviewItemManager").invoke(icon)
-                manager?.javaClass?.getMethod("forceRecomputePreviewDrawingParams")?.invoke(manager)
+                icon.javaClass.getMethod("onItemSizeChanged").invoke(icon)
                 icon.invalidate()
-            }.onFailure { HookLog.w(TAG, "Folder preview refresh failed", it) }
-        }
-        icon.post(refresh)
-        icon.postDelayed(refresh, 450)
+            }.onFailure { HookLog.w(TAG, "Folder preview rebuild failed", it) }
+        }, 600)
     }
 
     private fun nearest(wantX: Int, wantY: Int, maxX: Int, maxY: Int): IntArray? =
