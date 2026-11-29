@@ -2450,5 +2450,4 @@
     <string name="page_indicator_tap_summary">點擊主畫面頁面指示器時開啟的應用程式。請在「頁面指示器」設定中保持原生 Breeno 開關開啟</string>
     <string name="page_indicator_tap_breeno">Breeno</string>
     <string name="page_indicator_tap_google_search">Google 搜尋</string>
-    <string name="page_indicator_tap_google_assistant">Google 助理 / Gemini</string>
 </resources>
