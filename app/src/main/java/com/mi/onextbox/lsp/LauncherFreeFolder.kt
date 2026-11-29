@@ -176,7 +176,7 @@ internal object LauncherFreeFolder {
         throw NoSuchMethodException(name)
     }
 
-    private fun relayoutPreview(rule: Any, ctx: Any?) {
+    private fun relayoutPreview(rule: Any) {
         val type = rule.javaClass
         val info = field(type, "mInfo").get(rule) ?: return
         if (call(info, "hasExtendedGrids") != true) return
@@ -191,18 +191,12 @@ internal object LauncherFreeFolder {
         val availY = field(type, "mAvailableSpaceY").getInt(rule).toFloat()
         if (availX <= 0f || availY <= 0f) return
 
-        val edge = 0.07f * minOf(availX, availY)
-        val cell = minOf((availX - 2f * edge) / cols, (availY - 2f * edge) / rows)
-        if (cell <= 0f) return
-        // Match the stock 2×2 folder preview icon size (shrink only if the slot is too small).
-        val base = runCatching {
-            val cw = field(cfg.javaClass, "mCellWidth").getInt(cfg)
-            val ch = field(cfg.javaClass, "mCellHeight").getInt(cfg)
-            cfg.javaClass.getDeclaredMethod("getPreviewIconSize", android.content.Context::class.java,
-                INT, INT, INT, INT, BOOL, BOOL).open().invoke(cfg, ctx, cw, ch, 2, 2, false, true) as Float
-        }.getOrDefault(0f)
-        val size = if (base > 0f) minOf(base, cell * 0.85f) else cell * 0.8f
-        val gap = (cell - size) / 2f
+        // Split each folder size evenly in both directions so the grid fills the folder; size icons per slot.
+        val edge = 0.05f * minOf(availX, availY)
+        val pitchX = (availX - 2f * edge) / cols
+        val pitchY = (availY - 2f * edge) / rows
+        if (pitchX <= 0f || pitchY <= 0f) return
+        val size = minOf(pitchX, pitchY) * 0.8f
         val bubble = call(cfg, "getBubbleIconSize") as Int
         val stackPad = call(cfg, "getMStackedIconPadding") as Int
         val wsIcon = call(cfg, "getMWorkspaceIconSize") as Int
@@ -210,10 +204,10 @@ internal object LauncherFreeFolder {
         fun set(name: String, v: Float) = field(type, name).setFloat(rule, v)
         set("mBaselineIconSize", size)
         set("mBaselineIconScale", scale)
-        set("mPreviewPaddingX", (availX - cols * cell) / 2f)
-        set("mPreviewPaddingY", (availY - rows * cell) / 2f)
-        set("mPreviewSubIconGapX", gap)
-        set("mPreviewSubIconGapY", gap)
+        set("mPreviewPaddingX", edge)
+        set("mPreviewPaddingY", edge)
+        set("mPreviewSubIconGapX", (pitchX - size) / 2f)
+        set("mPreviewSubIconGapY", (pitchY - size) / 2f)
         val sub = size / 2f - 2f * stackPad
         val real = sub / scale
         set("mStackedBaselineSubIconSize", sub)
@@ -258,7 +252,7 @@ internal object LauncherFreeFolder {
         ModernHookRegistry.installFast("$TAG:layout", init) { chain ->
             val result = chain.proceed()
             if (enabled()) {
-                runCatching { relayoutPreview(chain.thisObject ?: return@runCatching, chain.getArg(0)) }
+                runCatching { relayoutPreview(chain.thisObject ?: return@runCatching) }
                     .onFailure { HookLog.w(TAG, "Folder preview relayout failed", it) }
             }
             result
