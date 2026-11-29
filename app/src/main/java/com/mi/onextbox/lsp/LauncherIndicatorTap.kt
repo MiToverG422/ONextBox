@@ -51,16 +51,6 @@ internal object LauncherIndicatorTap {
                 Intent(Intent.ACTION_WEB_SEARCH).setPackage(GOOGLE_APP),
                 pm.getLaunchIntentForPackage(GOOGLE_APP),
             )
-            GOOGLE_ASSISTANT -> listOf(
-                // Standalone Google Assistant app (works without system default assistant role).
-                pm.getLaunchIntentForPackage(GOOGLE_ASSISTANT_APP),
-                // Direct voice command entry in Google app (bypasses ColorOS Breeno interception).
-                Intent(Intent.ACTION_VOICE_COMMAND).setPackage(GOOGLE_APP),
-                // Standalone Gemini app if installed.
-                pm.getLaunchIntentForPackage(GOOGLE_GEMINI_APP),
-                // Fallback when Google is registered as the default VoiceInteractionService.
-                Intent(Intent.ACTION_ASSIST).setPackage(GOOGLE_APP),
-            )
             else -> emptyList()
         }
         for (intent in candidates.filterNotNull()) {
