@@ -2501,5 +2501,4 @@
     <string name="page_indicator_tap_summary">点击桌面页面指示器时打开的应用，需在桌面页面指示器设置中保持小布开关开启</string>
     <string name="page_indicator_tap_breeno">小布</string>
     <string name="page_indicator_tap_google_search">Google 搜索</string>
-    <string name="page_indicator_tap_google_assistant">Google 助理 / Gemini</string>
 </resources>
