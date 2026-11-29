@@ -2447,4 +2447,10 @@
     <string name="wallet_swipe_shortcuts_summary">태그 화면의 카드 아래에 있는 서비스 바로가기 줄을 숨깁니다</string>
     <string name="theme_store_night_title">다크 모드에서 적용한 테마 유지</string>
     <string name="theme_store_night_summary">모듈 적용 대상 앱에서 현재 테마의 아이콘 등을 사용합니다. 설정을 바꾼 후 해당 앱을 다시 여세요</string>
+    <string name="launcher_group_page_indicator">페이지 표시기</string>
+    <string name="page_indicator_tap_title">페이지 표시기 탭 동작</string>
+    <string name="page_indicator_tap_summary">홈 화면 페이지 표시기를 탭했을 때 실행할 앱입니다. 런처의 페이지 표시기 설정에서 Breeno 스위치를 켜 두어야 합니다</string>
+    <string name="page_indicator_tap_breeno">Breeno</string>
+    <string name="page_indicator_tap_google_search">Google 검색</string>
+    <string name="page_indicator_tap_google_assistant">Google 어시스턴트 / Gemini</string>
 </resources>
