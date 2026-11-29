@@ -58,6 +58,7 @@ internal object LauncherFeatureItems {
         LauncherFeatureItem(LauncherFeature.BlockFolderIndicatorTouch, R.string.launcher_block_folder_indicator_touch,
             R.string.launcher_block_folder_indicator_touch_summary, parent = LauncherFeature.HideFolderIndicator),
         LauncherFeatureItem(LauncherFeature.UnlimitedFolderInput, R.string.launcher_unlimited_folder_input, R.string.launcher_unlimited_folder_input_summary),
+        LauncherFeatureItem(LauncherFeature.FreeFolder, R.string.launcher_free_folder, R.string.launcher_free_folder_summary),
     )
     val dock = listOf(
         LauncherFeatureItem(LauncherFeature.Dock, R.string.launcher_dock, R.string.launcher_dock_summary),

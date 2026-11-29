@@ -755,6 +755,8 @@
     <string name="launcher_notification_dot_shadow_summary">Восстановить тень под точкой уведомления, которую рисует AOSP</string>
     <string name="launcher_unlimited_folder_input">Убрать ограничение ввода в папках</string>
     <string name="launcher_unlimited_folder_input_summary">Убрать ограничение длины названия папки</string>
+    <string name="launcher_free_folder">Свободная папка</string>
+    <string name="launcher_free_folder_summary">Перетащите правый нижний угол рамки изменения размера папки, чтобы выбрать форму: 1×1, 1×2, 2×1, 2×2, 3×1, 4×1 или 3×2</string>
     <string name="launcher_dock">Включить Dock рабочего стола</string>
     <string name="launcher_dock_corners">Скругление Dock</string>
     <string name="launcher_dock_follow_icon_radius">Как у значков рабочего стола</string>
