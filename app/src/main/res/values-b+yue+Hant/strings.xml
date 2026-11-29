@@ -2445,4 +2445,10 @@
     <string name="wallet_swipe_shortcuts_summary">隱藏拍卡頁卡片下面嘅「更換皮膚」、「更多服務」等捷徑</string>
     <string name="theme_store_night_title">深色模式用返系統主題</string>
     <string name="theme_store_night_summary">作用域內嘅應用喺深色模式會繼續用已套用主題嘅圖示等資源，改完請重新開啟相關應用</string>
+    <string name="launcher_group_page_indicator">頁面指示器</string>
+    <string name="page_indicator_tap_title">點擊頁面指示器</string>
+    <string name="page_indicator_tap_summary">點擊主畫面頁面指示器時開啟的應用程式。請在「頁面指示器」設定中保持原生 Breeno 開關開啟</string>
+    <string name="page_indicator_tap_breeno">Breeno</string>
+    <string name="page_indicator_tap_google_search">Google 搜尋</string>
+    <string name="page_indicator_tap_google_assistant">Google 助理 / Gemini</string>
 </resources>
