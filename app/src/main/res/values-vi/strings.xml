@@ -2450,5 +2450,4 @@
     <string name="page_indicator_tap_summary">Ứng dụng được mở khi chạm vào chỉ báo trang màn hình chính. Giữ công tắc Breeno gốc luôn bật trong cài đặt Chỉ báo trang</string>
     <string name="page_indicator_tap_breeno">Breeno</string>
     <string name="page_indicator_tap_google_search">Google Tìm kiếm</string>
-    <string name="page_indicator_tap_google_assistant">Trợ lý Google / Gemini</string>
 </resources>
