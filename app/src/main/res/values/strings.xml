@@ -2524,4 +2524,10 @@
     <string name="wallet_swipe_shortcuts_summary">Hide the row of services below the card on the swipe screen.</string>
     <string name="theme_store_night_title">Keep the applied theme in dark mode</string>
     <string name="theme_store_night_summary">Load the applied theme’s icons and other resources in scoped apps. Reopen affected apps after changing this setting.</string>
+    <string name="launcher_group_page_indicator">Page indicator</string>
+    <string name="page_indicator_tap_title">Page indicator tap</string>
+    <string name="page_indicator_tap_summary">App opened by tapping the home page indicator. Keep the native Breeno switch on in Page indicator settings</string>
+    <string name="page_indicator_tap_breeno">Breeno</string>
+    <string name="page_indicator_tap_google_search">Google Search</string>
+    <string name="page_indicator_tap_google_assistant">Google Assistant / Gemini</string>
 </resources>
