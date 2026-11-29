@@ -43,18 +43,16 @@ internal object LauncherIndicatorTap {
     }
 
     private fun launch(context: Context, target: Int): Boolean {
-        val pm = context.packageManager
         val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         val candidates = when (target) {
             GOOGLE_SEARCH -> listOf(
                 Intent("android.search.action.GLOBAL_SEARCH").setPackage(GOOGLE_APP),
                 Intent(Intent.ACTION_WEB_SEARCH).setPackage(GOOGLE_APP),
-                pm.getLaunchIntentForPackage(GOOGLE_APP),
+                context.packageManager.getLaunchIntentForPackage(GOOGLE_APP),
             )
             else -> emptyList()
         }
         for (intent in candidates.filterNotNull()) {
-            if (intent.resolveActivity(pm) == null) continue
             val started = runCatching {
                 context.startActivity(intent.addFlags(flags))
             }.onFailure { HookLog.w(TAG, "Indicator target unavailable: ${intent.action}", it) }
