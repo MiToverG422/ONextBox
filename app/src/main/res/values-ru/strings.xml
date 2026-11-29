@@ -2452,4 +2452,10 @@
     <string name="wallet_swipe_shortcuts_summary">Убирать ряд ярлыков сервисов под картой на экране оплаты</string>
     <string name="theme_store_night_title">Сохранять оформление в тёмном режиме</string>
     <string name="theme_store_night_summary">Приложения в области действия модуля будут использовать значки и другие ресурсы выбранной темы. После изменения откройте приложения заново.</string>
+    <string name="launcher_group_page_indicator">Индикатор страниц</string>
+    <string name="page_indicator_tap_title">Нажатие на индикатор страниц</string>
+    <string name="page_indicator_tap_summary">Приложение, открываемое при нажатии на индикатор страниц главного экрана. Оставьте системный переключатель Breeno включённым в настройках индикатора страниц</string>
+    <string name="page_indicator_tap_breeno">Breeno</string>
+    <string name="page_indicator_tap_google_search">Google Поиск</string>
+    <string name="page_indicator_tap_google_assistant">Google Ассистент / Gemini</string>
 </resources>
