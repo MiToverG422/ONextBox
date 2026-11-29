@@ -136,7 +136,7 @@ internal object LauncherFreeFolder {
     private fun rebuildPreviewLater(icon: View) {
         icon.postDelayed({
             runCatching {
-                icon.javaClass.getMethod("onItemSizeChanged").invoke(icon)
+                call(icon, "onItemSizeChanged")
                 icon.invalidate()
             }.onFailure { HookLog.w(TAG, "Folder preview rebuild failed", it) }
         }, 600)
@@ -152,6 +152,67 @@ internal object LauncherFreeFolder {
 
     private fun previewRows(sx: Int, sy: Int): Int =
         if (sx <= 2 && sy <= 2) -1 else if (sy == 1) 1 else (sy * 1.5f).toInt()
+
+    private fun field(type: Class<*>, name: String): java.lang.reflect.Field {
+        var c: Class<*>? = type
+        while (c != null) {
+            val k: Class<*> = c
+            val f = k.declaredFields.firstOrNull { it.name == name }
+            if (f != null) return f.open()
+            c = k.superclass
+        }
+        throw NoSuchFieldException(name)
+    }
+
+    private fun call(target: Any, name: String): Any? {
+        var c: Class<*>? = target.javaClass
+        while (c != null) {
+            val k: Class<*> = c
+            val m = k.declaredMethods.firstOrNull { it.name == name && it.parameterTypes.isEmpty() }
+            if (m != null) return m.open().invoke(target)
+            c = k.superclass
+        }
+        throw NoSuchMethodException(name)
+    }
+
+    private fun relayoutPreview(rule: Any) {
+        val type = rule.javaClass
+        val info = field(type, "mInfo").get(rule) ?: return
+        if (call(info, "hasExtendedGrids") != true) return
+        val sx = call(info, "getSpanX") as Int
+        val sy = call(info, "getSpanY") as Int
+        if (previewColumns(sx, sy) <= 0) return
+        val cols = call(info, "getPreviewColumn") as Int
+        val rows = call(info, "getPreviewRow") as Int
+        if (cols <= 0 || rows <= 0) return
+        val cfg = field(type, "mSizeConfig").get(rule) ?: return
+        val availX = field(type, "mAvailableSpaceX").getInt(rule).toFloat()
+        val availY = field(type, "mAvailableSpaceY").getInt(rule).toFloat()
+        if (availX <= 0f || availY <= 0f) return
+
+        val edge = 0.07f * minOf(availX, availY)
+        val cell = minOf((availX - 2f * edge) / cols, (availY - 2f * edge) / rows)
+        if (cell <= 0f) return
+        val size = cell * 0.8f
+        val gap = (cell - size) / 2f
+        val bubble = call(cfg, "getBubbleIconSize") as Int
+        val stackPad = call(cfg, "getMStackedIconPadding") as Int
+        val wsIcon = call(cfg, "getMWorkspaceIconSize") as Int
+        val scale = if (bubble > 0) size / bubble else 1f
+        fun set(name: String, v: Float) = field(type, name).setFloat(rule, v)
+        set("mBaselineIconSize", size)
+        set("mBaselineIconScale", scale)
+        set("mPreviewPaddingX", (availX - cols * cell) / 2f)
+        set("mPreviewPaddingY", (availY - rows * cell) / 2f)
+        set("mPreviewSubIconGapX", gap)
+        set("mPreviewSubIconGapY", gap)
+        val sub = size / 2f - 2f * stackPad
+        val real = sub / scale
+        set("mStackedBaselineSubIconSize", sub)
+        set("mStackedBaselineSubIconRealSize", real)
+        if (wsIcon > 0) set("mStackedBaselineSubIconScale", real / wsIcon)
+        set("mStackedPreviewSubIconGap", (bubble - real * 2f) / 4f)
+    }
 
     private fun hookPreviewGrid(loader: ClassLoader) {
         val folderInfo = loader.loadClass("com.android.launcher3.model.data.FolderInfo")
@@ -181,37 +242,18 @@ internal object LauncherFreeFolder {
             }
         }
 
-        // Stock padding assumes a wide folder has a single row, so 3×2 rows would overlap.
-        // For the new multi-row sizes, centre square slots for the widened columns × rows instead.
-        val padding = sizeConfig.getDeclaredMethod("getContentPadding", android.content.Context::class.java,
-            INT, INT, INT, INT, BOOL, BOOL)
-        val bgHorizontal = sizeConfig.getDeclaredMethod("getBgHorizontalBySpan", android.content.Context::class.java, INT, INT).open()
-        val bgTop = sizeConfig.getDeclaredMethod("getBgPaddingTopBySpan", android.content.Context::class.java, INT, INT).open()
-        val bgBottom = sizeConfig.getDeclaredMethod("getBgPaddingBottomBySpan", android.content.Context::class.java, INT, INT).open()
-        ModernHookRegistry.installFast("$TAG:padding", padding) { chain ->
+        // Stock icon size / padding assume a wide folder has a single row, so the new sizes either
+        // overlap (3×2) or end up with a non-positive icon size (icons vanish). After the stock
+        // layout rule init, re-centre square slots for the widened columns × rows on new sizes only.
+        val rule = loader.loadClass("com.android.launcher3.folder.OplusClippedFolderIconLayoutRule")
+        val init = rule.declaredMethods.first { it.name == "init" && it.parameterTypes.size == 5 }
+        ModernHookRegistry.installFast("$TAG:layout", init) { chain ->
             val result = chain.proceed()
-            if (!enabled() || chain.getArg(5) == true) return@installFast result
-            val cellW = chain.getArg(1) as Int
-            val cellH = chain.getArg(2) as Int
-            val sx = chain.getArg(3) as Int
-            val sy = chain.getArg(4) as Int
-            val cols = previewColumns(sx, sy)
-            val rows = previewRows(sx, sy)
-            if (cols <= 0 || rows <= 1 || sx == sy || result == null) return@installFast result
-            runCatching {
-                val pad = (result.javaClass.getMethod("c").invoke(result) as Number).toInt()
-                val ctx = chain.getArg(0)
-                val cfg = chain.thisObject
-                val w = cellW * sx - 2f * (bgHorizontal.invoke(cfg, ctx, cellW, sx) as Int)
-                val h = cellH * sy - (bgTop.invoke(cfg, ctx, cellW, cellH) as Int) - (bgBottom.invoke(cfg, ctx, cellW, cellH) as Int).toFloat()
-                val slot = minOf((w - 2f * pad) / cols, (h - 2f * pad) / rows)
-                if (slot <= 0f) return@installFast result
-                result.javaClass.getConstructor(Any::class.java, Any::class.java)
-                    .newInstance(Math.round((w - cols * slot) / 2f), Math.round((h - rows * slot) / 2f))
-            }.getOrElse {
-                HookLog.w(TAG, "Folder padding override failed", it)
-                result
+            if (enabled()) {
+                runCatching { relayoutPreview(chain.thisObject ?: return@runCatching) }
+                    .onFailure { HookLog.w(TAG, "Folder preview relayout failed", it) }
             }
+            result
         }
 
         // The getters are tiny and may be inlined into their callers.
