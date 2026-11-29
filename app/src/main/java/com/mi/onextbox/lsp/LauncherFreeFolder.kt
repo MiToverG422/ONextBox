@@ -116,7 +116,6 @@ internal object LauncherFreeFolder {
             apply.invoke(mgr, x, y, target[0], target[1])
             animate.invoke(mgr, target[0], target[1], 0f, 0f, false)
             applied[host] = target.copyOf()
-            refreshPreview(item as View)
             null
         }
         runCatching {
