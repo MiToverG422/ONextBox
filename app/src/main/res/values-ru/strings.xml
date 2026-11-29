@@ -2457,5 +2457,4 @@
     <string name="page_indicator_tap_summary">Приложение, открываемое при нажатии на индикатор страниц главного экрана. Оставьте системный переключатель Breeno включённым в настройках индикатора страниц</string>
     <string name="page_indicator_tap_breeno">Breeno</string>
     <string name="page_indicator_tap_google_search">Google Поиск</string>
-    <string name="page_indicator_tap_google_assistant">Google Ассистент / Gemini</string>
-</resources>
+    </resources>
