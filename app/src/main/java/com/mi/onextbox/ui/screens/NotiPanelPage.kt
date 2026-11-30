@@ -236,13 +236,39 @@ internal fun NotiPanelPage() {
     }
 
     // ── 블러 ──
+    var sysBlur by remember { mutableStateOf(Prefs.sysBlur(context)) }
+    var panelShot by remember { mutableStateOf(Prefs.panelShot(context) && !sysBlur) }
     SettingsSection(stringResource(R.string.np_sec_blur))
     SettingsGroup {
-        NotiPanelSwitch(R.string.np_sys_blur, R.string.np_sys_blur_sub, Prefs.KEY_SYS_BLUR, Prefs.sysBlur(context),
-            hasDividerBelow = true)
+        // 실시간 블러와 캡처 블러는 둘 중 하나만 (둘 다 끄면 반투명 배경)
+        SettingsToggleRow(
+            title = stringResource(R.string.np_sys_blur),
+            summary = stringResource(R.string.np_sys_blur_sub),
+            checked = sysBlur,
+            onCheckedChange = { c ->
+                sysBlur = c
+                if (c) panelShot = false
+                val edit = prefs.edit().putBoolean(Prefs.KEY_SYS_BLUR, c)
+                if (c) edit.putBoolean(Prefs.KEY_PANEL_SHOT, false)
+                edit.apply()
+            },
+            hasDividerBelow = true,
+        )
         SettingsDivider()
-        NotiPanelSwitch(R.string.np_panel_shot, R.string.np_panel_shot_sub, Prefs.KEY_PANEL_SHOT,
-            Prefs.panelShot(context), hasDividerAbove = true, hasDividerBelow = true)
+        SettingsToggleRow(
+            title = stringResource(R.string.np_panel_shot),
+            summary = stringResource(R.string.np_panel_shot_sub),
+            checked = panelShot,
+            onCheckedChange = { c ->
+                panelShot = c
+                if (c) sysBlur = false
+                val edit = prefs.edit().putBoolean(Prefs.KEY_PANEL_SHOT, c)
+                if (c) edit.putBoolean(Prefs.KEY_SYS_BLUR, false)
+                edit.apply()
+            },
+            hasDividerAbove = true,
+            hasDividerBelow = true,
+        )
         NotiPanelSlider(R.string.np_card_dark, Prefs.KEY_CARD, 0, 100, 0, Prefs.cardDark(context),
             subRes = R.string.np_card_dark_sub) { "$it%" }
         NotiPanelSlider(R.string.np_panel_blur, Prefs.KEY_BLUR, 0, 150, 80, Prefs.blur(context)) { "$it" }
