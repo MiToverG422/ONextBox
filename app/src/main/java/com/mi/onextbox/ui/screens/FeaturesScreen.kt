@@ -718,11 +718,12 @@ internal fun featureRestartPackages(mode: FeaturePageMode): List<String> = when 
     FeaturePageMode.DesktopLayout,
     FeaturePageMode.DesktopRecent,
     FeaturePageMode.DesktopHiddenApps,
-    FeaturePageMode.DesktopIcons,
     FeaturePageMode.DesktopPages,
     FeaturePageMode.DesktopIosMotion -> listOf(
         "com.android.launcher",
     )
+    // All-apps number badges also hook the notification manager, which must restart to pick them up.
+    FeaturePageMode.DesktopIcons -> listOf("com.android.launcher", "com.oplus.notificationmanager")
     FeaturePageMode.SystemUiBackGesture -> listOf("com.android.systemui", "com.android.launcher")
     FeaturePageMode.SystemUiVolume -> listOf("system", "com.android.systemui")
     FeaturePageMode.SystemUi,
