@@ -342,6 +342,7 @@ class OosLspModuleEntry : XposedModule() {
                 com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("LauncherIconLabelSpacingHooker.hook") { LauncherIconLabelSpacingHooker.hook(classLoader) }
                 com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("LauncherNotificationDotColorHooker.hook") { LauncherNotificationDotColorHooker.hook(classLoader) }
                 com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("LauncherNotificationDotShadowHooker.hook") { LauncherNotificationDotShadowHooker.hook(classLoader) }
+                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("LauncherNumberBadgeHooker.hookLauncher") { LauncherNumberBadgeHooker.hookLauncher(classLoader) }
                 com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ExpressCardHooker.hook") { ExpressCardHooker.hook(packageName, classLoader) }
                 com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("SystemUiRedOneHooker.hookLauncherClock") { SystemUiRedOneHooker.hookLauncherClock() }
             }
@@ -472,6 +473,7 @@ class OosLspModuleEntry : XposedModule() {
                 com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("GoogleLensAiHooker.hookGoogleApp") { GoogleLensAiHooker.hookGoogleApp(classLoader) }
             }
             PACKAGE_GOOGLE_MESSAGES -> com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("GoogleMessagesHooker.hook") { GoogleMessagesHooker.hook(classLoader) }
+            "com.oplus.notificationmanager" -> com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("LauncherNumberBadgeHooker.hookNotificationManager") { LauncherNumberBadgeHooker.hookNotificationManager(classLoader) }
             "com.heytap.mcs" -> com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("OppoPushMonitorHooker.hook") { OppoPushMonitorHooker.hook(classLoader) }
             "com.oplus.screenshot" -> {
                 com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("AodScreenshotHooker.hook") { AodScreenshotHooker.hook(classLoader) }

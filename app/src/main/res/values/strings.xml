@@ -820,6 +820,8 @@
     <string name="launcher_colorful_notification_dot_summary">Tint notification dots and number badges with each app icon\'s dominant color</string>
     <string name="launcher_notification_dot_shadow">Notification dot shadow</string>
     <string name="launcher_notification_dot_shadow_summary">Restore the drop shadow under notification dots that AOSP draws</string>
+    <string name="launcher_all_number_badge">Number badges for all apps</string>
+    <string name="launcher_all_number_badge_summary">Apply number badges to every app</string>
     <string name="launcher_unlimited_folder_input">Remove folder input limits</string>
     <string name="launcher_unlimited_folder_input_summary">Remove folder-name length limits</string>
     <string name="launcher_free_folder">Free folder</string>

@@ -643,6 +643,7 @@ object LspConfig {
         HideUpdateDot("launcher_hide_update_dot"),
         ColorfulNotificationDot("launcher_colorful_notification_dot"),
         NotificationDotShadow("launcher_notification_dot_shadow"),
+        AllNumberBadge("launcher_all_number_badge"),
         UnlimitedFolderInput("launcher_unlimited_folder_input"),
         FolderReturnHome("launcher_folder_return_home"),
         HideFolderBackground("launcher_hide_folder_background"),
