@@ -823,7 +823,7 @@
     <string name="launcher_unlimited_folder_input">Remove folder input limits</string>
     <string name="launcher_unlimited_folder_input_summary">Remove folder-name length limits</string>
     <string name="launcher_free_folder">Free folder</string>
-    <string name="launcher_free_folder_summary">Drag the bottom-right handle of a folder\'s resize frame to change its shape: 1×1, 1×2, 2×1, 2×2, 3×1, 4×1 or 3×2</string>
+    <string name="launcher_free_folder_summary">Drag the bottom-right handle of a folder\'s resize frame to change its shape, from 1×1 up to 4×4</string>
     <string name="launcher_dock">Enable desktop Dock</string>
     <string name="launcher_dock_corners">Dock corners</string>
     <string name="launcher_dock_follow_icon_radius">Match home screen icon corners</string>

@@ -36,6 +36,8 @@ internal object LauncherFreeFolder {
     private val applied = WeakHashMap<Any, IntArray>()
     /** Frames whose folder changed span during the current drag. */
     private val changed = WeakHashMap<Any, Boolean>()
+    /** Span chosen with the free folder, per FolderInfo (stock resets it to 1×1/2×2 when the frame closes). */
+    private val desiredSpan = WeakHashMap<Any, IntArray>()
 
     fun hook(loader: ClassLoader) {
         runCatching { hookResize(loader) }.onFailure { HookLog.w(TAG, "Free folder resize unavailable", it) }
@@ -96,7 +98,10 @@ internal object LauncherFreeFolder {
                 dragStart.remove(host)
                 // Stock only rebuilds the preview when the folder type changes (e.g. 1×1 → wide → big),
                 // so 2×1 → 3×1 → 4×1 kept the old 3-slot layout. Rebuild once the resize animation settles.
-                if (changed.remove(host) != null) rebuildPreviewLater(item as View)
+                if (changed.remove(host) != null) {
+                    commitSpan(host, item!!)
+                    rebuildPreviewLater(item as View)
+                }
                 return@installFast null
             }
             val x = cellX.getInt(cs)
@@ -119,11 +124,20 @@ internal object LauncherFreeFolder {
                 val params = item!!.javaClass.getMethod("getParams").invoke(item)
                 params.javaClass.getDeclaredField("k").open().setBoolean(params, true)
             }
+            rememberSpan(item!!, target)
             apply.invoke(mgr, x, y, target[0], target[1])
             animate.invoke(mgr, target[0], target[1], 0f, 0f, false)
             applied[host] = target.copyOf()
             changed[host] = true
             null
+        }
+        // Stock puts the folder back to its own 1×1/2×2 span when the resize ends; keep the free-folder span.
+        val itemInfo = loader.loadClass("com.android.launcher3.model.data.ItemInfo")
+        ModernHookRegistry.installFast("$TAG:keepSpan", itemInfo.getDeclaredMethod("setSpanXY", INT, INT)) { chain ->
+            val want = chain.thisObject?.let { synchronized(desiredSpan) { desiredSpan[it] } }
+            if (!enabled() || want == null) return@installFast chain.proceed()
+            if (chain.getArg(0) == want[0] && chain.getArg(1) == want[1]) return@installFast chain.proceed()
+            chain.proceed(arrayOf(want[0], want[1]))
         }
         runCatching {
             ModernHookRegistry.installFast("$TAG:attach", frame.getDeclaredMethod("onAttachedToWindow")) { chain ->
@@ -131,6 +145,30 @@ internal object LauncherFreeFolder {
                 chain.proceed()
             }
         }
+    }
+
+    private fun rememberSpan(folderIcon: Any, span: IntArray) {
+        runCatching {
+            val info = folderIcon.javaClass.getMethod("getTag").invoke(folderIcon) ?: return
+            synchronized(desiredSpan) { desiredSpan[info] = span.copyOf() }
+        }.onFailure { HookLog.w(TAG, "Folder span remember failed", it) }
+    }
+
+    /** Save the new span to the launcher database (stock only saves its own 1×1/2×2 spans). */
+    private fun commitSpan(frame: Any, folderIcon: Any) {
+        runCatching {
+            val info = folderIcon.javaClass.getMethod("getTag").invoke(folderIcon) ?: return
+            val want = synchronized(desiredSpan) { desiredSpan[info] } ?: return
+            val launcher = frame.javaClass.getMethod("getLauncher").invoke(frame) ?: return
+            val writer = call(launcher, "getModelWriter") ?: return
+            val container = field(info.javaClass, "container").getInt(info)
+            val screenId = field(info.javaClass, "screenId").getInt(info)
+            val cellX = call(info, "getCellX") as Int
+            val cellY = call(info, "getCellY") as Int
+            val itemInfo = info.javaClass.classLoader!!.loadClass("com.android.launcher3.model.data.ItemInfo")
+            writer.javaClass.getMethod("modifyItemInDatabase", itemInfo, INT, INT, INT, INT, INT, INT)
+                .invoke(writer, info, container, screenId, cellX, cellY, want[0], want[1])
+        }.onFailure { HookLog.w(TAG, "Folder span save failed", it) }
     }
 
     /** Run the stock size-change handler once the resize animation has settled (touching it mid-animation hides icons). */
@@ -183,8 +221,9 @@ internal object LauncherFreeFolder {
         val sx = call(info, "getSpanX") as Int
         val sy = call(info, "getSpanY") as Int
         if (previewColumns(sx, sy) <= 0) return
-        val cols = call(info, "getPreviewColumn") as Int
-        val rows = call(info, "getPreviewRow") as Int
+        // Our own counts: the hooked getPreviewColumn can be skipped on optimised call paths.
+        val cols = previewColumns(sx, sy)
+        val rows = previewRows(sx, sy)
         if (cols <= 0 || rows <= 0) return
         val cfg = field(type, "mSizeConfig").get(rule) ?: return
         val availX = field(type, "mAvailableSpaceX").getInt(rule).toFloat()
@@ -214,6 +253,32 @@ internal object LauncherFreeFolder {
         set("mStackedBaselineSubIconRealSize", real)
         if (wsIcon > 0) set("mStackedBaselineSubIconScale", real / wsIcon)
         set("mStackedPreviewSubIconGap", (bubble - real * 2f) / 4f)
+    }
+
+    /** Position of one preview icon on the new sizes (same formula as stock computePreviewItemDrawingParams). */
+    private fun placePreviewItem(rule: Any, index: Int, params: Any?) {
+        if (params == null || index < 0) return
+        val type = rule.javaClass
+        val info = field(type, "mInfo").get(rule) ?: return
+        if (call(info, "hasExtendedGrids") != true) return
+        if (runCatching { call(info, "isCurrentDisplayHighLightGrid") == true }.getOrDefault(false)) return
+        val sx = call(info, "getSpanX") as Int
+        val sy = call(info, "getSpanY") as Int
+        val cols = previewColumns(sx, sy)
+        val rows = previewRows(sx, sy)
+        if (cols <= 0 || rows <= 0 || index >= cols * rows) return
+        val row = index / cols
+        var col = index % cols
+        if (field(type, "mIsRtl").getBoolean(rule)) col = cols - 1 - col
+        val size = field(type, "mBaselineIconSize").getFloat(rule)
+        val gapX = field(type, "mPreviewSubIconGapX").getFloat(rule)
+        val gapY = field(type, "mPreviewSubIconGapY").getFloat(rule)
+        val x = col * (size + 2f * gapX) + field(type, "mPreviewPaddingX").getFloat(rule) + gapX +
+            field(type, "mAnimOffsetX").getFloat(rule) + field(type, "mBasePreviewOffsetX").getInt(rule)
+        val y = row * (size + 2f * gapY) + field(type, "mPreviewPaddingY").getFloat(rule) + gapY +
+            field(type, "mAnimOffsetY").getFloat(rule) + field(type, "mBasePreviewOffsetY").getInt(rule)
+        val scale = field(type, "mBaselineIconScale").getFloat(rule)
+        params.javaClass.getMethod("update", FLOAT, FLOAT, FLOAT, INT).invoke(params, x, y, scale, index)
     }
 
     private fun hookPreviewGrid(loader: ClassLoader) {
@@ -249,6 +314,17 @@ internal object LauncherFreeFolder {
         // layout rule init, re-centre square slots for the widened columns × rows on new sizes only.
         val rule = loader.loadClass("com.android.launcher3.folder.OplusClippedFolderIconLayoutRule")
         val init = rule.declaredMethods.first { it.name == "init" && it.parameterTypes.size == 5 }
+        // Place icons ourselves too: stock re-reads getPreviewColumn here, and on optimised paths
+        // that read skips the hook and wraps the icons after the stock 3 columns.
+        val place = rule.declaredMethods.first { it.name == "computePreviewItemDrawingParams" }
+        ModernHookRegistry.installFast("$TAG:place", place) { chain ->
+            val result = chain.proceed()
+            if (enabled()) {
+                runCatching { placePreviewItem(chain.thisObject ?: return@runCatching, chain.getArg(0) as Int, result) }
+                    .onFailure { HookLog.w(TAG, "Folder preview placement failed", it) }
+            }
+            result
+        }
         ModernHookRegistry.installFast("$TAG:layout", init) { chain ->
             val result = chain.proceed()
             if (enabled()) {

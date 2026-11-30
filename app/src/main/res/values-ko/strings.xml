@@ -756,7 +756,7 @@
     <string name="launcher_unlimited_folder_input">폴더 입력 제한 해제</string>
     <string name="launcher_unlimited_folder_input_summary">폴더 이름의 입력 길이 제한 해제</string>
     <string name="launcher_free_folder">자유 폴더</string>
-    <string name="launcher_free_folder_summary">폴더 크기 조절 틀의 오른쪽 아래를 끌어 모양을 바꿉니다. 1×1 · 1×2 · 2×1 · 2×2 · 3×1 · 4×1 · 3×2 중 가장 가까운 크기로 맞춰집니다</string>
+    <string name="launcher_free_folder_summary">폴더 크기 조절 틀의 오른쪽 아래를 끌어 모양을 바꿉니다. 1×1부터 4×4까지 가장 가까운 크기로 맞춰집니다</string>
     <string name="launcher_dock">홈 화면 Dock 활성화</string>
     <string name="launcher_dock_corners">Dock 모서리</string>
     <string name="launcher_dock_follow_icon_radius">홈 화면 아이콘 모서리에 맞춤</string>

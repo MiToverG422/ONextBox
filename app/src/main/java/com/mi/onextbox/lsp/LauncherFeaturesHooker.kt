@@ -25,6 +25,7 @@ internal object LauncherFeaturesHooker {
         LauncherCustomizationHooker.hook(classLoader)
         LauncherFolderOptions.hook(classLoader)
         LauncherFreeFolder.hook(classLoader)
+        LauncherSearchBar.hook(classLoader, apkPath)
         LauncherIosMotionHooker.hook(classLoader)
         LauncherGridHooker.hook(classLoader, apkPath)
         LauncherRecentInteractionHooker.hook(classLoader)
