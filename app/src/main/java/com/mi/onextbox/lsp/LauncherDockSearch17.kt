@@ -75,8 +75,10 @@ internal object LauncherDockSearch17 {
             val cached = targets.cached(true)
             hook(support, before = true) { param ->
                 val context = param.args[0] as? Context ?: return@hook
-                if (cached.getInt(param.thisObject) == -1) probe.invoke(param.thisObject, context)
-                param.result = cached.getInt(param.thisObject) == 1
+                if (cached.getInt(param.thisObject) == -1) runCatching { probe.invoke(param.thisObject, context) }
+                // The Google flag probe fails on firmware whose Google app never received the
+                // OEM dock flag, which hid the bar and locked the entry. The widget only needs the app.
+                param.result = cached.getInt(param.thisObject) == 1 || LauncherSearchEntryGuard.hasGoogleApp(context)
             }
             hook(manager.getDeclaredMethod("m", Context::class.java), before = true) { param ->
                 val impl = proxy.get(null) ?: return@hook
@@ -139,6 +141,7 @@ internal object LauncherDockSearch17 {
             val other = (if (international) domestic else global).get(owner)
             if (other != null && Reflect.callMethod(other, "getParent") === group) Reflect.callMethod(group, "j", other)
             if (Reflect.callMethod(entry, "getParent") !== group) Reflect.callMethod(group, "g", entry)
+            LauncherSearchEntryGuard.keepEnabled(entry, loader)
             if (nativeListener != null && Reflect.callMethod(entry, "getOnPreferenceClickListener") == null) {
                 val listener = allocate(nativeListener)
                 nativeListener.declaredFields.single {

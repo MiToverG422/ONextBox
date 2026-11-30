@@ -753,8 +753,12 @@
     <string name="launcher_colorful_notification_dot_summary">Tô màu chấm thông báo và huy hiệu số theo màu chủ đạo của từng biểu tượng ứng dụng</string>
     <string name="launcher_notification_dot_shadow">Bóng đổ của chấm thông báo</string>
     <string name="launcher_notification_dot_shadow_summary">Khôi phục bóng đổ dưới chấm thông báo mà AOSP vẽ</string>
+    <string name="launcher_all_number_badge">Huy hiệu số cho mọi ứng dụng</string>
+    <string name="launcher_all_number_badge_summary">Áp dụng huy hiệu số cho tất cả ứng dụng</string>
     <string name="launcher_unlimited_folder_input">Bỏ giới hạn nhập tên thư mục</string>
     <string name="launcher_unlimited_folder_input_summary">Bỏ giới hạn độ dài tên thư mục</string>
+    <string name="launcher_free_folder">Thư mục tự do</string>
+    <string name="launcher_free_folder_summary">Kéo góc dưới bên phải khung đổi kích thước của thư mục để đổi hình dạng: 1×1, 1×2, 2×1, 2×2, 3×1, 4×1 hoặc 3×2</string>
     <string name="launcher_dock">Bật Dock màn hình chính</string>
     <string name="launcher_dock_corners">Góc bo của Dock</string>
     <string name="launcher_dock_follow_icon_radius">Theo góc bo của biểu tượng màn hình chính</string>
@@ -2445,4 +2449,9 @@
     <string name="wallet_swipe_shortcuts_summary">Ẩn hàng lối tắt dịch vụ bên dưới thẻ trên màn hình quẹt thẻ</string>
     <string name="theme_store_night_title">Giữ chủ đề đang dùng ở chế độ tối</string>
     <string name="theme_store_night_summary">Các ứng dụng trong phạm vi mô-đun sẽ dùng biểu tượng và tài nguyên của chủ đề đã chọn. Hãy mở lại ứng dụng sau khi thay đổi.</string>
+    <string name="launcher_group_page_indicator">Chỉ báo trang</string>
+    <string name="page_indicator_tap_title">Chạm vào chỉ báo trang</string>
+    <string name="page_indicator_tap_summary">Ứng dụng được mở khi chạm vào chỉ báo trang màn hình chính. Giữ công tắc Breeno gốc luôn bật trong cài đặt Chỉ báo trang</string>
+    <string name="page_indicator_tap_breeno">Breeno</string>
+    <string name="page_indicator_tap_google_search">Google Tìm kiếm</string>
 </resources>

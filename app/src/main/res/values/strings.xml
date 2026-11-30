@@ -820,8 +820,12 @@
     <string name="launcher_colorful_notification_dot_summary">Tint notification dots and number badges with each app icon\'s dominant color</string>
     <string name="launcher_notification_dot_shadow">Notification dot shadow</string>
     <string name="launcher_notification_dot_shadow_summary">Restore the drop shadow under notification dots that AOSP draws</string>
+    <string name="launcher_all_number_badge">Number badges for all apps</string>
+    <string name="launcher_all_number_badge_summary">Apply number badges to every app</string>
     <string name="launcher_unlimited_folder_input">Remove folder input limits</string>
     <string name="launcher_unlimited_folder_input_summary">Remove folder-name length limits</string>
+    <string name="launcher_free_folder">Free folder</string>
+    <string name="launcher_free_folder_summary">Drag the bottom-right handle of a folder\'s resize frame to change its shape, from 1×1 up to 4×4</string>
     <string name="launcher_dock">Enable desktop Dock</string>
     <string name="launcher_dock_corners">Dock corners</string>
     <string name="launcher_dock_follow_icon_radius">Match home screen icon corners</string>
@@ -2524,4 +2528,9 @@
     <string name="wallet_swipe_shortcuts_summary">Hide the row of services below the card on the swipe screen.</string>
     <string name="theme_store_night_title">Keep the applied theme in dark mode</string>
     <string name="theme_store_night_summary">Load the applied theme’s icons and other resources in scoped apps. Reopen affected apps after changing this setting.</string>
+    <string name="launcher_group_page_indicator">Page indicator</string>
+    <string name="page_indicator_tap_title">Page indicator tap</string>
+    <string name="page_indicator_tap_summary">App opened by tapping the home page indicator. Keep the native Breeno switch on in Page indicator settings</string>
+    <string name="page_indicator_tap_breeno">Breeno</string>
+    <string name="page_indicator_tap_google_search">Google Search</string>
 </resources>

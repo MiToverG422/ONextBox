@@ -50,6 +50,7 @@ internal object LauncherFeatureItems {
         LauncherFeatureItem(LauncherFeature.HideUpdateDot, R.string.launcher_hide_update_dot, R.string.launcher_hide_update_dot_summary),
         LauncherFeatureItem(LauncherFeature.ColorfulNotificationDot, R.string.launcher_colorful_notification_dot, R.string.launcher_colorful_notification_dot_summary),
         LauncherFeatureItem(LauncherFeature.NotificationDotShadow, R.string.launcher_notification_dot_shadow, R.string.launcher_notification_dot_shadow_summary),
+        LauncherFeatureItem(LauncherFeature.AllNumberBadge, R.string.launcher_all_number_badge, R.string.launcher_all_number_badge_summary),
     )
     val folder = listOf(
         LauncherFeatureItem(LauncherFeature.FolderReturnHome, R.string.launcher_folder_return_home),
@@ -58,6 +59,7 @@ internal object LauncherFeatureItems {
         LauncherFeatureItem(LauncherFeature.BlockFolderIndicatorTouch, R.string.launcher_block_folder_indicator_touch,
             R.string.launcher_block_folder_indicator_touch_summary, parent = LauncherFeature.HideFolderIndicator),
         LauncherFeatureItem(LauncherFeature.UnlimitedFolderInput, R.string.launcher_unlimited_folder_input, R.string.launcher_unlimited_folder_input_summary),
+        LauncherFeatureItem(LauncherFeature.FreeFolder, R.string.launcher_free_folder, R.string.launcher_free_folder_summary),
     )
     val dock = listOf(
         LauncherFeatureItem(LauncherFeature.Dock, R.string.launcher_dock, R.string.launcher_dock_summary),

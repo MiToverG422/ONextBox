@@ -643,11 +643,13 @@ object LspConfig {
         HideUpdateDot("launcher_hide_update_dot"),
         ColorfulNotificationDot("launcher_colorful_notification_dot"),
         NotificationDotShadow("launcher_notification_dot_shadow"),
+        AllNumberBadge("launcher_all_number_badge"),
         UnlimitedFolderInput("launcher_unlimited_folder_input"),
         FolderReturnHome("launcher_folder_return_home"),
         HideFolderBackground("launcher_hide_folder_background"),
         HideFolderIndicator("launcher_hide_folder_indicator"),
         BlockFolderIndicatorTouch("launcher_block_folder_indicator_touch"),
+        FreeFolder("launcher_free_folder"),
         ForceBlur("launcher_force_blur"),
         Dock("launcher_dock"),
         DockBlur("launcher_dock_blur");

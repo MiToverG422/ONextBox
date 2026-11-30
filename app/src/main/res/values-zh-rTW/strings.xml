@@ -765,8 +765,12 @@
     <string name="launcher_colorful_notification_dot_summary">讓通知圓點和數字角標跟隨每個應用程式圖示的主色調顯示</string>
     <string name="launcher_notification_dot_shadow">通知圓點陰影</string>
     <string name="launcher_notification_dot_shadow_summary">恢復 AOSP 在通知圓點下方繪製的投影陰影</string>
+    <string name="launcher_all_number_badge">所有應用程式數字標記</string>
+    <string name="launcher_all_number_badge_summary">為所有應用程式啟用數字標記</string>
     <string name="launcher_unlimited_folder_input">移除資料夾輸入限制</string>
     <string name="launcher_unlimited_folder_input_summary">移除資料夾名稱的輸入長度限制</string>
+    <string name="launcher_free_folder">自由資料夾</string>
+    <string name="launcher_free_folder_summary">拖曳資料夾調整框的右下角來改變形狀：1×1、1×2、2×1、2×2、3×1、4×1 或 3×2</string>
     <string name="launcher_dock">啟用桌面 Dock 列</string>
     <string name="launcher_dock_corners">Dock 圓角</string>
     <string name="launcher_dock_follow_icon_radius">跟隨桌面圖示圓角</string>
@@ -2446,4 +2450,9 @@
     <string name="wallet_swipe_shortcuts_summary">隱藏刷卡頁卡片下方的「更換皮膚」、「更多服務」等捷徑</string>
     <string name="theme_store_night_title">深色模式沿用系統主題</string>
     <string name="theme_store_night_summary">讓作用域內的應用程式在深色模式下繼續使用已套用主題的圖示等資源，變更後請重新開啟對應的應用程式</string>
+    <string name="launcher_group_page_indicator">頁面指示器</string>
+    <string name="page_indicator_tap_title">點擊頁面指示器</string>
+    <string name="page_indicator_tap_summary">點擊主畫面頁面指示器時開啟的應用程式。請在「頁面指示器」設定中保持原生 Breeno 開關開啟</string>
+    <string name="page_indicator_tap_breeno">Breeno</string>
+    <string name="page_indicator_tap_google_search">Google 搜尋</string>
 </resources>

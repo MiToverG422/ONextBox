@@ -815,8 +815,12 @@
     <string name="launcher_colorful_notification_dot_summary">让通知圆点和数字角标跟随每个应用图标的主色调显示</string>
     <string name="launcher_notification_dot_shadow">通知圆点阴影</string>
     <string name="launcher_notification_dot_shadow_summary">恢复 AOSP 在通知圆点下方绘制的投影阴影</string>
+    <string name="launcher_all_number_badge">所有应用数字角标</string>
+    <string name="launcher_all_number_badge_summary">为所有应用启用数字角标</string>
     <string name="launcher_unlimited_folder_input">移除文件夹输入限制</string>
     <string name="launcher_unlimited_folder_input_summary">移除文件夹名称的输入长度限制</string>
+    <string name="launcher_free_folder">自由文件夹</string>
+    <string name="launcher_free_folder_summary">拖动文件夹调整框的右下角来改变形状：1×1、1×2、2×1、2×2、3×1、4×1 或 3×2</string>
     <string name="launcher_dock">启用桌面 Dock 栏</string>
     <string name="launcher_dock_corners">Dock 圆角</string>
     <string name="launcher_dock_follow_icon_radius">跟随桌面图标圆角</string>
@@ -2496,4 +2500,9 @@
     <string name="wallet_swipe_shortcuts_summary">隐藏刷卡页卡片下方的「更换皮肤」「更多服务」等快捷入口</string>
     <string name="theme_store_night_title">深色模式沿用系统主题</string>
     <string name="theme_store_night_summary">让作用域内的应用在深色模式下继续使用已套用主题的图标等资源，更改后重新打开对应应用</string>
+    <string name="launcher_group_page_indicator">页面指示器</string>
+    <string name="page_indicator_tap_title">点击页面指示器</string>
+    <string name="page_indicator_tap_summary">点击桌面页面指示器时打开的应用，需在桌面页面指示器设置中保持小布开关开启</string>
+    <string name="page_indicator_tap_breeno">小布</string>
+    <string name="page_indicator_tap_google_search">Google 搜索</string>
 </resources>

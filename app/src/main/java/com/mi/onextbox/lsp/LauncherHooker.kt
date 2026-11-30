@@ -57,6 +57,10 @@ object LauncherHooker {
                     (saved as? Array<*>)?.filterIsInstance<View>()?.forEach(::keepCardLabelHidden)
                 }
             })
+        if (classLoader != null) {
+            runCatching { LauncherIndicatorTap.install(classLoader) }
+                .onFailure { HookLog.w(TAG, "Page indicator tap target unavailable", it) }
+        }
         val hideWidgetLabels = LspConfig.isLauncherHideWidgetLabelsEnabledXposed()
         val searchBarMode = LspConfig.getLauncherSearchBarModeXposed()
         if (!hideWidgetLabels && searchBarMode == LspConfig.LAUNCHER_SEARCH_BAR_MODE_OFF) return
@@ -160,9 +164,17 @@ object LauncherHooker {
         }
         val inlined = classLoader?.let(LauncherDockSearch17::resolve)
         if (inlined != null) {
-            runCatching { LauncherDockSearch17.install(inlined, mode) }
-                .onFailure { HookLog.w(TAG, "Dock search adapter unavailable", it) }
-            return
+            val installed = runCatching { LauncherDockSearch17.install(inlined, mode) }
+                .onFailure { HookLog.w(TAG, "Dock search adapter unavailable, using the generic adapter", it) }
+                .isSuccess
+            if (installed) {
+                // The inlined adapter replaces the proxy but never opened the product gates,
+                // so the launcher still refused to add the bar on non-matching firmware.
+                val gates = hookProductGates(classLoader, mode, domesticSupport = null)
+                HookLog.i(TAG, "Inlined search-bar adapter mode $mode installed, product gates: $gates")
+                return
+            }
+            // Fall through: a partially failed adapter previously left the feature dead.
         }
         val targets = LauncherSearchTargets.forVersion(SystemAdaptationDetector.current())
         val managerClass = XposedHelpers.findClassIfExists(
@@ -244,27 +256,8 @@ object LauncherHooker {
         }
 
         hookCount += hookSettingsEntries(classLoader, mode, targets)
-        if (mode == LspConfig.LAUNCHER_SEARCH_BAR_MODE_CHINA) {
-            // DomesticBottomSearch contains two product gates in addition to the user's native
-            // switch: a launcher feature flag and an A/K-series allowlist. Treat the selected
-            // China implementation as supported, while leaving its native enable switch and
-            // browser-widget checks intact so this does not force the bar to stay visible.
-            hookCount += forceBooleanResult(
-                className = APP_FEATURE_UTILS_CLASS,
-                methodName = "isBottomSearchBoxEnable",
-                classLoader = classLoader,
-            )
-            hookCount += forceBooleanResult(
-                className = targets.domesticSupport,
-                methodName = targets.domesticSupportMethod,
-                classLoader = classLoader,
-            )
-        } else if (mode == LspConfig.LAUNCHER_SEARCH_BAR_MODE_INTERNATIONAL) {
-            hookCount += forceBooleanResult(
-                className = FEATURE_OPTION_CLASS,
-                methodName = "getHasQsbAtBottomFeature",
-                classLoader = classLoader,
-            )
+        hookCount += hookProductGates(classLoader, mode, targets.domesticSupport to targets.domesticSupportMethod)
+        if (mode == LspConfig.LAUNCHER_SEARCH_BAR_MODE_INTERNATIONAL) {
             hookCount += hookInternationalSwitchState(classLoader, targets)
             hookCount += hookInternationalSwitchRefresh(
                 classLoader = classLoader,
@@ -280,6 +273,28 @@ object LauncherHooker {
             )
         }
         HookLog.i(TAG, "${if (targets.namedApi) "C16" else "C17"} search-bar entry mode $mode installed: $hookCount methods")
+    }
+
+    /**
+     * DomesticBottomSearch has a launcher feature flag and an A/K-series allowlist; the Google
+     * bar has the QSB-at-bottom feature flag. Open only the gates of the selected edition and
+     * leave the native switch and provider checks in charge of showing the bar.
+     */
+    private fun hookProductGates(
+        classLoader: ClassLoader?,
+        mode: Int,
+        domesticSupport: Pair<String, String>?,
+    ): Int {
+        var count = 0
+        if (mode == LspConfig.LAUNCHER_SEARCH_BAR_MODE_CHINA) {
+            count += forceBooleanResult(APP_FEATURE_UTILS_CLASS, "isBottomSearchBoxEnable", classLoader)
+            if (domesticSupport != null) {
+                count += forceBooleanResult(domesticSupport.first, domesticSupport.second, classLoader)
+            }
+        } else if (mode == LspConfig.LAUNCHER_SEARCH_BAR_MODE_INTERNATIONAL) {
+            count += forceBooleanResult(FEATURE_OPTION_CLASS, "getHasQsbAtBottomFeature", classLoader)
+        }
+        return count
     }
 
     private fun hookSettingsEntries(classLoader: ClassLoader?, mode: Int, targets: LauncherSearchTargets): Int {
@@ -372,11 +387,12 @@ object LauncherHooker {
             LspConfig.LAUNCHER_SEARCH_BAR_MODE_INTERNATIONAL -> internationalEntry
             else -> null
         } ?: return
-        runCatching { XposedHelpers.callMethod(selectedEntry, "setEnabled", true) }
         runCatching { XposedHelpers.callMethod(category, targets.addPreference, selectedEntry) }
             .onFailure { error ->
                 HookLog.w(TAG, "Failed to expose the selected launcher search entry", error)
             }
+        // Enable after re-adding: addPreference re-evaluates dependencies and could lock it again.
+        LauncherSearchEntryGuard.keepEnabled(selectedEntry, fragment.javaClass.classLoader)
     }
 
     private fun hookInternationalSwitchState(classLoader: ClassLoader?, targets: LauncherSearchTargets): Int {

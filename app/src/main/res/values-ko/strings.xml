@@ -753,8 +753,12 @@
     <string name="launcher_colorful_notification_dot_summary">알림 점과 숫자 배지를 각 앱 아이콘의 메인 색상으로 표시</string>
     <string name="launcher_notification_dot_shadow">알림 점 그림자</string>
     <string name="launcher_notification_dot_shadow_summary">AOSP가 알림 점 아래에 그리는 그림자 복원</string>
+    <string name="launcher_all_number_badge">모든 앱 숫자 배지</string>
+    <string name="launcher_all_number_badge_summary">모든 앱에 숫자배지를 적용하기</string>
     <string name="launcher_unlimited_folder_input">폴더 입력 제한 해제</string>
     <string name="launcher_unlimited_folder_input_summary">폴더 이름의 입력 길이 제한 해제</string>
+    <string name="launcher_free_folder">자유 폴더</string>
+    <string name="launcher_free_folder_summary">폴더 크기 조절 틀의 오른쪽 아래를 끌어 모양을 바꿉니다. 1×1부터 4×4까지 가장 가까운 크기로 맞춰집니다</string>
     <string name="launcher_dock">홈 화면 Dock 활성화</string>
     <string name="launcher_dock_corners">Dock 모서리</string>
     <string name="launcher_dock_follow_icon_radius">홈 화면 아이콘 모서리에 맞춤</string>
@@ -2447,4 +2451,9 @@
     <string name="wallet_swipe_shortcuts_summary">태그 화면의 카드 아래에 있는 서비스 바로가기 줄을 숨깁니다</string>
     <string name="theme_store_night_title">다크 모드에서 적용한 테마 유지</string>
     <string name="theme_store_night_summary">모듈 적용 대상 앱에서 현재 테마의 아이콘 등을 사용합니다. 설정을 바꾼 후 해당 앱을 다시 여세요</string>
+    <string name="launcher_group_page_indicator">페이지 표시기</string>
+    <string name="page_indicator_tap_title">페이지 표시기 탭 동작</string>
+    <string name="page_indicator_tap_summary">홈 화면 페이지 표시기를 탭했을 때 실행할 앱입니다. 런처의 페이지 표시기 설정에서 Breeno 스위치를 켜 두어야 합니다</string>
+    <string name="page_indicator_tap_breeno">Breeno</string>
+    <string name="page_indicator_tap_google_search">Google 검색</string>
 </resources>

@@ -753,8 +753,12 @@
     <string name="launcher_colorful_notification_dot_summary">通知ドットと数字バッジを各アプリのアイコンのメインカラーで表示する</string>
     <string name="launcher_notification_dot_shadow">通知ドットの影</string>
     <string name="launcher_notification_dot_shadow_summary">AOSP が通知ドットの下に描く影を復元する</string>
+    <string name="launcher_all_number_badge">すべてのアプリに数字バッジ</string>
+    <string name="launcher_all_number_badge_summary">すべてのアプリに数字バッジを適用します</string>
     <string name="launcher_unlimited_folder_input">フォルダの入力制限を解除</string>
     <string name="launcher_unlimited_folder_input_summary">フォルダ名の文字数制限を解除</string>
+    <string name="launcher_free_folder">フリーフォルダ</string>
+    <string name="launcher_free_folder_summary">フォルダのサイズ変更枠の右下をドラッグして形を変更します：1×1・1×2・2×1・2×2・3×1・4×1・3×2</string>
     <string name="launcher_dock">ホーム画面の Dock を有効化</string>
     <string name="launcher_dock_corners">Dock の角丸</string>
     <string name="launcher_dock_follow_icon_radius">ホーム画面のアイコンの角丸に合わせる</string>
@@ -2447,4 +2451,9 @@
     <string name="wallet_swipe_shortcuts_summary">タッチ画面でカードの下に並ぶサービスへのショートカットを隠します</string>
     <string name="theme_store_night_title">ダークモードでも適用したテーマを使う</string>
     <string name="theme_store_night_summary">対象アプリで適用済みテーマのアイコンなどを読み込みます。変更後は対象アプリを開き直してください</string>
+    <string name="launcher_group_page_indicator">ページインジケーター</string>
+    <string name="page_indicator_tap_title">ページインジケーターのタップ</string>
+    <string name="page_indicator_tap_summary">ホーム画面のページインジケーターをタップしたときに開くアプリ。ページインジケーター設定で標準の Breeno スイッチをオンのままにしてください</string>
+    <string name="page_indicator_tap_breeno">Breeno</string>
+    <string name="page_indicator_tap_google_search">Google 検索</string>
 </resources>

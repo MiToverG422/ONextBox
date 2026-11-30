@@ -753,8 +753,12 @@
     <string name="launcher_colorful_notification_dot_summary">Окрашивать точки и числовые значки в основной цвет иконки приложения</string>
     <string name="launcher_notification_dot_shadow">Тень точки уведомления</string>
     <string name="launcher_notification_dot_shadow_summary">Восстановить тень под точкой уведомления, которую рисует AOSP</string>
+    <string name="launcher_all_number_badge">Числовые значки для всех приложений</string>
+    <string name="launcher_all_number_badge_summary">Показывать числовые значки у всех приложений</string>
     <string name="launcher_unlimited_folder_input">Убрать ограничение ввода в папках</string>
     <string name="launcher_unlimited_folder_input_summary">Убрать ограничение длины названия папки</string>
+    <string name="launcher_free_folder">Свободная папка</string>
+    <string name="launcher_free_folder_summary">Перетащите правый нижний угол рамки изменения размера папки, чтобы выбрать форму: 1×1, 1×2, 2×1, 2×2, 3×1, 4×1 или 3×2</string>
     <string name="launcher_dock">Включить Dock рабочего стола</string>
     <string name="launcher_dock_corners">Скругление Dock</string>
     <string name="launcher_dock_follow_icon_radius">Как у значков рабочего стола</string>
@@ -2452,4 +2456,9 @@
     <string name="wallet_swipe_shortcuts_summary">Убирать ряд ярлыков сервисов под картой на экране оплаты</string>
     <string name="theme_store_night_title">Сохранять оформление в тёмном режиме</string>
     <string name="theme_store_night_summary">Приложения в области действия модуля будут использовать значки и другие ресурсы выбранной темы. После изменения откройте приложения заново.</string>
-</resources>
+    <string name="launcher_group_page_indicator">Индикатор страниц</string>
+    <string name="page_indicator_tap_title">Нажатие на индикатор страниц</string>
+    <string name="page_indicator_tap_summary">Приложение, открываемое при нажатии на индикатор страниц главного экрана. Оставьте системный переключатель Breeno включённым в настройках индикатора страниц</string>
+    <string name="page_indicator_tap_breeno">Breeno</string>
+    <string name="page_indicator_tap_google_search">Google Поиск</string>
+    </resources>
