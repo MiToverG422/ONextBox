@@ -481,13 +481,8 @@ object FrameworkHooker {
         }
     }
 
-    private fun findClassAnyLoader(className: String, classLoader: ClassLoader?): Class<*>? {
-        candidateLoaders(classLoader).forEach { loader ->
-            val klass = XposedHelpers.findClassIfExists(className, loader)
-            if (klass != null) return klass
-        }
-        return null
-    }
+    private fun findClassAnyLoader(className: String, classLoader: ClassLoader?): Class<*>? =
+        XposedHelpers.findClassInAnyLoader(className, classLoader)
 
     private fun resolveRecentTaskDimenIds(resources: Resources): Set<Int> {
         val cached = cachedRecentTaskDimenIds
@@ -503,13 +498,7 @@ object FrameworkHooker {
         return ids
     }
 
-    private fun candidateLoaders(primary: ClassLoader?): List<ClassLoader?> {
-        val list = ArrayList<ClassLoader?>()
-        list.add(primary)
-        list.add(null)
-        list.add(ClassLoader.getSystemClassLoader())
-        return list.distinct()
-    }
+    private fun candidateLoaders(primary: ClassLoader?): List<ClassLoader?> = XposedHelpers.hostLoaders(primary)
 
     private fun defaultResult(returnType: Class<*>): Any? {
         return when (returnType) {

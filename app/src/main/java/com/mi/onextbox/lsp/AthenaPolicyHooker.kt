@@ -464,14 +464,8 @@ internal object AthenaPolicyHooker {
         return readField(loadedApk, "mClassLoader") as? ClassLoader
     }
 
-    private fun findClass(className: String, classLoader: ClassLoader?): Class<*>? {
-        listOf(classLoader, null, ClassLoader.getSystemClassLoader())
-            .distinct()
-            .forEach { loader ->
-                ModernReflect.findClassIfExists(className, loader)?.let { return it }
-            }
-        return null
-    }
+    private fun findClass(className: String, classLoader: ClassLoader?): Class<*>? =
+        ModernReflect.findClassInAnyLoader(className, classLoader)
 
     private fun loaderKey(classLoader: ClassLoader?): String =
         "${classLoader?.javaClass?.name ?: "boot"}@${System.identityHashCode(classLoader)}"

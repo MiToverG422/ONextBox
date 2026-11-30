@@ -21,6 +21,15 @@ internal object ModernReflect {
     fun findClass(name: String, classLoader: ClassLoader?): Class<*> =
         com.mi.onextbox.lsp.HostClassLookup.load(name, false, classLoader)
 
+    /** The given loader first, then the boot loader, then the system loader; duplicates are tried once. */
+    fun hostLoaders(primary: ClassLoader?): List<ClassLoader?> =
+        listOf(primary, null, ClassLoader.getSystemClassLoader()).distinct()
+
+    fun findClassInAnyLoader(name: String, primary: ClassLoader?): Class<*>? {
+        for (loader in hostLoaders(primary)) findClassIfExists(name, loader)?.let { return it }
+        return null
+    }
+
     fun getObjectField(target: Any, fieldName: String): Any? =
         findField(target.javaClass, fieldName).read(target)
 

@@ -127,12 +127,6 @@ internal object GmsRegionRestrictionHooker {
     private fun isBlockedFeature(value: Any?): Boolean =
         (value as? FeatureInfo)?.name in blockedFeatures
 
-    private fun findClass(className: String, classLoader: ClassLoader?): Class<*>? {
-        listOf(classLoader, null, ClassLoader.getSystemClassLoader())
-            .distinct()
-            .forEach { loader ->
-                ModernReflect.findClassIfExists(className, loader)?.let { return it }
-            }
-        return null
-    }
+    private fun findClass(className: String, classLoader: ClassLoader?): Class<*>? =
+        ModernReflect.findClassInAnyLoader(className, classLoader)
 }
