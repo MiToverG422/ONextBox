@@ -67,6 +67,7 @@ class OverlayService : Service() {
     private var forceShow = false
     private var panel: PanelDialog? = null
     private var rootWatcher: RootHomeWatcher? = null
+    private var foreground = false               // 상주 알림을 띄운 상태인지
     private val handler = Handler(Looper.getMainLooper())
 
     private val homeListener: (Boolean) -> Unit = { updateVisibility() }
@@ -189,14 +190,34 @@ class OverlayService : Service() {
                 setShowBadge(false)          // 앱 아이콘에 뱃지 안 붙게
             }
         )
-        val open = PendingIntent.getActivity(
-            this, 0, (packageManager.getLaunchIntentForPackage(packageName) ?: Intent()), PendingIntent.FLAG_IMMUTABLE
-        )
+        enterForeground()
+    }
+
+    private fun enterForeground() {
+        if (foreground) return
         val n = buildStatus()
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTI_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTI_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTI_ID, n)
+            }
+            foreground = true
+        }
+    }
+
+    /**
+     * 접근성 서비스가 연결돼 있으면 시스템이 그 바인딩으로 프로세스를 살려 두므로
+     * 상주 알림 없이도 사이드바가 유지된다. 루트 감지로 돌아갈 때만 다시 알림을 띄운다.
+     */
+    private fun syncForegroundState() {
+        if (A11yService.instance != null) {
+            if (foreground) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                foreground = false
+            }
         } else {
-            startForeground(NOTI_ID, n)
+            enterForeground()
         }
     }
 
@@ -231,6 +252,7 @@ class OverlayService : Service() {
     }
 
     private fun refreshStatus() {
+        if (!foreground) return   // 알림을 내린 상태에서 notify하면 다시 떠버림
         getSystemService(NotificationManager::class.java).notify(NOTI_ID, buildStatus())
     }
 
@@ -245,6 +267,7 @@ class OverlayService : Service() {
         } else {
             rootWatcher?.stop(); rootWatcher = null
         }
+        syncForegroundState()
         refreshStatus()
     }
 
