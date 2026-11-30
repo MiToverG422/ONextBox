@@ -9,7 +9,7 @@ internal object ModuleHotReloadPolicy {
         "system", "com.android.systemui", "com.oplus.screenshot", "com.oplus.screenrecorder",
         "com.android.settings", "com.oplus.securitypermission", "com.oplus.safecenter", "com.android.permissioncontroller",
         "com.coloros.phonemanager", "com.coloros.colordirectservice", "com.oplus.metis", "com.oplus.ota", "com.oplus.sau",
-        "com.android.launcher", "com.oplus.aod",
+        "com.android.launcher", "com.oplus.notificationmanager", "com.oplus.aod",
         "com.oplus.athena", "com.oplus.euicc", "com.oplus.wallpapers", "com.android.phone", "com.oplus.multiapp",
         "com.google.android.googlequicksearchbox", "com.google.android.apps.messaging",
         WalletOptions.PACKAGE, "com.heytap.market", "com.oplus.battery", "com.oplus.trafficmonitor", "com.oplus.keyboard",
