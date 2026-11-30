@@ -670,9 +670,31 @@ class PanelDialog(
         return super.onTouchEvent(event)
     }
 
+    // 뒤로가기: 새 방식(제스처 콜백) + 예전 방식(뒤로 키) 둘 다 처리
+    private val backCallback = android.window.OnBackInvokedCallback { handleBack() }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback
+        )
+    }
+
+    override fun onDetachedFromWindow() {
+        onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback)
+        super.onDetachedFromWindow()
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+            if (event.action == android.view.KeyEvent.ACTION_UP && !event.isCanceled) handleBack()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     /** 뒤로가기: 답장 입력 중이면 입력만 닫고 패널은 유지 */
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
+    private fun handleBack() {
         if (keyboardWatch && currentFocus is android.widget.EditText) {
             dropFocus()
             return
