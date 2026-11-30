@@ -44,8 +44,8 @@ class OverlayService : Service() {
 
         /** 설정의 '테스트로 보이기' 버튼용 */
         var instance: OverlayService? = null
-        private const val A11Y_WARN_DELAY_MS = 15_000L
             private set
+        private const val A11Y_WARN_DELAY_MS = 15_000L
 
         fun start(c: Context) {
             c.startForegroundService(Intent(c, OverlayService::class.java))

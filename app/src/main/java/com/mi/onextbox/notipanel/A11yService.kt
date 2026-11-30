@@ -16,6 +16,7 @@ class A11yService : AccessibilityService() {
 
     companion object {
         var instance: A11yService? = null
+            private set
 
         /** 시스템 설정에 접근성이 켜져 있는지 (재부팅 직후 아직 연결 전이어도 true) */
         fun isEnabledInSettings(c: android.content.Context): Boolean {
@@ -26,7 +27,6 @@ class A11yService : AccessibilityService() {
             val short = "${c.packageName}/.notipanel.A11yService"
             return list.split(':').any { it.equals(full, true) || it.equals(short, true) }
         }
-            private set
 
         /** 현재 홈 화면인지 */
         var onHome = true
