@@ -685,6 +685,8 @@ class PanelDialog(
         super.onDetachedFromWindow()
     }
 
+    // 앱이 예측형 뒤로가기를 켜지 않은 상태(ONextBox 기본)에서는 뒤로 키로만 들어오므로 필요
+    @android.annotation.SuppressLint("GestureBackNavigation")
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
             if (event.action == android.view.KeyEvent.ACTION_UP && !event.isCanceled) handleBack()
