@@ -299,10 +299,21 @@ class NotiAdapter(
         } ?: emptyList()
     }
 
-    private fun picture(n: Notification): Bitmap? = runCatching {
-        if (Build.VERSION.SDK_INT >= 33)
-            n.extras.getParcelable(Notification.EXTRA_PICTURE, Bitmap::class.java)
-        else @Suppress("DEPRECATION") n.extras.getParcelable(Notification.EXTRA_PICTURE) as? Bitmap
+    /**
+     * 큰 사진(BigPictureStyle): 예전 방식(EXTRA_PICTURE, 비트맵)과
+     * 안드로이드 12+ 방식(EXTRA_PICTURE_ICON, 아이콘 — 구글 포토 등) 둘 다 읽음
+     */
+    private fun picture(n: Notification): Drawable? = runCatching {
+        val ex = n.extras
+        @Suppress("DEPRECATION")
+        val bmp = ex.get(Notification.EXTRA_PICTURE)
+        if (bmp is Bitmap) return@runCatching android.graphics.drawable.BitmapDrawable(ctx.resources, bmp)
+        if (bmp is android.graphics.drawable.Icon) return@runCatching bmp.loadDrawable(ctx)
+        if (Build.VERSION.SDK_INT >= 31) {
+            @Suppress("DEPRECATION")
+            val icon = ex.get(Notification.EXTRA_PICTURE_ICON) as? android.graphics.drawable.Icon
+            icon?.loadDrawable(ctx)
+        } else null
     }.getOrNull()
 
     private fun bold(s: CharSequence): CharSequence =
@@ -378,7 +389,7 @@ class NotiAdapter(
 
             val pic = picture(n)
             pictureV.visibility = if (pic != null) View.VISIBLE else View.GONE
-            pictureV.setImageBitmap(pic)
+            pictureV.setImageDrawable(pic)
 
             // 버튼 줄: 답장 · 읽음 등 (답장을 누르면 같은 자리에서 입력칸으로 바뀜)
             replyBox.bind(n, maxButtons = 3)
