@@ -50,10 +50,10 @@ internal object ModernReflect {
         findField(targetClass, fieldName).read(null) as Int
 
     fun getIntField(target: Any, fieldName: String): Int =
-        findField(target.javaClass, fieldName).apply { isAccessible = true }.getInt(target)
+        findField(target.javaClass, fieldName).getInt(target)
 
     fun setIntField(target: Any, fieldName: String, value: Int) {
-        findField(target.javaClass, fieldName).apply { isAccessible = true }.setInt(target, value)
+        findField(target.javaClass, fieldName).setInt(target, value)
     }
 
     fun callMethod(target: Any?, methodName: String, vararg args: Any?): Any? {
@@ -223,13 +223,10 @@ internal object ModernReflect {
         throw NoSuchFieldException("${targetClass.name}#$fieldName")
     }
 
-    private fun Field.read(receiver: Any?): Any? {
-        isAccessible = true
-        return get(receiver)
-    }
+    // Fields come from findField, which made them accessible once when it cached them.
+    private fun Field.read(receiver: Any?): Any? = get(receiver)
 
     private fun Field.write(receiver: Any?, value: Any?) {
-        isAccessible = true
         set(receiver, value)
     }
 
