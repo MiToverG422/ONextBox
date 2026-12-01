@@ -147,6 +147,7 @@ class OverlayService : Service() {
         handler.postDelayed(sampler, 800)
         RootShell.warmUp()
         BadgeTool.disable(this)   // 런처가 채널 설정을 무시하고 붙이는 아이콘 뱃지 끄기 (루트)
+        StatusChannelTool.hide(this, CHANNEL, getString(R.string.np_channel_status))   // 상주 알림 숨기기 (루트, 서비스는 계속 포그라운드)
         HeadsUp.restore(this)
         if (A11yService.instance == null && !A11yService.isEnabledInSettings(this)) {
             if (!PermissionFixer.restoreNoRoot(this)) PermissionFixer.restore(this)
