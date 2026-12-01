@@ -15,11 +15,29 @@ internal object ModernReflect {
     private val constructorTableCache = ConcurrentHashMap<Class<*>, List<Constructor<*>>>()
     private val fieldCache = ConcurrentHashMap<FieldKey, Field>()
 
+    /** The choice depends only on the receiver type, name, static-ness and each argument's class (or null). */
+    private data class BestMethodKey(
+        val targetClass: Class<*>,
+        val methodName: String,
+        val requireStatic: Boolean,
+        val argumentClasses: List<Class<*>?>,
+    )
+    private val bestMethodCache = ConcurrentHashMap<BestMethodKey, Method>()
+
     fun findClassIfExists(name: String, classLoader: ClassLoader?): Class<*>? =
         runCatching { findClass(name, classLoader) }.getOrNull()
 
     fun findClass(name: String, classLoader: ClassLoader?): Class<*> =
         com.mi.onextbox.lsp.HostClassLookup.load(name, false, classLoader)
+
+    /** The given loader first, then the boot loader, then the system loader; duplicates are tried once. */
+    fun hostLoaders(primary: ClassLoader?): List<ClassLoader?> =
+        listOf(primary, null, ClassLoader.getSystemClassLoader()).distinct()
+
+    fun findClassInAnyLoader(name: String, primary: ClassLoader?): Class<*>? {
+        for (loader in hostLoaders(primary)) findClassIfExists(name, loader)?.let { return it }
+        return null
+    }
 
     fun getObjectField(target: Any, fieldName: String): Any? =
         findField(target.javaClass, fieldName).read(target)
@@ -142,6 +160,8 @@ internal object ModernReflect {
         args: Array<out Any?>,
         requireStatic: Boolean,
     ): Method {
+        val key = BestMethodKey(targetClass, methodName, requireStatic, args.map { it?.javaClass })
+        bestMethodCache[key]?.let { return it }
         var best: Method? = null
         var bestScore = Int.MAX_VALUE
         for (candidate in allMethods(targetClass)[methodName].orEmpty()) {
@@ -155,7 +175,7 @@ internal object ModernReflect {
                 "${targetClass.name}#$methodName(${argumentTypes(args)})"
             )
         method.isAccessible = true
-        return method
+        return bestMethodCache.putIfAbsent(key, method) ?: method
     }
 
     private fun allMethods(targetClass: Class<*>): Map<String, List<MethodCandidate>> {

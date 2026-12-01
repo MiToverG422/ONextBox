@@ -440,6 +440,9 @@ private sealed interface RootRoute : NavKey {
     data object FeatureKeyboard : RootRoute
 
     @Serializable
+    data object FeatureNotiPanel : RootRoute
+
+    @Serializable
     data object FeaturePictorial : RootRoute
 
     @Serializable
@@ -691,6 +694,7 @@ private fun FeaturePageMode.toRootRoute(): RootRoute? = when (this) {
     FeaturePageMode.SettingsRealme -> RootRoute.FeatureSettingsRealme
     FeaturePageMode.SecurityPermission -> RootRoute.FeatureSecurityPermission
     FeaturePageMode.TouchSampling -> RootRoute.FeatureTouchSampling
+    FeaturePageMode.NotiPanel -> RootRoute.FeatureNotiPanel
     FeaturePageMode.Wallpapers -> RootRoute.FeatureWallpapers
     FeaturePageMode.Aod -> RootRoute.FeatureAod
     FeaturePageMode.Screenshot -> RootRoute.FeatureScreenshot
@@ -1156,6 +1160,7 @@ fun Root(
                     subclass(RootRoute.FeatureOShare::class)
                     subclass(RootRoute.FeatureSoftwareUpdate::class)
                     subclass(RootRoute.FeatureKeyboard::class)
+                    subclass(RootRoute.FeatureNotiPanel::class)
                     subclass(RootRoute.FeaturePictorial::class)
                     subclass(RootRoute.FeatureBrowser::class)
                     subclass(RootRoute.FeatureWeather::class)
@@ -2615,6 +2620,9 @@ fun Root(
             }
             entry<RootRoute.FeatureTouchSampling> {
                 featureEntryContent(FeaturePageMode.TouchSampling)
+            }
+            entry<RootRoute.FeatureNotiPanel> {
+                featureEntryContent(FeaturePageMode.NotiPanel)
             }
             entry<RootRoute.FeatureWallpapers> {
                 featureEntryContent(FeaturePageMode.Wallpapers)

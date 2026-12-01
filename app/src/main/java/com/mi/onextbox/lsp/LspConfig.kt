@@ -3747,57 +3747,37 @@ object LspConfig {
         ModernXposedPreferenceSync.syncNow(context)
     }
 
-    fun isNativeNotifyIconEnabledXposed(): Boolean {
-        HookConfigSnapshot.boolean(KEY_NATIVE_NOTIFY_ICON, DEFAULT_NATIVE_NOTIFY_ICON)?.let { return it }
-        readSystemPropertyToggle(PERSIST_PROP_KEY_NATIVE_NOTIFY_ICON)?.let { return it }
-        readSystemPropertyToggle(PROP_KEY_NATIVE_NOTIFY_ICON)?.let { return it }
-        readSettingsGlobalToggle(SETTINGS_KEY_NATIVE_NOTIFY_ICON)?.let { return it }
-        readFlagFile(FLAG_FILE_PATH_NATIVE_NOTIFY_ICON)?.let { return it }
-        readFlagFile(LEGACY_FLAG_FILE_PATH_NATIVE_NOTIFY_ICON)?.let { return it }
-        return runCatching {
-            val prefs = xposedPreferences
-            prefs.getBoolean(KEY_NATIVE_NOTIFY_ICON, DEFAULT_NATIVE_NOTIFY_ICON)
-        }.getOrDefault(DEFAULT_NATIVE_NOTIFY_ICON)
+    /**
+     * Hook-side toggle lookup shared by the legacy mirrored features. Order matters and must stay:
+     * snapshot, persist property, property, Settings.Global, flag files, then Xposed preferences.
+     */
+    private fun readXposedToggle(
+        key: String,
+        defaultValue: Boolean,
+        persistPropertyKey: String,
+        propertyKey: String,
+        settingsKey: String,
+        vararg flagFiles: String,
+    ): Boolean {
+        HookConfigSnapshot.boolean(key, defaultValue)?.let { return it }
+        readSystemPropertyToggle(persistPropertyKey)?.let { return it }
+        readSystemPropertyToggle(propertyKey)?.let { return it }
+        readSettingsGlobalToggle(settingsKey)?.let { return it }
+        for (path in flagFiles) readFlagFile(path)?.let { return it }
+        return runCatching { xposedPreferences.getBoolean(key, defaultValue) }.getOrDefault(defaultValue)
     }
 
-    fun isExtremeRefresh165EnabledXposed(): Boolean {
-        HookConfigSnapshot.boolean(KEY_EXTREME_REFRESH_165, false)?.let { return it }
-        readSystemPropertyToggle(PERSIST_PROP_KEY_EXTREME_REFRESH_165)?.let { return it }
-        readSystemPropertyToggle(PROP_KEY_EXTREME_REFRESH_165)?.let { return it }
-        readSettingsGlobalToggle(SETTINGS_KEY_EXTREME_REFRESH_165)?.let { return it }
-        readFlagFile(FLAG_FILE_PATH_EXTREME_REFRESH_165)?.let { return it }
-        readFlagFile(LEGACY_FLAG_FILE_PATH_EXTREME_REFRESH_165)?.let { return it }
-        return runCatching {
-            val prefs = xposedPreferences
-            prefs.getBoolean(KEY_EXTREME_REFRESH_165, false)
-        }.getOrDefault(false)
-    }
+    fun isNativeNotifyIconEnabledXposed(): Boolean =
+        readXposedToggle(KEY_NATIVE_NOTIFY_ICON, DEFAULT_NATIVE_NOTIFY_ICON, PERSIST_PROP_KEY_NATIVE_NOTIFY_ICON, PROP_KEY_NATIVE_NOTIFY_ICON, SETTINGS_KEY_NATIVE_NOTIFY_ICON, FLAG_FILE_PATH_NATIVE_NOTIFY_ICON, LEGACY_FLAG_FILE_PATH_NATIVE_NOTIFY_ICON)
 
-    fun isRecentTaskRadiusEnabledXposed(): Boolean {
-        HookConfigSnapshot.boolean(KEY_RECENT_TASK_RADIUS, false)?.let { return it }
-        readSystemPropertyToggle(PERSIST_PROP_KEY_RECENT_TASK_RADIUS)?.let { return it }
-        readSystemPropertyToggle(PROP_KEY_RECENT_TASK_RADIUS)?.let { return it }
-        readSettingsGlobalToggle(SETTINGS_KEY_RECENT_TASK_RADIUS)?.let { return it }
-        readFlagFile(FLAG_FILE_PATH_RECENT_TASK_RADIUS)?.let { return it }
-        readFlagFile(LEGACY_FLAG_FILE_PATH_RECENT_TASK_RADIUS)?.let { return it }
-        return runCatching {
-            val prefs = xposedPreferences
-            prefs.getBoolean(KEY_RECENT_TASK_RADIUS, false)
-        }.getOrDefault(false)
-    }
+    fun isExtremeRefresh165EnabledXposed(): Boolean =
+        readXposedToggle(KEY_EXTREME_REFRESH_165, false, PERSIST_PROP_KEY_EXTREME_REFRESH_165, PROP_KEY_EXTREME_REFRESH_165, SETTINGS_KEY_EXTREME_REFRESH_165, FLAG_FILE_PATH_EXTREME_REFRESH_165, LEGACY_FLAG_FILE_PATH_EXTREME_REFRESH_165)
 
-    fun isAodEnhanceEnabledXposed(): Boolean {
-        HookConfigSnapshot.boolean(KEY_AOD_ENHANCE, false)?.let { return it }
-        readSystemPropertyToggle(PERSIST_PROP_KEY_AOD_ENHANCE)?.let { return it }
-        readSystemPropertyToggle(PROP_KEY_AOD_ENHANCE)?.let { return it }
-        readSettingsGlobalToggle(SETTINGS_KEY_AOD_ENHANCE)?.let { return it }
-        readFlagFile(FLAG_FILE_PATH_AOD_ENHANCE)?.let { return it }
-        readFlagFile(LEGACY_FLAG_FILE_PATH_AOD_ENHANCE)?.let { return it }
-        return runCatching {
-            val prefs = xposedPreferences
-            prefs.getBoolean(KEY_AOD_ENHANCE, false)
-        }.getOrDefault(false)
-    }
+    fun isRecentTaskRadiusEnabledXposed(): Boolean =
+        readXposedToggle(KEY_RECENT_TASK_RADIUS, false, PERSIST_PROP_KEY_RECENT_TASK_RADIUS, PROP_KEY_RECENT_TASK_RADIUS, SETTINGS_KEY_RECENT_TASK_RADIUS, FLAG_FILE_PATH_RECENT_TASK_RADIUS, LEGACY_FLAG_FILE_PATH_RECENT_TASK_RADIUS)
+
+    fun isAodEnhanceEnabledXposed(): Boolean =
+        readXposedToggle(KEY_AOD_ENHANCE, false, PERSIST_PROP_KEY_AOD_ENHANCE, PROP_KEY_AOD_ENHANCE, SETTINGS_KEY_AOD_ENHANCE, FLAG_FILE_PATH_AOD_ENHANCE, LEGACY_FLAG_FILE_PATH_AOD_ENHANCE)
 
     fun getAssistantPowerModeXposed(): Int {
         HookConfigSnapshot.int(KEY_ASSISTANT_POWER_MODE, DEFAULT_ASSISTANT_POWER_MODE)?.let {
@@ -3818,66 +3798,20 @@ object LspConfig {
         }.getOrDefault(DEFAULT_ASSISTANT_POWER_MODE).sanitizeAssistantPowerMode()
     }
 
-    fun isAssistantGestureCircleEnabledXposed(): Boolean {
-        HookConfigSnapshot.boolean(KEY_ASSISTANT_GESTURE_CIRCLE, false)?.let { return it }
-        readSystemPropertyToggle(PERSIST_PROP_KEY_ASSISTANT_GESTURE_CIRCLE)?.let { return it }
-        readSystemPropertyToggle(PROP_KEY_ASSISTANT_GESTURE_CIRCLE)?.let { return it }
-        readSettingsGlobalToggle(SETTINGS_KEY_ASSISTANT_GESTURE_CIRCLE)?.let { return it }
-        return runCatching {
-            val prefs = xposedPreferences
-            prefs.getBoolean(KEY_ASSISTANT_GESTURE_CIRCLE, false)
-        }.getOrDefault(false)
-    }
+    fun isAssistantGestureCircleEnabledXposed(): Boolean =
+        readXposedToggle(KEY_ASSISTANT_GESTURE_CIRCLE, false, PERSIST_PROP_KEY_ASSISTANT_GESTURE_CIRCLE, PROP_KEY_ASSISTANT_GESTURE_CIRCLE, SETTINGS_KEY_ASSISTANT_GESTURE_CIRCLE)
 
-    fun isAssistantGestureCircleC17EnabledXposed(): Boolean {
-        HookConfigSnapshot.boolean(KEY_ASSISTANT_GESTURE_CIRCLE_C17, false)?.let { return it }
-        readSystemPropertyToggle(PERSIST_PROP_KEY_ASSISTANT_GESTURE_CIRCLE_C17)?.let { return it }
-        readSystemPropertyToggle(PROP_KEY_ASSISTANT_GESTURE_CIRCLE_C17)?.let { return it }
-        readSettingsGlobalToggle(SETTINGS_KEY_ASSISTANT_GESTURE_CIRCLE_C17)?.let { return it }
-        return runCatching {
-            val prefs = xposedPreferences
-            prefs.getBoolean(KEY_ASSISTANT_GESTURE_CIRCLE_C17, false)
-        }.getOrDefault(false)
-    }
+    fun isAssistantGestureCircleC17EnabledXposed(): Boolean =
+        readXposedToggle(KEY_ASSISTANT_GESTURE_CIRCLE_C17, false, PERSIST_PROP_KEY_ASSISTANT_GESTURE_CIRCLE_C17, PROP_KEY_ASSISTANT_GESTURE_CIRCLE_C17, SETTINGS_KEY_ASSISTANT_GESTURE_CIRCLE_C17)
 
-    fun isAssistantNativePowerEnabledXposed(): Boolean {
-        HookConfigSnapshot.boolean(KEY_ASSISTANT_NATIVE_POWER, false)?.let { return it }
-        readSystemPropertyToggle(PERSIST_PROP_KEY_ASSISTANT_NATIVE_POWER)?.let { return it }
-        readSystemPropertyToggle(PROP_KEY_ASSISTANT_NATIVE_POWER)?.let { return it }
-        readSettingsGlobalToggle(SETTINGS_KEY_ASSISTANT_NATIVE_POWER)?.let { return it }
-        return runCatching {
-            val prefs = xposedPreferences
-            prefs.getBoolean(KEY_ASSISTANT_NATIVE_POWER, false)
-        }.getOrDefault(false)
-    }
+    fun isAssistantNativePowerEnabledXposed(): Boolean =
+        readXposedToggle(KEY_ASSISTANT_NATIVE_POWER, false, PERSIST_PROP_KEY_ASSISTANT_NATIVE_POWER, PROP_KEY_ASSISTANT_NATIVE_POWER, SETTINGS_KEY_ASSISTANT_NATIVE_POWER)
 
-    fun isAssistantInternationalPowerChordEnabledXposed(): Boolean {
-        HookConfigSnapshot.boolean(
-            KEY_ASSISTANT_INTERNATIONAL_POWER_CHORD,
-            DEFAULT_ASSISTANT_INTERNATIONAL_POWER_CHORD,
-        )?.let { return it }
-        readSystemPropertyToggle(PERSIST_PROP_KEY_ASSISTANT_INTERNATIONAL_POWER_CHORD)
-            ?.let { return it }
-        readSystemPropertyToggle(PROP_KEY_ASSISTANT_INTERNATIONAL_POWER_CHORD)
-            ?.let { return it }
-        readSettingsGlobalToggle(SETTINGS_KEY_ASSISTANT_INTERNATIONAL_POWER_CHORD)
-            ?.let { return it }
-        return runCatching {
-            val prefs = xposedPreferences
-            prefs.getBoolean(KEY_ASSISTANT_INTERNATIONAL_POWER_CHORD, DEFAULT_ASSISTANT_INTERNATIONAL_POWER_CHORD)
-        }.getOrDefault(DEFAULT_ASSISTANT_INTERNATIONAL_POWER_CHORD)
-    }
+    fun isAssistantInternationalPowerChordEnabledXposed(): Boolean =
+        readXposedToggle(KEY_ASSISTANT_INTERNATIONAL_POWER_CHORD, DEFAULT_ASSISTANT_INTERNATIONAL_POWER_CHORD, PERSIST_PROP_KEY_ASSISTANT_INTERNATIONAL_POWER_CHORD, PROP_KEY_ASSISTANT_INTERNATIONAL_POWER_CHORD, SETTINGS_KEY_ASSISTANT_INTERNATIONAL_POWER_CHORD)
 
-    fun isAssistantNativeCircleEnabledXposed(): Boolean {
-        HookConfigSnapshot.boolean(KEY_ASSISTANT_NATIVE_CIRCLE, false)?.let { return it }
-        readSystemPropertyToggle(PERSIST_PROP_KEY_ASSISTANT_NATIVE_CIRCLE)?.let { return it }
-        readSystemPropertyToggle(PROP_KEY_ASSISTANT_NATIVE_CIRCLE)?.let { return it }
-        readSettingsGlobalToggle(SETTINGS_KEY_ASSISTANT_NATIVE_CIRCLE)?.let { return it }
-        return runCatching {
-            val prefs = xposedPreferences
-            prefs.getBoolean(KEY_ASSISTANT_NATIVE_CIRCLE, false)
-        }.getOrDefault(false)
-    }
+    fun isAssistantNativeCircleEnabledXposed(): Boolean =
+        readXposedToggle(KEY_ASSISTANT_NATIVE_CIRCLE, false, PERSIST_PROP_KEY_ASSISTANT_NATIVE_CIRCLE, PROP_KEY_ASSISTANT_NATIVE_CIRCLE, SETTINGS_KEY_ASSISTANT_NATIVE_CIRCLE)
 
     fun getRecentTaskRadiusDpXposed(): Float {
         HookConfigSnapshot.int(KEY_RECENT_TASK_RADIUS_DP, DEFAULT_RECENT_TASK_RADIUS_DP)?.let {
@@ -3966,35 +3900,11 @@ object LspConfig {
         }.getOrDefault(DEFAULT_AOD_SETTINGS_SWITCH)
     }
 
-    fun isAodSingleClickBlockEnabledXposed(): Boolean {
-        HookConfigSnapshot.boolean(
-            KEY_AOD_SINGLE_CLICK_BLOCK,
-            DEFAULT_AOD_SINGLE_CLICK_BLOCK,
-        )?.let { return it }
-        readSystemPropertyToggle(PERSIST_PROP_KEY_AOD_SINGLE_CLICK_BLOCK)?.let { return it }
-        readSystemPropertyToggle(PROP_KEY_AOD_SINGLE_CLICK_BLOCK)?.let { return it }
-        readSettingsGlobalToggle(SETTINGS_KEY_AOD_SINGLE_CLICK_BLOCK)?.let { return it }
-        return runCatching {
-            val prefs = xposedPreferences
-            prefs.getBoolean(KEY_AOD_SINGLE_CLICK_BLOCK, DEFAULT_AOD_SINGLE_CLICK_BLOCK)
-        }.getOrDefault(DEFAULT_AOD_SINGLE_CLICK_BLOCK)
-    }
+    fun isAodSingleClickBlockEnabledXposed(): Boolean =
+        readXposedToggle(KEY_AOD_SINGLE_CLICK_BLOCK, DEFAULT_AOD_SINGLE_CLICK_BLOCK, PERSIST_PROP_KEY_AOD_SINGLE_CLICK_BLOCK, PROP_KEY_AOD_SINGLE_CLICK_BLOCK, SETTINGS_KEY_AOD_SINGLE_CLICK_BLOCK)
 
-    fun isNativeNotificationBubblesEnabledXposed(): Boolean {
-        HookConfigSnapshot.boolean(
-            KEY_NATIVE_NOTIFICATION_BUBBLES,
-            DEFAULT_NATIVE_NOTIFICATION_BUBBLES,
-        )?.let { return it }
-        readSystemPropertyToggle(PERSIST_PROP_KEY_NATIVE_NOTIFICATION_BUBBLES)?.let { return it }
-        readSystemPropertyToggle(PROP_KEY_NATIVE_NOTIFICATION_BUBBLES)?.let { return it }
-        readSettingsGlobalToggle(SETTINGS_KEY_NATIVE_NOTIFICATION_BUBBLES)?.let { return it }
-        readFlagFile(FLAG_FILE_PATH_NATIVE_NOTIFICATION_BUBBLES)?.let { return it }
-        readFlagFile(LEGACY_FLAG_FILE_PATH_NATIVE_NOTIFICATION_BUBBLES)?.let { return it }
-        return runCatching {
-            val prefs = xposedPreferences
-            prefs.getBoolean(KEY_NATIVE_NOTIFICATION_BUBBLES, DEFAULT_NATIVE_NOTIFICATION_BUBBLES)
-        }.getOrDefault(DEFAULT_NATIVE_NOTIFICATION_BUBBLES)
-    }
+    fun isNativeNotificationBubblesEnabledXposed(): Boolean =
+        readXposedToggle(KEY_NATIVE_NOTIFICATION_BUBBLES, DEFAULT_NATIVE_NOTIFICATION_BUBBLES, PERSIST_PROP_KEY_NATIVE_NOTIFICATION_BUBBLES, PROP_KEY_NATIVE_NOTIFICATION_BUBBLES, SETTINGS_KEY_NATIVE_NOTIFICATION_BUBBLES, FLAG_FILE_PATH_NATIVE_NOTIFICATION_BUBBLES, LEGACY_FLAG_FILE_PATH_NATIVE_NOTIFICATION_BUBBLES)
 
     fun isSystemUiInternationalNetworkDisplayEnabledXposed(): Boolean {
         return readXposedBoolean(

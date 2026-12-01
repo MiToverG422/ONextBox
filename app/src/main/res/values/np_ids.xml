@@ -1,0 +1,4 @@
+<resources>
+    <item name="np_clip_h" type="id" />
+    <item name="np_clip_path" type="id" />
+</resources>

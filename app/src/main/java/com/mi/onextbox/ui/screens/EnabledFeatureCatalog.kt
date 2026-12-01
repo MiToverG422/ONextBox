@@ -311,9 +311,16 @@ internal object EnabledFeatureCatalog {
         return selected.filter { it.read(context) }.mapTo(mutableSetOf()) { it.title }
     }
 
+    /** First entry per title wins, and the main catalog wins over the ColorOS 16 additions. */
+    private val entriesByTitle: Map<Int, Entry> by lazy {
+        val byTitle = HashMap<Int, Entry>()
+        for (entry in entries) byTitle.putIfAbsent(entry.title, entry)
+        for (entry in colorOs16AdditionalCatalogEntries) byTitle.putIfAbsent(entry.title, entry)
+        byTitle
+    }
+
     internal fun dependenciesActive(title: Int, configured: Set<Int>): Boolean {
-        val entry = entries.firstOrNull { it.title == title }
-            ?: colorOs16AdditionalCatalogEntries.firstOrNull { it.title == title } ?: return false
+        val entry = entriesByTitle[title] ?: return false
         return entry.excludes.none { it in configured } && entry.parents.all { isActive(it, configured) }
     }
 

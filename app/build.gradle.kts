@@ -290,6 +290,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation(libs.androidx.palette.ktx)
     implementation(libs.androidx.dynamicanimation)
+    implementation(libs.androidx.recyclerview)
     implementation(project(":coui-ui"))
     implementation(project(":coui-preference"))
     implementation(project(":coui-blur"))

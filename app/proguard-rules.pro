@@ -30,3 +30,7 @@
 # classpath does not provide it for the configured minSdk.
 -dontwarn java.lang.reflect.AnnotatedType
 -keep class com.mi.onextbox.notifications.NotificationBatchRootService { *; }
+
+# NotiPanel: BadgeTool.main is launched by name through app_process (root), and the panel
+# reaches hidden framework APIs reflectively, so keep the whole package intact.
+-keep class com.mi.onextbox.notipanel.** { *; }
