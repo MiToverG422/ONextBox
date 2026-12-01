@@ -307,7 +307,10 @@ internal fun SettingsFeaturesPage(
                     checked = extremeRefresh165Enabled,
                     onCheckedChange = onExtremeRefresh165EnabledChange,
                     hasDividerAbove = true,
+                    hasDividerBelow = true,
                 )}
+            SettingsDivider()
+            Refresh165ModuleRow(hasDividerAbove = true)
         }
     }
 

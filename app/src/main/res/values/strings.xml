@@ -170,6 +170,12 @@
     <string name="feature_group_developer_options">Developer options</string>
     <string name="feature_extreme_refresh_165_title">Global 165Hz extreme refresh (ColorOS 16)</string>
     <string name="feature_extreme_refresh_165_summary">Enable global 165Hz high refresh, It follows system strategy and can effectively prevent frame drops in some scenarios, Please enable &quot;165Hz Extreme Refresh&quot; in Developer options, Requires a system restart</string>
+    <string name="refresh165_module_title">Refresh165 module (120/144/165Hz)</string>
+    <string name="refresh165_module_summary">Installs the Refresh165 KernelSU module: adds 120/144/165 Hz default and per-app refresh rates to system Settings. Pick the module zip the first time you turn it on. Restart to apply</string>
+    <string name="refresh165_module_installing">Installing the module… this can take a minute</string>
+    <string name="refresh165_module_reboot">Done. Restart the phone to apply</string>
+    <string name="refresh165_module_failed">Failed: %1$s</string>
+    <string name="refresh165_module_unavailable">Requires KernelSU root</string>
     <string name="feature_permission_monitor_title">Show permission monitor block</string>
     <string name="feature_permission_monitor_summary">Restore the &quot;Disable permission monitoring&quot; option in Developer options (hidden after 16.1, now renamed to &quot;Disable system optimization&quot;)</string>
     <string name="feature_settings_force_google_title">Force show Google</string>

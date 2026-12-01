@@ -142,6 +142,12 @@
     <string name="feature_group_developer_options">개발자 옵션</string>
     <string name="feature_extreme_refresh_165_title">글로벌 165Hz 익스트림 리프레시(ColorOS 16)</string>
     <string name="feature_extreme_refresh_165_summary">전역 165Hz 높은 새로 고침을 활성화합니다. 이는 시스템 전략을 따르며 일부 시나리오에서 프레임 드롭을 효과적으로 방지할 수 있습니다. 개발자 옵션에서 \"165Hz Extreme Refresh\"를 활성화하십시오. 시스템을 다시 시작해야 합니다</string>
+    <string name="refresh165_module_title">Refresh165 모듈 (120/144/165Hz)</string>
+    <string name="refresh165_module_summary">Refresh165 KernelSU 모듈을 설치해 시스템 설정에 120/144/165Hz 기본 주사율과 앱별 주사율을 추가합니다. 처음 켤 때 모듈 zip을 선택하세요. 재부팅 후 적용됩니다</string>
+    <string name="refresh165_module_installing">모듈 설치 중… 1분 정도 걸릴 수 있습니다</string>
+    <string name="refresh165_module_reboot">완료. 재부팅하면 적용됩니다</string>
+    <string name="refresh165_module_failed">실패: %1$s</string>
+    <string name="refresh165_module_unavailable">KernelSU 루트에서만 사용할 수 있습니다</string>
     <string name="feature_permission_monitor_title">권한 모니터 블록 표시</string>
     <string name="feature_permission_monitor_summary">개발자 옵션에서 \"권한 모니터링 비활성화\" 옵션을 복원합니다(16.1 이후에는 숨겨졌으나 이제 \"시스템 최적화 비활성화\"로 이름이 변경됨)</string>
     <string name="feature_settings_force_google_title">강제 쇼 Google</string>

@@ -95,6 +95,12 @@
     <string name="feature_group_recent_tasks">最近任务</string>
     <string name="feature_extreme_refresh_165_title">全局165Hz极速高刷(ColorOS 16)</string>
     <string name="feature_extreme_refresh_165_summary">启用全局165Hz高刷，走的系统策略，有效防止某些掉帧情况，需要在开发者模式打开“165HZ极速高刷”，需要重启系统</string>
+    <string name="refresh165_module_title">Refresh165 模块（120/144/165Hz）</string>
+    <string name="refresh165_module_summary">安装 Refresh165 KernelSU 模块：在系统设置中加入 120/144/165Hz 默认刷新率和逐应用刷新率。首次开启时选择模块 zip，重启后生效</string>
+    <string name="refresh165_module_installing">正在安装模块…可能需要一分钟</string>
+    <string name="refresh165_module_reboot">完成，重启手机后生效</string>
+    <string name="refresh165_module_failed">失败：%1$s</string>
+    <string name="refresh165_module_unavailable">需要 KernelSU root</string>
     <string name="feature_permission_monitor_title">恢复显示“禁止权限监控”</string>
     <string name="feature_permission_monitor_summary">恢复显示开发者选项中的“禁止权限监控”(此选项在16.1之后被隐藏，现改名“禁止系统优化”)</string>
     <string name="feature_settings_force_google_title">强制显示 Google</string>

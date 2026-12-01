@@ -142,6 +142,12 @@
     <string name="feature_group_developer_options">Параметры разработчика</string>
     <string name="feature_extreme_refresh_165_title">Глобальное экстремальное обновление с частотой 165 Гц (ColorOS 16)</string>
     <string name="feature_extreme_refresh_165_summary">Включить глобальное обновление с частотой 165 Гц. Оно соответствует системной стратегии и может эффективно предотвращать пропадание кадров в некоторых сценариях. Включите «Чрезвычайное обновление 165 Гц» в настройках разработчика. Требуется перезагрузка системы</string>
+    <string name="refresh165_module_title">Модуль Refresh165 (120/144/165 Гц)</string>
+    <string name="refresh165_module_summary">Устанавливает модуль KernelSU Refresh165: добавляет в системные настройки частоту 120/144/165 Гц по умолчанию и для отдельных приложений. При первом включении выберите zip модуля. Применяется после перезагрузки</string>
+    <string name="refresh165_module_installing">Установка модуля… это может занять минуту</string>
+    <string name="refresh165_module_reboot">Готово. Перезагрузите телефон</string>
+    <string name="refresh165_module_failed">Ошибка: %1$s</string>
+    <string name="refresh165_module_unavailable">Требуется root через KernelSU</string>
     <string name="feature_permission_monitor_title">Показать блок монитора разрешений</string>
     <string name="feature_permission_monitor_summary">Восстановите параметр «Отключить мониторинг разрешений» в настройках разработчика (скрыт после версии 16.1, теперь переименован в «Отключить оптимизацию системы»)</string>
     <string name="feature_settings_force_google_title">Силовое шоу Google</string>
