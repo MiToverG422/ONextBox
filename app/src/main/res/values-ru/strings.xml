@@ -156,8 +156,8 @@
     <string name="feature_settings_skip_special_permission_risk_confirm_summary">Пропускать всплывающие окна с предупреждениями о рисках при предоставлении специальных разрешений</string>
     <string name="feature_settings_c15_about_layout_summary">Используйте карту ColorOS 15 и макет информации в разделе «Об устройстве», сохраняя закругленные углы ColorOS 17</string>
     <string name="feature_group_screen_refresh_rate">Частота обновления экрана</string>
-    <string name="feature_settings_unlock_refresh_rate_title">Разблокируйте встроенную экстремальную частоту обновления</string>
-    <string name="feature_settings_unlock_refresh_rate_summary">Добавляет в меню частоты обновления системных настроек максимальную частоту (на этом телефоне 165 Гц), а при поддержке экрана — и 90 Гц. При 165 Гц после 3,5 с без касаний экран переходит в режим 120 Гц, чтобы LTPO мог опуститься до 1 Гц; касание сразу возвращает 165 Гц. Режим 1 Гц применяется после перезагрузки</string>
+    <string name="feature_settings_unlock_refresh_rate_title">Разблокировать 165 Гц</string>
+    <string name="feature_settings_unlock_refresh_rate_summary">Добавляет 165 Гц в меню частоты обновления системных настроек, а при поддержке экрана — и 90 Гц. При 165 Гц после 3,5 с без касаний экран переходит в режим 120 Гц, чтобы LTPO мог опуститься до 1 Гц; касание сразу возвращает 165 Гц. Режим 1 Гц применяется после перезагрузки</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_title">Force глобальная экстремальная частота обновления</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_summary">Применить выбранную собственную максимальную частоту обновления к общесистемной стратегии частоты обновления</string>
     <string name="feature_settings_international_title">Включить глобальные настройки</string>
