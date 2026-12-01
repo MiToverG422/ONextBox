@@ -142,8 +142,6 @@
     <string name="feature_group_developer_options">開發人員選項</string>
     <string name="feature_extreme_refresh_165_title">全局 165 Hz 極速高刷（ColorOS 16）</string>
     <string name="feature_extreme_refresh_165_summary">用系統策略開啟全局 165 Hz 高刷，減少部分掉幀情況；要先喺開發人員模式開啟「165 Hz 極速高刷」，再重新啟動系統</string>
-    <string name="feature_refresh_165_idle_title">165Hz 閒置時降到 1Hz</string>
-    <string name="feature_refresh_165_idle_summary">系統刷新率用緊 165Hz 嘅時候，3.5 秒冇掂過螢幕就轉去 120Hz 模式，等 LTPO 可以降到 1Hz（165Hz 模式最低得 33Hz）。一掂螢幕即刻返 165Hz。請熄咗全局 165Hz 極速高刷同 LTPO/LTPS 動態降頻防止。重新開機後生效</string>
     <string name="feature_permission_monitor_title">重新顯示「禁止權限監控」</string>
     <string name="feature_permission_monitor_summary">重新顯示開發人員選項入面嘅「禁止權限監控」（16.1 之後隱藏咗，而家改名做「禁止系統優化」）</string>
     <string name="feature_settings_force_google_title">強制顯示 Google</string>
@@ -159,7 +157,7 @@
     <string name="feature_settings_c15_about_layout_summary">將「關於本機」頁面嘅卡片同資料改用 ColorOS 15 排版，保留 ColorOS 17 嘅圓角</string>
     <string name="feature_group_screen_refresh_rate">屏幕更新率</string>
     <string name="feature_settings_unlock_refresh_rate_title">解鎖官方極限更新率</string>
-    <string name="feature_settings_unlock_refresh_rate_summary">顯示官方 90 Hz 同極限更新率檔位，螢幕支援先會提供 90 Hz</string>
+    <string name="feature_settings_unlock_refresh_rate_summary">喺系統設定嘅刷新率選單加入最高刷新率（呢部機係 165Hz），螢幕支援嘅話亦會加入 90Hz。用緊 165Hz 嘅時候，3.5 秒冇掂螢幕就轉去 120Hz 模式，等 LTPO 可以降到 1Hz；一掂螢幕即刻返 165Hz。1Hz 部分重新開機後生效</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_title">強制全局極速高刷</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_summary">將你揀咗嘅官方極速高刷檔位套用到系統全局更新率策略</string>
     <string name="feature_settings_international_title">啟用國際版設定</string>

@@ -307,10 +307,7 @@ internal fun SettingsFeaturesPage(
                     checked = extremeRefresh165Enabled,
                     onCheckedChange = onExtremeRefresh165EnabledChange,
                     hasDividerAbove = true,
-                    hasDividerBelow = true,
                 )}
-            SettingsDivider()
-            RefreshRateIdleRow(hasDividerAbove = true)
         }
     }
 

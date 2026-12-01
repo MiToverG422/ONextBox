@@ -72,8 +72,11 @@ internal object RefreshRateIdleHooker {
         }.getOrDefault(result)
     }
 
-    /** The older forced-165 hook and the "no LTPO downshift" option both win over this feature. */
-    private fun active(): Boolean = RefreshRateIdleSettings.enabledXposed() &&
+    /**
+     * Part of "unlock native extreme refresh rate": the same switch that adds 165 Hz to the Settings menu.
+     * The older forced-165 hook and the "no LTPO downshift" option both win over this feature.
+     */
+    private fun active(): Boolean = LspConfig.isSettingsRefreshRateUnlockedXposed() &&
         !LspConfig.isExtremeRefresh165EnabledXposed() &&
         !SettingsFixedRefreshRateHooker.hasFixedSelection()
 

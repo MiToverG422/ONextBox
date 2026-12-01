@@ -134,7 +134,7 @@ object FrameworkHooker {
                 LspConfig.isExtremeRefresh165EnabledXposed()
             }.getOrDefault(false),
             idleDownshift = runCatching {
-                RefreshRateIdleSettings.enabledXposed()
+                LspConfig.isSettingsRefreshRateUnlockedXposed()
             }.getOrDefault(false),
         )
     }
