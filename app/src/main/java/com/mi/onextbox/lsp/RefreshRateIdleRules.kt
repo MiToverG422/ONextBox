@@ -10,7 +10,7 @@ package com.mi.onextbox.lsp
 internal object RefreshRateIdleRules {
     const val RATE_165_ID = 7
     const val RATE_120_ID = 3
-    const val IDLE_DELAY_MS = 3_500L
+    const val IDLE_DELAY_MS = 2_000L
 
     /** Only the 165 Hz pick is lowered; every other OEM decision (60 Hz video, thermal, etc.) passes through. */
     fun pick(original: Int, idle: Boolean): Int = if (idle && original == RATE_165_ID) RATE_120_ID else original

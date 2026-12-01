@@ -157,7 +157,7 @@
     <string name="feature_settings_c15_about_layout_summary">將「關於本機」頁面嘅卡片同資料改用 ColorOS 15 排版，保留 ColorOS 17 嘅圓角</string>
     <string name="feature_group_screen_refresh_rate">屏幕更新率</string>
     <string name="feature_settings_unlock_refresh_rate_title">解鎖 165Hz</string>
-    <string name="feature_settings_unlock_refresh_rate_summary">喺系統設定嘅刷新率選單加入 165Hz（螢幕支援嘅話亦會加入 90Hz），揀咗 165Hz 之後唔止廠商指定嘅 App，所有一般 App 都會用。用緊 165Hz 嘅時候，3.5 秒冇掂螢幕就轉去 120Hz 模式，等 LTPO 可以降到 1Hz；一掂螢幕即刻返 165Hz。1Hz 部分重新開機後生效</string>
+    <string name="feature_settings_unlock_refresh_rate_summary">喺系統設定嘅刷新率選單加入 165Hz（螢幕支援嘅話亦會加入 90Hz），揀咗 165Hz 之後唔止廠商指定嘅 App，所有一般 App 都會用。用緊 165Hz 嘅時候，2 秒冇掂螢幕就轉去 120Hz 模式，等 LTPO 可以降到 1Hz；一掂螢幕即刻返 165Hz。1Hz 部分重新開機後生效</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_title">強制全局極速高刷</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_summary">將你揀咗嘅官方極速高刷檔位套用到系統全局更新率策略</string>
     <string name="feature_settings_international_title">啟用國際版設定</string>

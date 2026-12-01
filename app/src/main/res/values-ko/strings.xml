@@ -157,7 +157,7 @@
     <string name="feature_settings_c15_about_layout_summary">ColorOS 15 카드와 장치 정보의 정보 레이아웃을 사용하여 ColorOS 17 둥근 모서리를 유지합니다</string>
     <string name="feature_group_screen_refresh_rate">화면 새로 고침 빈도</string>
     <string name="feature_settings_unlock_refresh_rate_title">165Hz 잠금 해제</string>
-    <string name="feature_settings_unlock_refresh_rate_summary">시스템 설정의 주사율 메뉴에 165Hz를 추가하고(화면이 지원하면 90Hz도), 165Hz를 고르면 제조사가 지정한 일부 앱뿐 아니라 모든 일반 앱에 적용합니다. 165Hz를 쓰는 중 화면을 3.5초 동안 만지지 않으면 120Hz 모드로 바꿔 LTPO가 1Hz까지 내려가고, 화면을 만지면 바로 165Hz로 돌아옵니다. 1Hz 동작은 재부팅 후 적용됩니다</string>
+    <string name="feature_settings_unlock_refresh_rate_summary">시스템 설정의 주사율 메뉴에 165Hz를 추가하고(화면이 지원하면 90Hz도), 165Hz를 고르면 제조사가 지정한 일부 앱뿐 아니라 모든 일반 앱에 적용합니다. 165Hz를 쓰는 중 화면을 2초 동안 만지지 않으면 120Hz 모드로 바꿔 LTPO가 1Hz까지 내려가고, 화면을 만지면 바로 165Hz로 돌아옵니다. 1Hz 동작은 재부팅 후 적용됩니다</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_title">글로벌 극한 재생률 강제 적용</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_summary">선택한 기본 극한 새로 고침 빈도를 시스템 전체 새로 고침 빈도 전략에 적용합니다</string>
     <string name="feature_settings_international_title">전역 설정 활성화</string>
