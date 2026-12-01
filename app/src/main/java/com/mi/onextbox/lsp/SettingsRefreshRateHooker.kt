@@ -61,5 +61,7 @@ internal object SettingsRefreshRateHooker {
         }
         runCatching { SettingsNativeRefreshRateMenu.hook(classLoader, utils) }
             .onFailure { HookLog.w(TAG, "native 90 Hz menu hooks unavailable", it) }
+        runCatching { SettingsRefreshRateLabel.hook(classLoader) }
+            .onFailure { HookLog.w(TAG, "extreme-rate label hooks unavailable", it) }
     }
 }
