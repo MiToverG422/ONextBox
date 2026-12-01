@@ -161,7 +161,15 @@ class OverlayService : Service() {
         }, A11Y_WARN_DELAY_MS)
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 매번 startForegroundService()로 다시 불릴 때마다 startForeground()를 다시 불러야 한다.
+        // (이미 실행 중이어도 마찬가지 — 안 부르면 시스템이 ForegroundServiceDidNotStartInTime으로 앱을 죽인다)
+        // 그 뒤 접근성이 연결돼 있으면 다시 알림을 내린다.
+        foreground = false
+        enterForeground()
+        syncForegroundState()
+        return START_STICKY
+    }
 
     override fun onDestroy() {
         instance = null
