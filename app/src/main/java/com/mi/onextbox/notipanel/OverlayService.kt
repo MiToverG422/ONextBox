@@ -67,7 +67,6 @@ class OverlayService : Service() {
     private var forceShow = false
     private var panel: PanelDialog? = null
     private var rootWatcher: RootHomeWatcher? = null
-    private var foreground = false               // 상주 알림을 띄운 상태인지
     private val handler = Handler(Looper.getMainLooper())
 
     private val homeListener: (Boolean) -> Unit = { updateVisibility() }
@@ -164,10 +163,7 @@ class OverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // 매번 startForegroundService()로 다시 불릴 때마다 startForeground()를 다시 불러야 한다.
         // (이미 실행 중이어도 마찬가지 — 안 부르면 시스템이 ForegroundServiceDidNotStartInTime으로 앱을 죽인다)
-        // 그 뒤 접근성이 연결돼 있으면 다시 알림을 내린다.
-        foreground = false
         enterForeground()
-        syncForegroundState()
         return START_STICKY
     }
 
@@ -201,31 +197,16 @@ class OverlayService : Service() {
         enterForeground()
     }
 
-    private fun enterForeground() {
-        if (foreground) return
-        val n = buildStatus()
-        runCatching {
-            if (Build.VERSION.SDK_INT >= 34) {
-                startForeground(NOTI_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            } else {
-                startForeground(NOTI_ID, n)
-            }
-            foreground = true
-        }
-    }
-
     /**
-     * 접근성 서비스가 연결돼 있으면 시스템이 그 바인딩으로 프로세스를 살려 두므로
-     * 상주 알림 없이도 사이드바가 유지된다. 루트 감지로 돌아갈 때만 다시 알림을 띄운다.
+     * 서비스는 항상 포그라운드로 둔다. 포그라운드가 아니면 시스템이 백그라운드 서비스로 보고
+     * 멈춰 버려서, 알림이 와도 사이드바/패널이 안 뜨다가 앱을 열어야 다시 살아난다.
      */
-    private fun syncForegroundState() {
-        if (A11yService.instance != null) {
-            if (foreground) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                foreground = false
-            }
+    private fun enterForeground() {
+        val n = buildStatus()
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTI_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
-            enterForeground()
+            startForeground(NOTI_ID, n)
         }
     }
 
@@ -260,8 +241,11 @@ class OverlayService : Service() {
     }
 
     private fun refreshStatus() {
-        if (!foreground) return   // 알림을 내린 상태에서 notify하면 다시 떠버림
-        getSystemService(NotificationManager::class.java).notify(NOTI_ID, buildStatus())
+        val nm = getSystemService(NotificationManager::class.java)
+        // Android 13+에선 상주 알림도 옆으로 밀어 지울 수 있다. 사용자가 지웠으면 상태 갱신으로 다시 띄우지 않는다.
+        // (서비스는 그대로 포그라운드라 계속 동작한다)
+        if (nm.activeNotifications.none { it.id == NOTI_ID }) return
+        nm.notify(NOTI_ID, buildStatus())
     }
 
     // ───────── 홈 감지 (접근성 없으면 루트) ─────────
@@ -275,7 +259,6 @@ class OverlayService : Service() {
         } else {
             rootWatcher?.stop(); rootWatcher = null
         }
-        syncForegroundState()
         refreshStatus()
     }
 
