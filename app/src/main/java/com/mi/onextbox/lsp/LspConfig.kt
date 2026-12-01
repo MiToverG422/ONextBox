@@ -2220,6 +2220,10 @@ object LspConfig {
             ),
             settingsGlobalKey = SETTINGS_KEY_SETTINGS_UNLOCK_REFRESH_RATE,
         )
+        // One switch: 165 Hz in the Settings menu also applies it to every ordinary app.
+        if (isSettingsForceGlobalExtremeRefreshRateEnabled(context) != enabled) {
+            setSettingsForceGlobalExtremeRefreshRateEnabled(context, enabled)
+        }
         // Do this only on an actual off -> on transition, never at boot synchronization or
         // while disabling. Later 90/120/extreme selections remain exclusively OEM menu actions.
         if (initialization != null && isSettingsRefreshRateUnlocked(context)) {

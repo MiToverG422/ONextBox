@@ -157,7 +157,7 @@
     <string name="feature_settings_c15_about_layout_summary">ColorOS 15 カードとデバイス情報の情報レイアウトを使用し、ColorOS 17 の角を丸く保ちます</string>
     <string name="feature_group_screen_refresh_rate">画面のリフレッシュ レート</string>
     <string name="feature_settings_unlock_refresh_rate_title">165Hz のロックを解除</string>
-    <string name="feature_settings_unlock_refresh_rate_summary">システム設定のリフレッシュレートメニューに 165Hz を追加します。画面が対応していれば 90Hz も追加されます。165Hz 使用中に 3.5 秒間画面に触れないと 120Hz モードに切り替えて LTPO が 1Hz まで下がり、画面に触れるとすぐ 165Hz に戻ります。1Hz の動作は再起動後に反映されます</string>
+    <string name="feature_settings_unlock_refresh_rate_summary">システム設定のリフレッシュレートメニューに 165Hz を追加し（画面が対応していれば 90Hz も）、165Hz を選ぶとメーカー指定のアプリだけでなくすべての一般アプリに適用します。165Hz 使用中に 3.5 秒間画面に触れないと 120Hz モードに切り替えて LTPO が 1Hz まで下がり、画面に触れるとすぐ 165Hz に戻ります。1Hz の動作は再起動後に反映されます</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_title">グローバルな極端なリフレッシュ レートを強制する</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_summary">選択したネイティブの極端なリフレッシュ レートをシステム全体のリフレッシュ レート戦略に適用します</string>
     <string name="feature_settings_international_title">グローバル設定を有効にする</string>

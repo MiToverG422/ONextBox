@@ -162,7 +162,7 @@
     <string name="feature_settings_c15_about_layout_summary">將「關於本機」頁面的卡片與資訊改為 ColorOS 15 版面配置，保留 ColorOS 17 圓角</string>
     <string name="feature_group_screen_refresh_rate">螢幕更新率</string>
     <string name="feature_settings_unlock_refresh_rate_title">解鎖 165Hz</string>
-    <string name="feature_settings_unlock_refresh_rate_summary">在系統設定的更新率選單中加入 165Hz，螢幕支援時也會加入 90Hz。使用 165Hz 時，3.5 秒未觸控即切換到 120Hz 模式，讓 LTPO 可降至 1Hz；觸控螢幕立即恢復 165Hz。1Hz 部分重新開機後生效</string>
+    <string name="feature_settings_unlock_refresh_rate_summary">在系統設定的更新率選單中加入 165Hz（螢幕支援時也加入 90Hz），選擇 165Hz 後不只廠商指定的應用程式，所有一般應用程式都會使用。使用 165Hz 時，3.5 秒未觸控即切換到 120Hz 模式，讓 LTPO 可降至 1Hz；觸控螢幕立即恢復 165Hz。1Hz 部分重新開機後生效</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_title">強制全域極速高更新率</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_summary">將已選的官方極速高更新率檔位套用至系統全域更新率策略</string>
     <string name="feature_settings_international_title">啟用國際版設定</string>
