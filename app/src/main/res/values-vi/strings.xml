@@ -148,6 +148,9 @@
     <string name="refresh165_module_reboot">Xong. Khởi động lại máy để áp dụng</string>
     <string name="refresh165_module_failed">Thất bại: %1$s</string>
     <string name="refresh165_module_unavailable">Cần root KernelSU</string>
+    <string name="feature_default_refresh_rate_title">Tần số quét cao mặc định</string>
+    <string name="feature_default_refresh_rate_off">Tắt</string>
+    <string name="feature_default_refresh_rate_summary">Khi tần số quét trong Cài đặt hệ thống ở mức «Cực cao», ứng dụng thường dùng tần số này làm mặc định. Trò chơi, ứng dụng video, ứng dụng được đặt riêng và giới hạn hệ thống (nhiệt, tiết kiệm pin) vẫn giữ nguyên. Áp dụng sau khi khởi động lại</string>
     <string name="feature_permission_monitor_title">Hiển thị khối giám sát quyền</string>
     <string name="feature_permission_monitor_summary">Khôi phục tùy chọn \"Tắt giám sát quyền\" trong Tùy chọn nhà phát triển (ẩn sau 16.1, hiện được đổi tên thành \"Tắt tối ưu hóa hệ thống\")</string>
     <string name="feature_settings_force_google_title">Lực lượng hiển thị Google</string>

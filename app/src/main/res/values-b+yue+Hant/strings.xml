@@ -148,6 +148,9 @@
     <string name="refresh165_module_reboot">完成，重新開機後生效</string>
     <string name="refresh165_module_failed">失敗：%1$s</string>
     <string name="refresh165_module_unavailable">需要 KernelSU root</string>
+    <string name="feature_default_refresh_rate_title">預設高刷新率</string>
+    <string name="feature_default_refresh_rate_off">關閉</string>
+    <string name="feature_default_refresh_rate_summary">喺系統設定嘅刷新率揀咗「極高」嘅時候，一般 App 預設用呢個刷新率。遊戲、影片 App、逐個設定咗嘅 App 同溫控、慳電等系統限制維持不變。重新開機後生效</string>
     <string name="feature_permission_monitor_title">重新顯示「禁止權限監控」</string>
     <string name="feature_permission_monitor_summary">重新顯示開發人員選項入面嘅「禁止權限監控」（16.1 之後隱藏咗，而家改名做「禁止系統優化」）</string>
     <string name="feature_settings_force_google_title">強制顯示 Google</string>

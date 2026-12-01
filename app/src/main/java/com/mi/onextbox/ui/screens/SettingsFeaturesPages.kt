@@ -310,6 +310,8 @@ internal fun SettingsFeaturesPage(
                     hasDividerBelow = true,
                 )}
             SettingsDivider()
+            RefreshRateDefaultRow()
+            SettingsDivider()
             Refresh165ModuleRow(hasDividerAbove = true)
         }
     }

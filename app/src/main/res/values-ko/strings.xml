@@ -148,6 +148,9 @@
     <string name="refresh165_module_reboot">완료. 재부팅하면 적용됩니다</string>
     <string name="refresh165_module_failed">실패: %1$s</string>
     <string name="refresh165_module_unavailable">KernelSU 루트에서만 사용할 수 있습니다</string>
+    <string name="feature_default_refresh_rate_title">기본 고주사율</string>
+    <string name="feature_default_refresh_rate_off">끔</string>
+    <string name="feature_default_refresh_rate_summary">시스템 설정의 화면 새로 고침 빈도를 \'극한 높음\'으로 둔 상태에서 일반 앱의 기본 주사율로 적용됩니다. 게임·동영상 앱, 앱별로 직접 정한 주사율, 발열·절전 같은 시스템 제한은 그대로 유지됩니다. 재부팅 후 적용됩니다</string>
     <string name="feature_permission_monitor_title">권한 모니터 블록 표시</string>
     <string name="feature_permission_monitor_summary">개발자 옵션에서 \"권한 모니터링 비활성화\" 옵션을 복원합니다(16.1 이후에는 숨겨졌으나 이제 \"시스템 최적화 비활성화\"로 이름이 변경됨)</string>
     <string name="feature_settings_force_google_title">강제 쇼 Google</string>

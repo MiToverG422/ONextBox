@@ -176,6 +176,9 @@
     <string name="refresh165_module_reboot">Done. Restart the phone to apply</string>
     <string name="refresh165_module_failed">Failed: %1$s</string>
     <string name="refresh165_module_unavailable">Requires KernelSU root</string>
+    <string name="feature_default_refresh_rate_title">Default high refresh rate</string>
+    <string name="feature_default_refresh_rate_off">Off</string>
+    <string name="feature_default_refresh_rate_summary">In the extreme-high refresh mode of system Settings, ordinary apps use this rate by default. Games, video apps, apps you set individually and system limits (heat, power saving) keep their own rate. Takes effect after a restart</string>
     <string name="feature_permission_monitor_title">Show permission monitor block</string>
     <string name="feature_permission_monitor_summary">Restore the &quot;Disable permission monitoring&quot; option in Developer options (hidden after 16.1, now renamed to &quot;Disable system optimization&quot;)</string>
     <string name="feature_settings_force_google_title">Force show Google</string>

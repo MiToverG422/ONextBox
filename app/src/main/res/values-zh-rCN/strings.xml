@@ -101,6 +101,9 @@
     <string name="refresh165_module_reboot">完成，重启手机后生效</string>
     <string name="refresh165_module_failed">失败：%1$s</string>
     <string name="refresh165_module_unavailable">需要 KernelSU root</string>
+    <string name="feature_default_refresh_rate_title">默认高刷新率</string>
+    <string name="feature_default_refresh_rate_off">关闭</string>
+    <string name="feature_default_refresh_rate_summary">在系统设置的刷新率为「极高」时，普通应用默认使用此刷新率。游戏、视频应用、单独设置的应用以及温控、省电等系统限制保持不变。重启后生效</string>
     <string name="feature_permission_monitor_title">恢复显示“禁止权限监控”</string>
     <string name="feature_permission_monitor_summary">恢复显示开发者选项中的“禁止权限监控”(此选项在16.1之后被隐藏，现改名“禁止系统优化”)</string>
     <string name="feature_settings_force_google_title">强制显示 Google</string>

@@ -148,6 +148,9 @@
     <string name="refresh165_module_reboot">Готово. Перезагрузите телефон</string>
     <string name="refresh165_module_failed">Ошибка: %1$s</string>
     <string name="refresh165_module_unavailable">Требуется root через KernelSU</string>
+    <string name="feature_default_refresh_rate_title">Высокая частота по умолчанию</string>
+    <string name="feature_default_refresh_rate_off">Выкл.</string>
+    <string name="feature_default_refresh_rate_summary">В режиме «Сверхвысокая» частоты обновления системных настроек обычные приложения по умолчанию используют эту частоту. Игры, видеоприложения, приложения с отдельной настройкой и системные ограничения (нагрев, энергосбережение) сохраняются. Применяется после перезагрузки</string>
     <string name="feature_permission_monitor_title">Показать блок монитора разрешений</string>
     <string name="feature_permission_monitor_summary">Восстановите параметр «Отключить мониторинг разрешений» в настройках разработчика (скрыт после версии 16.1, теперь переименован в «Отключить оптимизацию системы»)</string>
     <string name="feature_settings_force_google_title">Силовое шоу Google</string>
