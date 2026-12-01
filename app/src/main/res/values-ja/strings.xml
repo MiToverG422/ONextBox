@@ -142,15 +142,8 @@
     <string name="feature_group_developer_options">開発者向けオプション</string>
     <string name="feature_extreme_refresh_165_title">グローバル 165Hz エクストリーム リフレッシュ (ColorOS 16)</string>
     <string name="feature_extreme_refresh_165_summary">グローバル 165Hz 高リフレッシュを有効にします。システム戦略に従い、一部のシナリオでフレーム ドロップを効果的に防止できます。開発者向けオプションで「165Hz エクストリーム リフレッシュ」を有効にしてください。システムの再起動が必要です</string>
-    <string name="refresh165_module_title">Refresh165 モジュール（120/144/165Hz）</string>
-    <string name="refresh165_module_summary">Refresh165 KernelSU モジュールをインストールし、システム設定に 120/144/165Hz の既定リフレッシュレートとアプリ別設定を追加します。初回オン時にモジュールの zip を選択してください。再起動後に反映されます</string>
-    <string name="refresh165_module_installing">モジュールをインストール中…1 分ほどかかる場合があります</string>
-    <string name="refresh165_module_reboot">完了しました。再起動すると反映されます</string>
-    <string name="refresh165_module_failed">失敗: %1$s</string>
-    <string name="refresh165_module_unavailable">KernelSU の root が必要です</string>
-    <string name="feature_default_refresh_rate_title">既定の高リフレッシュレート</string>
-    <string name="feature_default_refresh_rate_off">オフ</string>
-    <string name="feature_default_refresh_rate_summary">システム設定のリフレッシュレートが「極高」のとき、一般アプリの既定レートとして使われます。ゲーム・動画アプリ、個別に設定したアプリ、発熱・省電力などのシステム制限はそのままです。再起動後に反映されます</string>
+    <string name="feature_refresh_165_idle_title">165Hz をアイドル時に 1Hz まで下げる</string>
+    <string name="feature_refresh_165_idle_summary">システムのリフレッシュレートが 165Hz のとき、3.5 秒間画面に触れないと 120Hz モードに切り替え、LTPO が 1Hz まで下がれるようにします（165Hz モードは 33Hz まで）。画面に触れるとすぐ 165Hz に戻ります。グローバル 165Hz エクストリーム リフレッシュと LTPO/LTPS 動的低下防止はオフにしてください。再起動後に反映されます</string>
     <string name="feature_permission_monitor_title">権限監視ブロックの表示</string>
     <string name="feature_permission_monitor_summary">開発者向けオプションの「アクセス許可の監視を無効にする」オプションを復元します (16.1 以降は非表示になりましたが、「システム最適化を無効にする」に名前が変更されました)</string>
     <string name="feature_settings_force_google_title">強制表示 Google</string>

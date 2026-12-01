@@ -142,15 +142,8 @@
     <string name="feature_group_developer_options">Tùy chọn nhà phát triển</string>
     <string name="feature_extreme_refresh_165_title">Làm mới cực cao 165Hz toàn cầu (ColorOS 16)</string>
     <string name="feature_extreme_refresh_165_summary">Cho phép làm mới cao 165Hz toàn cầu, Nó tuân theo chiến lược hệ thống và có thể ngăn chặn hiện tượng rớt khung hình một cách hiệu quả trong một số trường hợp, Vui lòng bật \"Làm mới cực cao 165Hz\" trong tùy chọn Nhà phát triển, Yêu cầu khởi động lại hệ thống</string>
-    <string name="refresh165_module_title">Mô-đun Refresh165 (120/144/165Hz)</string>
-    <string name="refresh165_module_summary">Cài mô-đun KernelSU Refresh165: thêm tần số quét mặc định và theo từng ứng dụng 120/144/165Hz vào Cài đặt hệ thống. Chọn tệp zip của mô-đun khi bật lần đầu. Áp dụng sau khi khởi động lại</string>
-    <string name="refresh165_module_installing">Đang cài mô-đun… có thể mất khoảng một phút</string>
-    <string name="refresh165_module_reboot">Xong. Khởi động lại máy để áp dụng</string>
-    <string name="refresh165_module_failed">Thất bại: %1$s</string>
-    <string name="refresh165_module_unavailable">Cần root KernelSU</string>
-    <string name="feature_default_refresh_rate_title">Tần số quét cao mặc định</string>
-    <string name="feature_default_refresh_rate_off">Tắt</string>
-    <string name="feature_default_refresh_rate_summary">Khi tần số quét trong Cài đặt hệ thống ở mức «Cực cao», ứng dụng thường dùng tần số này làm mặc định. Trò chơi, ứng dụng video, ứng dụng được đặt riêng và giới hạn hệ thống (nhiệt, tiết kiệm pin) vẫn giữ nguyên. Áp dụng sau khi khởi động lại</string>
+    <string name="feature_refresh_165_idle_title">Hạ 165Hz xuống 1Hz khi rảnh</string>
+    <string name="feature_refresh_165_idle_summary">Khi tần số quét hệ thống là 165Hz, sau 3,5 giây không chạm màn hình sẽ chuyển sang chế độ 120Hz để LTPO có thể xuống 1Hz (chế độ 165Hz chỉ xuống 33Hz). Chạm màn hình sẽ trở lại 165Hz ngay. Hãy tắt Làm mới cực cao 165Hz toàn cầu và Chống giảm tần số quét LTPO/LTPS. Áp dụng sau khi khởi động lại</string>
     <string name="feature_permission_monitor_title">Hiển thị khối giám sát quyền</string>
     <string name="feature_permission_monitor_summary">Khôi phục tùy chọn \"Tắt giám sát quyền\" trong Tùy chọn nhà phát triển (ẩn sau 16.1, hiện được đổi tên thành \"Tắt tối ưu hóa hệ thống\")</string>
     <string name="feature_settings_force_google_title">Lực lượng hiển thị Google</string>
