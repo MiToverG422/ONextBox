@@ -13,6 +13,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.mi.onextbox.R
 import com.mi.onextbox.ui.common.Refresh165Module
+import com.mi.onextbox.ui.common.restartScopePackages
+import com.mi.onextbox.ui.settings.SettingsCardRow
+import com.mi.onextbox.ui.settings.SettingsDivider
 import com.mi.onextbox.ui.settings.SettingsToggleRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -26,6 +29,7 @@ internal fun Refresh165ModuleRow(hasDividerAbove: Boolean = false, hasDividerBel
     var state by remember { mutableStateOf<Refresh165Module.State?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var needsReboot by remember { mutableStateOf(false) }
     val rebootMessage = stringResource(R.string.refresh165_module_reboot)
     val installingMessage = stringResource(R.string.refresh165_module_installing)
     val failedFormat = stringResource(R.string.refresh165_module_failed)
@@ -37,7 +41,8 @@ internal fun Refresh165ModuleRow(hasDividerAbove: Boolean = false, hasDividerBel
         scope.launch {
             val result = withContext(Dispatchers.IO) { action() }
             state = withContext(Dispatchers.IO) { Refresh165Module.state() }
-            message = result.fold({ rebootMessage }, { failedFormat.format(it.message.orEmpty()) })
+            message = result.fold({ null }, { failedFormat.format(it.message.orEmpty()) })
+            if (result.isSuccess) needsReboot = true
             busy = false
         }
     }
@@ -75,6 +80,18 @@ internal fun Refresh165ModuleRow(hasDividerAbove: Boolean = false, hasDividerBel
         },
         enabled = !busy && current != null && current != Refresh165Module.State.Unavailable,
         hasDividerAbove = hasDividerAbove,
-        hasDividerBelow = hasDividerBelow,
+        hasDividerBelow = hasDividerBelow || needsReboot,
     )
+    // 모듈 변경은 재부팅해야 적용된다. 바뀐 뒤에만 바로 재부팅할 수 있는 줄을 보여 준다.
+    if (needsReboot) {
+        SettingsDivider()
+        SettingsCardRow(
+            title = stringResource(R.string.feature_restart_device_action),
+            summary = rebootMessage,
+            onClick = { scope.launch { restartScopePackages(emptyList(), rebootSystem = true) } },
+            showArrow = true,
+            hasDividerAbove = true,
+            hasDividerBelow = hasDividerBelow,
+        )
+    }
 }
