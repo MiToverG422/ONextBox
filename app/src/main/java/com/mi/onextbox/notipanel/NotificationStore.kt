@@ -20,10 +20,12 @@ object NotificationStore {
 
     fun update(all: Array<StatusBarNotification>?, ownPackage: String) {
         raw = (all ?: emptyArray()).toList()
-        items = (all ?: emptyArray())
-            .filter { it.packageName != ownPackage }
-            .filter { it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
-            .filter { !isBlank(it) }
+        items = raw
+            .filter {
+                it.packageName != ownPackage &&
+                    it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 &&
+                    !isBlank(it)
+            }
             .sortedByDescending { it.postTime }
         listeners.toList().forEach { it() }
     }

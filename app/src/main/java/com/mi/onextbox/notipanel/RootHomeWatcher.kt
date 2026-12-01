@@ -1,8 +1,6 @@
 package com.mi.onextbox.notipanel
 
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -24,13 +22,7 @@ class RootHomeWatcher(private val ctx: Context, private val onPkg: (String) -> U
     var onState: (() -> Unit)? = null
     private val main = Handler(Looper.getMainLooper())
 
-    val homePkgs: Set<String> by lazy {
-        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        ctx.packageManager.queryIntentActivities(i, PackageManager.MATCH_DEFAULT_ONLY)
-            .map { it.activityInfo.packageName }
-            .filter { it != "com.android.settings" }
-            .toSet()
-    }
+    val homePkgs: Set<String> by lazy { queryHomePackages(ctx) }
 
     fun start() {
         if (running) return

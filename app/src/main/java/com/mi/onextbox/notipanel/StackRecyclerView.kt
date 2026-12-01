@@ -15,10 +15,11 @@ class StackRecyclerView @JvmOverloads constructor(
 ) : RecyclerView(context, attrs, defStyle) {
 
     override fun findChildViewUnder(x: Float, y: Float): View? {
-        val kids = (0 until childCount).map { getChildAt(it) }
+        // 앞에 있는 카드(Z가 큰 것, 같으면 나중에 그려진 것)부터.
+        // 나중에 그려진 순서로 모은 뒤 Z로 안정 정렬하면, Z가 같은 카드끼리는 그 순서가 그대로 유지된다.
+        val kids = (childCount - 1 downTo 0).map { getChildAt(it) }
             .filter { it.visibility == View.VISIBLE && it.alpha > 0.05f }
-            // 앞에 있는 카드(Z가 큰 것, 같으면 나중에 그려진 것)부터
-            .sortedWith(compareByDescending<View> { it.z }.thenByDescending { indexOfChild(it) })
+            .sortedByDescending { it.z }
         for (c in kids) {
             val sx = c.scaleX
             val sy = c.scaleY

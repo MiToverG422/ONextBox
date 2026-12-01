@@ -336,8 +336,8 @@ class OverlayService : Service() {
             root.setOnTouchListener(ButtonTouch())
         } else {
             // ── 사이드바식: 화면 가장자리 얇은 막대 (왼쪽/오른쪽) ──
-            val touchW = maxOf(dp(14), dp(Prefs.barW(this)) + dp(8))   // 실제 터치 폭 (가장자리만)
             val barW = dp(Prefs.barW(this))                          // 보이는 바 두께 (설정)
+            val touchW = maxOf(dp(14), barW + dp(8))                 // 실제 터치 폭 (가장자리만)
             val barH = (h * Prefs.barLen(this) / 100f).toInt()      // 바 길이 (설정)
             val centerY = (h * Prefs.barPos(this) / 100f).toInt()   // 세로 위치 (설정)
             bar = View(ctx).apply {

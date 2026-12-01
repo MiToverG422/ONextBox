@@ -4,7 +4,6 @@ import com.mi.onextbox.R
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.view.accessibility.AccessibilityEvent
 
 /**
@@ -105,13 +104,7 @@ class A11yService : AccessibilityService() {
         super.onDestroy()
     }
 
-    private fun findHomePackages(): Set<String> {
-        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        return packageManager.queryIntentActivities(i, PackageManager.MATCH_DEFAULT_ONLY)
-            .map { it.activityInfo.packageName }
-            .filter { it != "com.android.settings" }
-            .toSet()
-    }
+    private fun findHomePackages(): Set<String> = queryHomePackages(this)
 
     /** 설정 화면 표시용: 마지막으로 감지한 앞 화면 앱 */
     var lastPkg: String = "-"
