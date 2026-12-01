@@ -4,6 +4,7 @@ import android.os.Handler
 import android.view.Display
 import android.view.MotionEvent
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
+import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernReflect
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Method
@@ -28,6 +29,7 @@ internal object RefreshRateIdleHooker {
     @Volatile private var handler: Handler? = null
     @Volatile private var requestUpdate: Method? = null
     @Volatile private var failureLogged = false
+    @Volatile private var pickSeen = false
 
     private val expiry = Runnable { if (state.expire()) update() }
 
@@ -38,6 +40,15 @@ internal object RefreshRateIdleHooker {
             check(pick.returnType == Int::class.javaPrimitiveType)
             requestUpdate = ModernReflect.findMethodExact(policy, "requestUpadate", arrayOf(String::class.java))
             ModernHookRegistry.installFast("refresh-165-idle:pick", pick, XposedInterface.Hooker(::intercept))
+            // defaultPickPreferredId is tiny and ART inlines it into its callers, which bypasses the hook.
+            for (name in listOf("getPreferredModeIdInternal", "getPreferredModeId")) {
+                runCatching {
+                    val caller = ModernReflect.findMethodExact(
+                        policy, name, arrayOf(Float::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!),
+                    )
+                    check(ModernHookRuntime.requireModule().deoptimize(caller)) { "deoptimize returned false" }
+                }.onFailure { HookLog.w(TAG, "165 Hz idle caller deoptimization unavailable: $name", it) }
+            }
         }.onFailure { HookLog.w(TAG, "165 Hz idle hook unavailable in $packageName", it) }.isSuccess
         if (installed) HookLog.i(TAG, "165 Hz idle hook installed in $packageName")
         return if (installed) 1 else 0
@@ -46,6 +57,7 @@ internal object RefreshRateIdleHooker {
     private fun intercept(chain: XposedInterface.Chain): Any? {
         val raw = chain.proceed()
         val result = raw as? Int ?: return raw
+        if (!pickSeen) { pickSeen = true; HookLog.i(TAG, "165 Hz idle pick reached (rate id $result)") }
         return runCatching {
             if (!active()) {
                 if (state.reset()) update()
