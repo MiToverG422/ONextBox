@@ -27,10 +27,6 @@ class NativeFiveGaUiPolicyTest {
         assertFalse(matches(phone = -1)); assertFalse(matches(sub = -1)); assertFalse(matches(epoch = 0))
         assertFalse(matches(network = 13)); assertFalse(matches(override = 0))
     }
-    @Test fun pulseAlwaysChangesIncludingOverflow() {
-        assertEquals(1L, NativeFiveGaUiPolicy.nextRevision(0)); assertEquals(0L, NativeFiveGaUiPolicy.nextRevision(Long.MAX_VALUE))
-    }
-
     @Test fun equalCachedNativeModelCanFollowRequalifiedEpochOnlyAfterNativeValidation() {
         val lineage = NativeFiveGaUiLineage(0, 1)
         assertTrue(lineage.renew("phone-A", 2, 0, 1, true))

@@ -24,14 +24,15 @@ internal class QsCornerViewObservers(
     private val guards = WeakHashMap<View, Guard>()
     private val main = Handler(Looper.getMainLooper())
     private var preferences: SharedPreferences? = null
+    @Volatile private var active = false
     private val refresh = Runnable {
-        if (!HotReloadLifecycle.isRetiring) {
+        if (active && !HotReloadLifecycle.isRetiring) {
             synchronized(guards) { guards.values.toList() }.forEach { it.refresh() }
             onRefresh()
         }
     }
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key in settingsKeys || key == SafeModePolicy.MANUAL || key == SafeModePolicy.AUTOMATIC) {
+        if (active && (key == null || key in settingsKeys || key == SafeModePolicy.MANUAL || key == SafeModePolicy.AUTOMATIC)) {
             main.removeCallbacks(refresh)
             main.post(refresh)
         }
@@ -39,6 +40,7 @@ internal class QsCornerViewObservers(
 
     init {
         HotReloadLifecycle.register(key, detach = {
+            active = false
             preferences?.unregisterOnSharedPreferenceChangeListener(listener)
             preferences = null
             main.removeCallbacks(refresh)
@@ -51,6 +53,7 @@ internal class QsCornerViewObservers(
     }
 
     private fun activate() {
+        active = true
         if (preferences == null) preferences = ModernHookRuntime.remotePreferences("lsp_features")?.also {
             it.registerOnSharedPreferenceChangeListener(listener)
         }
@@ -62,7 +65,7 @@ internal class QsCornerViewObservers(
 
     fun watch(view: View) {
         val guard = synchronized(guards) { guards.getOrPut(view) { Guard(view) } }
-        if (!HotReloadLifecycle.isStaging) guard.attach()
+        if (active && !HotReloadLifecycle.isStaging) guard.attach()
     }
     fun invalidate(view: View) {
         watch(view)
@@ -151,6 +154,7 @@ internal class QsCornerViewObservers(
             listening = false
         }
         override fun onViewAttachedToWindow(view: View) {
+            if (!listening) return
             resetProbe()
             layoutPending = true
             arm(view)
@@ -163,7 +167,7 @@ internal class QsCornerViewObservers(
             }
         }
         override fun onPreDraw(): Boolean = HotReloadLifecycle.withHook(fallback = { true }) {
-            if (!HotReloadLifecycle.isRetiring) target.get()?.let { view ->
+            if (active && listening && !HotReloadLifecycle.isRetiring) target.get()?.let { view ->
                 val dp = configurationToken(view)
                 val now = android.os.SystemClock.uptimeMillis()
                 if (now < retryAt) return@let

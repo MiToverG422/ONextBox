@@ -13,6 +13,7 @@ import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import android.widget.ImageView
 import com.mi.onextbox.lsp.LspConfig.KeyguardFeature
+import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHotReloadSession
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
@@ -27,6 +28,10 @@ import java.util.concurrent.atomic.AtomicInteger
 internal object FaceTapUnlockHooker {
     private const val TAG = "ONextBox-FaceTap"
     private val main by lazy { Handler(Looper.getMainLooper()) }
+    // MotionEvent copies must finish and recycle even as the UI owner's queue is retired.
+    private val opticalMain by lazy { Handler(Looper.getMainLooper()) }
+    @Volatile private var scope: HookActivationScope? = null
+    @Volatile private var disableStartedAt = 0L
     private val failed = AtomicBoolean(false)
     @Volatile private var sessionUser: Int? = null
     @Volatile private var authenticatedAt = 0L
@@ -60,8 +65,13 @@ internal object FaceTapUnlockHooker {
     )
 
     private val refresh = Runnable { guarded { reconcile() } }
-    private fun enabled() = !HotReloadLifecycle.isRetiring && !failed.get() &&
-        LspConfig.isKeyguardFeatureEnabledXposed(KeyguardFeature.FaceTapUnlock)
+    private fun configured(): Boolean {
+        val enabled = LspConfig.isKeyguardFeatureEnabledXposed(KeyguardFeature.FaceTapUnlock)
+        if (enabled && disableStartedAt != 0L) disableStartedAt = 0L
+        return enabled
+    }
+
+    private fun enabled() = scope?.active == true && !HotReloadLifecycle.isRetiring && !failed.get() && configured()
     private fun feedbackEnabled() = FaceTapFeedbackRules.enabled(
         enabled(), LspConfig.isKeyguardFeatureEnabledXposed(KeyguardFeature.FaceTapAnimation),
         ValueAnimator.areAnimatorsEnabled(),
@@ -72,25 +82,11 @@ internal object FaceTapUnlockHooker {
             canReload = {
                 // Never migrate an authorization or a press which might later dismiss keyguard.
                 sessionUser == null && pendingDismiss == null && pendingHold == null &&
-                    pendingOpticalEvents.get() == 0 && !nativePress.active && !nativeHandoff.pending &&
+                    pendingOpticalEvents.get() == 0 && tap?.active != true && !nativePress.active && !nativeHandoff.pending &&
                     !feedback.isActive && !wake.running && !wake.busy
             },
             capture = { arrayOf(panel.get(), mech.get()) },
-            detach = {
-                sessionUser = null
-                cancelFeedbackAndDismiss()
-                feedback.clear()
-                wake.dispose()
-                main.removeCallbacksAndMessages(null)
-                tap?.invalidate()
-                tap = null
-                nativePress.reset()
-                nativeHandoff.reset()
-                snapshot = null
-                removeButton()
-                panel.clear()
-                mech.clear()
-            },
+            detach = ::detach,
             restore = { saved ->
                 val values = saved as? Array<*>
                 val host = values?.getOrNull(0) as? FrameLayout
@@ -104,163 +100,211 @@ internal object FaceTapUnlockHooker {
                 nativeHandoff.reset()
             },
             resumeAfterRejection = ::resumeAfterRejectedReload)
-        if (!enabled()) return
-        guarded {
-            val monitor = Reflect.findClass("com.android.keyguard.KeyguardUpdateMonitor", loader)
-            val target = Reflect.findClass("com.oplus.systemui.biometrics.finger.udfps.OnScreenFingerprintUiMech", loader)
-            val icon = Reflect.findClass("com.oplus.systemui.biometrics.finger.udfps.OnScreenFingerprintIcon", loader)
-            val host = Reflect.findClass("com.android.systemui.shade.NotificationPanelView", loader)
-            val state = Reflect.findClass("com.android.systemui.statusbar.policy.KeyguardStateControllerImpl", loader)
-            val auth = Reflect.findClass("com.oplus.systemui.biometrics.OplusBiometricAuthController", loader)
-            val mediator = Reflect.findClass("com.android.systemui.keyguard.KeyguardViewMediator", loader)
-            val biometricSource = Reflect.findClass("android.hardware.biometrics.BiometricSourceType", loader)
-            faceSource = biometricSource.getField("FACE").get(null)
-            val utils = Reflect.findClass("com.oplus.systemui.biometrics.finger.KeyguardFingerprintUtils", loader)
-            Reflect.findDeclaredMethodExact(utils, "getZoomOut")
-            fingerprintUtils = utils.getField("INSTANCE").get(null)
-            val integer = Int::class.javaPrimitiveType!!
-            val boolean = Boolean::class.javaPrimitiveType!!
-            // Resolve the whole contract before touching a critical system process.
-            listOf("keyguardUpdateMonitor", "keyguardStateController", "oplusBiometricAuthController",
-                "fpIcon", "imMobileDrawable", "fpShowReason", "hasInitFp", "hasHideIconByQs",
-                "isGoingToSleep", "onDozeState", "onDreamingStart", "screenTurnedOff",
-                "showForEnroll", "bouncerShowing").forEach(target::getDeclaredField)
-            listOf("mShowing", "mOccluded", "mKeyguardGoingAway", "mKeyguardFadingAway",
-                "mPrimaryBouncerShowing").forEach(state::getDeclaredField)
-            listOf("mDeviceInteractive", "mGoingToSleep", "mSwitchingUser").forEach(monitor::getDeclaredField)
-            auth.getDeclaredField("keyguardViewMediatorLazy")
-            icon.getDeclaredField("onScreenFingerprintUiMech")
-            host.getDeclaredField("mDozing")
-            Reflect.findDeclaredMethodExact(monitor, "getCurrentUser")
-            Reflect.findDeclaredMethodExact(monitor, "getIsFaceAuthenticated")
-            Reflect.findDeclaredMethodExact(monitor, "isUnlockingWithBiometricAllowed", biometricSource)
-            Reflect.findDeclaredMethodExact(monitor, "getUserCanSkipBouncer", integer)
-            Reflect.findDeclaredMethodExact(monitor, "isEncryptedOrLockdown", integer)
-            Reflect.findDeclaredMethodExact(monitor, "isSimPinSecure")
-            Reflect.findDeclaredMethodExact(monitor, "isBouncerShowing")
-            Reflect.findDeclaredMethodExact(auth, "isBiometricPromptShowing")
-            Reflect.findDeclaredMethodExact(mediator, "dismiss", Reflect.findClass("com.android.internal.policy.IKeyguardDismissCallback", loader), CharSequence::class.java)
-            val face = Reflect.findDeclaredMethodExact(monitor, "handleFaceAuthenticated", integer, boolean)
-            val clears = listOf(
-                Reflect.findDeclaredMethodExact(monitor, "handleStartedGoingToSleep", integer),
-                Reflect.findDeclaredMethodExact(monitor, "handleUserSwitching", integer, Runnable::class.java),
-                Reflect.findDeclaredMethodExact(monitor, "handleUserSwitchComplete", integer),
-            )
-            val reset = Reflect.findDeclaredMethodExact(monitor, "handleKeyguardReset")
-            val show = Reflect.findDeclaredMethodExact(target, "fpIconShow", integer, boolean)
-            val hide = Reflect.findDeclaredMethodExact(target, "fpIconHide", integer)
-            val stopReveal = Reflect.findDeclaredMethodExact(target, "stopOpticalAnimation")
-            val visibility = Reflect.findDeclaredMethodExact(icon, "onVisibilityChanged", View::class.java, integer)
-            val iconTouch = Reflect.findDeclaredMethodExact(icon, "onTouchEvent", MotionEvent::class.java)
-            val attach = Reflect.findDeclaredMethodExact(host, "onAttachedToWindow")
-            val detach = Reflect.findDeclaredMethodExact(host, "onDetachedFromWindow")
-            val dispatch = Reflect.findDeclaredMethodExact(host, "dispatchTouchEvent", MotionEvent::class.java)
-            haptics.prepare(loader)
-            val callbackBase = Reflect.findClass("android.hardware.fingerprint.FingerprintManager\$AuthenticationCallback", loader)
-            fun replayPointers(saved: Any?) {
-                val methods = (saved as? Array<*>)?.filterIsInstance<Method>().orEmpty() +
-                    ModernHotReloadSession.current?.previousTargets.orEmpty()
-                NativePointerCallbackReplay.owners(methods, callbackBase).forEach(::installNativePointerCallbacks)
-            }
-            HotReloadLifecycle.registerReplay("face-tap:pointer-hooks",
-                capture = { pointerHookMethods.toTypedArray() }, replay = ::replayPointers)
-            replayPointers(null)
+        SystemUiHookActivation.installReversible(
+            "face-tap:interaction", setOf(KeyguardFeature.FaceTapUnlock.key), ::configured,
+            legacyTarget = { target ->
+                target is Method && target.declaringClass.name == "com.android.keyguard.KeyguardUpdateMonitor" &&
+                    target.name == "handleFaceAuthenticated" &&
+                    target.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType))
+            },
+            canDeactivate = ::canDeactivate,
+        ) { install(loader) }
+    }
 
-            after(face) { param ->
-                if (!enabled()) return@after
-                cancelFeedbackAndDismiss()
-                wake.cancelPlayback()
-                tap?.invalidate()
-                authenticatedAt = SystemClock.uptimeMillis()
-                sessionUser = param.args[0] as? Int
+    private fun detach() {
+        sessionUser = null
+        authenticatedAt = 0L
+        cancelFeedbackAndDismiss()
+        feedback.clear()
+        wake.dispose()
+        main.removeCallbacksAndMessages(null)
+        tap?.invalidate()
+        tap = null
+        nativePress.reset()
+        nativeHandoff.reset()
+        snapshot = null
+        removeButton()
+        panel.clear()
+        mech.clear()
+    }
+
+    private fun canDeactivate(): Boolean {
+        if (pendingOpticalEvents.get() != 0) return false
+        if (tap?.active != true && !nativePress.active && !nativeHandoff.pending &&
+            !nativeHandoff.held && !feedback.isActive && !wake.running && !wake.busy) return true
+        // No disabled contact can request a dismissal; allow its stock release or cancellation
+        // to arrive before removing the paired callback, with the existing native contact timeout.
+        val now = SystemClock.uptimeMillis()
+        if (disableStartedAt == 0L) disableStartedAt = now
+        return now - disableStartedAt >= FaceTapNativeHandoff.MAX_HELD_MS
+    }
+
+    private fun install(loader: ClassLoader) {
+        val owner = checkNotNull(HookActivationScope.current)
+        scope = owner
+        failed.set(false)
+        wake = FaceTapWakeHandoff()
+        owner.own {
+            scope = null
+            disableStartedAt = 0L
+            pointerHookMethods.clear()
+            pointerHookUnavailable.set(false)
+            detach()
+        }
+        val monitor = Reflect.findClass("com.android.keyguard.KeyguardUpdateMonitor", loader)
+        val target = Reflect.findClass("com.oplus.systemui.biometrics.finger.udfps.OnScreenFingerprintUiMech", loader)
+        val icon = Reflect.findClass("com.oplus.systemui.biometrics.finger.udfps.OnScreenFingerprintIcon", loader)
+        val host = Reflect.findClass("com.android.systemui.shade.NotificationPanelView", loader)
+        val state = Reflect.findClass("com.android.systemui.statusbar.policy.KeyguardStateControllerImpl", loader)
+        val auth = Reflect.findClass("com.oplus.systemui.biometrics.OplusBiometricAuthController", loader)
+        val mediator = Reflect.findClass("com.android.systemui.keyguard.KeyguardViewMediator", loader)
+        val biometricSource = Reflect.findClass("android.hardware.biometrics.BiometricSourceType", loader)
+        faceSource = biometricSource.getField("FACE").get(null)
+        val utils = Reflect.findClass("com.oplus.systemui.biometrics.finger.KeyguardFingerprintUtils", loader)
+        Reflect.findDeclaredMethodExact(utils, "getZoomOut")
+        fingerprintUtils = utils.getField("INSTANCE").get(null)
+        val integer = Int::class.javaPrimitiveType!!
+        val boolean = Boolean::class.javaPrimitiveType!!
+        // Resolve the whole contract before touching a critical system process.
+        listOf("keyguardUpdateMonitor", "keyguardStateController", "oplusBiometricAuthController",
+            "fpIcon", "imMobileDrawable", "fpShowReason", "hasInitFp", "hasHideIconByQs",
+            "isGoingToSleep", "onDozeState", "onDreamingStart", "screenTurnedOff",
+            "showForEnroll", "bouncerShowing").forEach(target::getDeclaredField)
+        listOf("mShowing", "mOccluded", "mKeyguardGoingAway", "mKeyguardFadingAway",
+            "mPrimaryBouncerShowing").forEach(state::getDeclaredField)
+        listOf("mDeviceInteractive", "mGoingToSleep", "mSwitchingUser").forEach(monitor::getDeclaredField)
+        auth.getDeclaredField("keyguardViewMediatorLazy")
+        icon.getDeclaredField("onScreenFingerprintUiMech")
+        host.getDeclaredField("mDozing")
+        Reflect.findDeclaredMethodExact(monitor, "getCurrentUser")
+        Reflect.findDeclaredMethodExact(monitor, "getIsFaceAuthenticated")
+        Reflect.findDeclaredMethodExact(monitor, "isUnlockingWithBiometricAllowed", biometricSource)
+        Reflect.findDeclaredMethodExact(monitor, "getUserCanSkipBouncer", integer)
+        Reflect.findDeclaredMethodExact(monitor, "isEncryptedOrLockdown", integer)
+        Reflect.findDeclaredMethodExact(monitor, "isSimPinSecure")
+        Reflect.findDeclaredMethodExact(monitor, "isBouncerShowing")
+        Reflect.findDeclaredMethodExact(auth, "isBiometricPromptShowing")
+        Reflect.findDeclaredMethodExact(mediator, "dismiss", Reflect.findClass("com.android.internal.policy.IKeyguardDismissCallback", loader), CharSequence::class.java)
+        val face = Reflect.findDeclaredMethodExact(monitor, "handleFaceAuthenticated", integer, boolean)
+        val clears = listOf(
+            Reflect.findDeclaredMethodExact(monitor, "handleStartedGoingToSleep", integer),
+            Reflect.findDeclaredMethodExact(monitor, "handleUserSwitching", integer, Runnable::class.java),
+            Reflect.findDeclaredMethodExact(monitor, "handleUserSwitchComplete", integer),
+        )
+        val reset = Reflect.findDeclaredMethodExact(monitor, "handleKeyguardReset")
+        val show = Reflect.findDeclaredMethodExact(target, "fpIconShow", integer, boolean)
+        val hide = Reflect.findDeclaredMethodExact(target, "fpIconHide", integer)
+        val stopReveal = Reflect.findDeclaredMethodExact(target, "stopOpticalAnimation")
+        val visibility = Reflect.findDeclaredMethodExact(icon, "onVisibilityChanged", View::class.java, integer)
+        val iconTouch = Reflect.findDeclaredMethodExact(icon, "onTouchEvent", MotionEvent::class.java)
+        val attach = Reflect.findDeclaredMethodExact(host, "onAttachedToWindow")
+        val detach = Reflect.findDeclaredMethodExact(host, "onDetachedFromWindow")
+        val dispatch = Reflect.findDeclaredMethodExact(host, "dispatchTouchEvent", MotionEvent::class.java)
+        haptics.prepare(loader)
+        val callbackBase = Reflect.findClass("android.hardware.fingerprint.FingerprintManager\$AuthenticationCallback", loader)
+        fun replayPointers(saved: Any?) {
+            val methods = (saved as? Array<*>)?.filterIsInstance<Method>().orEmpty() +
+                ModernHotReloadSession.current?.previousTargets.orEmpty()
+            NativePointerCallbackReplay.owners(methods, callbackBase).forEach(::installNativePointerCallbacks)
+        }
+        HotReloadLifecycle.registerReplay("face-tap:pointer-hooks",
+            capture = { pointerHookMethods.toTypedArray() }, replay = ::replayPointers)
+        replayPointers(null)
+
+        after(face) { param ->
+            if (!enabled()) return@after
+            cancelFeedbackAndDismiss()
+            wake.cancelPlayback()
+            tap?.invalidate()
+            authenticatedAt = SystemClock.uptimeMillis()
+            sessionUser = param.args[0] as? Int
+            schedule()
+        }
+        clears.forEach { method -> before(method) { clearSession() } }
+        // This method refreshes fingerprint listening, it does NOT clear face authentication.
+        // Re-read live gates instead of discarding a still-valid face session on a UI refresh.
+        after(reset) { schedule() }
+        before(hide) { param -> observeMech(param.thisObject) }
+        after(show) { param -> observeMech(param.thisObject) }
+        before(stopReveal) { param ->
+            if (!enabled() || !ValueAnimator.areAnimatorsEnabled()) return@before
+            val source = param.thisObject ?: return@before
+            val captured = wake.capture(source) ?: return@before
+            onMain {
+                mech = WeakReference(source)
+                captureIcon(source)
+                wake.offer(captured)
                 schedule()
             }
-            clears.forEach { method -> before(method) { clearSession() } }
-            // This method refreshes fingerprint listening, it does NOT clear face authentication.
-            // Re-read live gates instead of discarding a still-valid face session on a UI refresh.
-            after(reset) { schedule() }
-            before(hide) { param -> observeMech(param.thisObject) }
-            after(show) { param -> observeMech(param.thisObject) }
-            before(stopReveal) { param ->
-                if (!enabled() || !ValueAnimator.areAnimatorsEnabled()) return@before
-                val source = param.thisObject ?: return@before
-                val captured = wake.capture(source) ?: return@before
-                onMain {
-                    mech = WeakReference(source)
-                    captureIcon(source)
-                    wake.offer(captured)
-                    schedule()
-                }
+        }
+        after(visibility) { param ->
+            param.thisObject?.let { observeMech(Reflect.getObjectField(it, "onScreenFingerprintUiMech")) }
+        }
+        after(attach) { param ->
+            onMain {
+                cancelFeedbackAndDismiss(hard = false)
+                nativePress.reset()
+                nativeHandoff.reset()
+                wake.clear()
+                removeButton()
+                val view = param.thisObject as? FrameLayout ?: return@onMain
+                panel = WeakReference(view)
+                tap = FaceTapUnlockRules.Tap(ViewConfiguration.get(view.context).scaledTouchSlop.toFloat())
+                schedule()
             }
-            after(visibility) { param ->
-                param.thisObject?.let { observeMech(Reflect.getObjectField(it, "onScreenFingerprintUiMech")) }
-            }
-            after(attach) { param ->
-                onMain {
+        }
+        before(detach) { param ->
+            onMain {
+                if (panel.get() === param.thisObject) {
                     cancelFeedbackAndDismiss(hard = false)
                     nativePress.reset()
                     nativeHandoff.reset()
                     wake.clear()
                     removeButton()
-                    val view = param.thisObject as? FrameLayout ?: return@onMain
-                    panel = WeakReference(view)
-                    tap = FaceTapUnlockRules.Tap(ViewConfiguration.get(view.context).scaledTouchSlop.toFloat())
-                    schedule()
+                    panel.clear()
+                    tap?.reset()
                 }
             }
-            before(detach) { param ->
-                onMain {
-                    if (panel.get() === param.thisObject) {
-                        cancelFeedbackAndDismiss(hard = false)
-                        nativePress.reset()
-                        nativeHandoff.reset()
-                        wake.clear()
-                        removeButton()
-                        panel.clear()
-                        tap?.reset()
-                    }
-                }
-            }
-            before(dispatch) { param ->
-                if (panel.get() === param.thisObject && handleTouch(param.args[0] as MotionEvent)) param.result = true
-            }
-            // Some firmwares deliver the native icon's separate window touch before the panel.
-            before(iconTouch) { param ->
-                if (!enabled() ||
-                    Reflect.getObjectField(mech.get() ?: return@before, "fpIcon") !== param.thisObject) return@before
-                val event = param.args[0] as MotionEvent
-                if (Looper.myLooper() == Looper.getMainLooper()) {
-                    if (handleTouch(event)) param.result = true
-                } else {
-                    // The optical UI has its own Looper, keep all auth/UI actions on main.
-                    // Stock onTouchEvent already returns true without an authentication action.
-                    val copy = MotionEvent.obtain(event)
-                    pendingOpticalEvents.incrementAndGet()
-                    if (!main.post {
-                        try {
-                            if (!HotReloadLifecycle.isRetiring) guarded { handleTouch(copy) }
-                        } finally {
-                            copy.recycle()
-                            pendingOpticalEvents.decrementAndGet()
-                        }
-                    }) {
+        }
+        before(dispatch) { param ->
+            if (panel.get() === param.thisObject && handleTouch(param.args[0] as MotionEvent)) param.result = true
+        }
+        // Some firmwares deliver the native icon's separate window touch before the panel.
+        before(iconTouch) { param ->
+            if (!enabled() ||
+                Reflect.getObjectField(mech.get() ?: return@before, "fpIcon") !== param.thisObject) return@before
+            val event = param.args[0] as MotionEvent
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                if (handleTouch(event)) param.result = true
+            } else {
+                // The optical UI has its own Looper, keep all auth/UI actions on main.
+                // Stock onTouchEvent already returns true without an authentication action.
+                val copy = MotionEvent.obtain(event)
+                pendingOpticalEvents.incrementAndGet()
+                if (!opticalMain.post {
+                    try {
+                        if (scope === owner && owner.active) guarded { handleTouch(copy) }
+                    } finally {
                         copy.recycle()
                         pendingOpticalEvents.decrementAndGet()
                     }
+                }) {
+                    copy.recycle()
+                    pendingOpticalEvents.decrementAndGet()
                 }
             }
-            HookLog.i(TAG, "Face tap interaction installed, native authentication unchanged")
         }
+        HookLog.i(TAG, "Face tap interaction installed, native authentication unchanged")
     }
 
     private fun before(method: Method, action: (ModernMethodHook.MethodHookParam) -> Unit) {
-        ModernHookRegistry.installCompat("face-tap:${method.declaringClass.name}:${method.name}:before", method, object : ModernMethodHook() {
+        ModernHookRegistry.installCompatMigrating("face-tap:${method.declaringClass.name}:${method.name}:before", method, 0, object : ModernMethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) { guarded { action(param) } }
         })
     }
 
     private fun after(method: Method, action: (ModernMethodHook.MethodHookParam) -> Unit) {
-        ModernHookRegistry.installCompat("face-tap:${method.declaringClass.name}:${method.name}:after", method, object : ModernMethodHook() {
+        ModernHookRegistry.installCompatMigrating("face-tap:${method.declaringClass.name}:${method.name}:after", method, 0, object : ModernMethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 if (param.throwable == null) guarded { action(param) }
             }
@@ -336,7 +380,7 @@ internal object FaceTapUnlockHooker {
         runCatching {
             val monitor = Reflect.getObjectField(source, "keyguardUpdateMonitor") ?: return
             val callback = Reflect.getObjectField(monitor, "mFingerprintAuthenticationCallback") ?: return
-            installNativePointerCallbacks(callback.javaClass)
+            scope?.run { installNativePointerCallbacks(callback.javaClass) }
         }.onFailure {
             if (pointerHookUnavailable.compareAndSet(false, true))
                 HookLog.w(TAG, "Native pointer handoff unavailable; window touch retained", it)
@@ -777,17 +821,20 @@ internal object FaceTapUnlockHooker {
     }
 
     private fun onMain(action: () -> Unit) {
+        val owner = scope?.takeIf { it.active } ?: return
         if (HotReloadLifecycle.isRetiring) return
         if (Looper.myLooper() == Looper.getMainLooper()) guarded(action)
-        else main.post { guarded(action) }
+        else main.post { if (scope === owner && owner.active) guarded(action) }
     }
 
     private fun guarded(action: () -> Unit) {
+        val owner = scope?.takeIf { it.active } ?: return
         if (failed.get() || HotReloadLifecycle.isRetiring) return
         runCatching(action).onFailure {
             if (failed.compareAndSet(false, true)) {
                 sessionUser = null
                 main.post {
+                    if (scope !== owner || !owner.active) return@post
                     nativePress.reset()
                     nativeHandoff.reset()
                     runCatching { cancelFeedbackAndDismiss() }

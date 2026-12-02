@@ -41,7 +41,7 @@ internal object PinShuffleInputHooker {
         val disappear: Method = dial.getDeclaredMethod("prepareForHostDisappear")
     }
 
-    fun hook(loader: ClassLoader) = SystemUiHookActivation.install(TAG, setOf(feature.key), ::enabled) { late ->
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(TAG, setOf(feature.key), ::enabled) { late ->
         install(loader, late)
     }
 

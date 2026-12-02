@@ -33,7 +33,7 @@ internal class CustomNotificationCorners(val type: Class<*>) {
         val ext = type.classLoader!!.loadClass("com.oplus.systemui.statusbar.notification.row.NotificationBackgroundViewExtImp")
         val updateRadius = ext.getDeclaredMethod("updateRadius", Float::class.javaPrimitiveType, Float::class.javaPrimitiveType)
         for (method in listOf(setRadius, updateRadius)) {
-            ModernHookRegistry.installCompat("appearance:custom-material:${method.toGenericString()}", method, object : ModernMethodHook() {
+            ModernHookRegistry.installCompatMigrating("appearance:custom-material:${method.toGenericString()}", method, 0, object : ModernMethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val radius = materials[param.thisObject] ?: return
                     val view = radius.view.get() ?: return

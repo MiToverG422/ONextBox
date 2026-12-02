@@ -137,6 +137,83 @@ class ModernHotReloadSessionTest {
     }
 
     @Test
+    fun completedInactiveDispatchCanReplaceAnEmptyGeneration() {
+        val installer = RecordingInstaller()
+        val session = ModernHotReloadSession.Session(true, installer::install)
+        assertFalse(session.healthy)
+
+        session.acceptEmptyHookSet()
+        session.commit(emptyList())
+
+        assertTrue(session.healthy)
+        assertTrue(installer.calls.isEmpty())
+    }
+
+    @Test
+    fun inactiveDispatchMayRetireItsFinalHookButCannotOmitUnrelatedCoverage() {
+        val executable = target("first")
+        val ownedId = "onextbox.systemui.v1:old-optimization"
+        val old = FakeHandle(executable, ownedId)
+        val keep = FakeHandle(executable, id(0))
+        val installer = RecordingInstaller()
+
+        val rejected = ModernHotReloadSession.Session(true, installer::install, listOf(executable, executable))
+        rejected.acceptEmptyHookSet()
+        rejected.retireStableHook(executable, ownedId)
+        assertThrows(IllegalStateException::class.java) { rejected.commit(listOf(old, keep)) }
+        assertUntouched(old, keep)
+
+        val accepted = ModernHotReloadSession.Session(true, installer::install, listOf(executable))
+        accepted.acceptEmptyHookSet()
+        accepted.retireStableHook(executable, ownedId)
+        accepted.commit(listOf(old))
+        assertEquals(1, old.unhookCalls)
+        assertTrue(accepted.hasCommittedHooks)
+        assertTrue(accepted.healthy)
+        assertTrue(installer.calls.isEmpty())
+    }
+
+    @Test
+    fun explicitLegacySlotsCanMigrateIndependentCallbacksOnTheSameMethod() {
+        val executable = target("first")
+        val oldFirst = FakeHandle(executable, id(0))
+        val oldSecond = FakeHandle(executable, id(1))
+        val installer = RecordingInstaller()
+        val session = ModernHotReloadSession.Session(
+            true, installer::install, listOf(executable, executable),
+            previousKeys = listOf(HotReloadHookKey(executable, id(0)), HotReloadHookKey(executable, id(1))),
+        )
+        session.install(executable, hooker("second"), "feature:second", legacySlot = 1)
+        session.install(executable, hooker("first"), "feature:first", legacySlot = 0)
+
+        session.commit(listOf(oldFirst, oldSecond))
+
+        assertEquals(listOf("feature:second", "feature:first"), installer.calls.map { it.id })
+        assertEquals(1, oldFirst.unhookCalls)
+        assertEquals(1, oldSecond.unhookCalls)
+    }
+
+    @Test
+    fun stablePredecessorWinsEvenIfAnotherOwnerHasItsOldPositionalSlot() {
+        val executable = target("first")
+        val existing = FakeHandle(executable, "feature:first")
+        val other = FakeHandle(executable, id(0))
+        val installer = RecordingInstaller()
+        val session = ModernHotReloadSession.Session(
+            true, installer::install, listOf(executable, executable),
+            previousKeys = listOf(HotReloadHookKey(executable, "feature:first"), HotReloadHookKey(executable, id(0))),
+        )
+        session.install(executable, hooker("stable"), "feature:first", legacySlot = 0)
+        session.install(executable, hooker("positional"))
+
+        session.commit(listOf(existing, other))
+
+        assertTrue(installer.calls.isEmpty())
+        assertEquals(1, existing.replaceCalls.size)
+        assertEquals(1, other.replaceCalls.size)
+    }
+
+    @Test
     fun aSharedLegacyTargetCannotBeDropped() {
         val handles = listOf(FakeHandle(target("first"), id(0)), FakeHandle(target("first"), id(1)))
         val installer = RecordingInstaller()
@@ -163,6 +240,30 @@ class ModernHotReloadSessionTest {
         assertEquals(listOf(1, 1), retired.map { it.unhookCalls })
         assertEquals(1, keep.replaceCalls.size)
         assertTrue(installer.calls.isEmpty())
+    }
+
+    @Test
+    fun migrateFeatureToStableIdWhenItSharedAnOldPositionalTarget() {
+        val executable = target("first")
+        val oldFeature = FakeHandle(executable, id(0))
+        val oldCore = FakeHandle(executable, id(1))
+        val featureId = "onextbox.systemui.v1:feature"
+        val installer = RecordingInstaller()
+        val session = ModernHotReloadSession.Session(
+            true, installer::install, listOf(executable, executable), migratePositionalIds = true,
+        )
+        val feature = session.install(executable, hooker("feature"), stableId = featureId)
+        val core = hooker("core")
+        session.install(executable, core)
+        session.commit(listOf(oldFeature, oldCore))
+
+        assertSame(core, oldFeature.replaceCalls.single())
+        assertEquals(1, oldCore.unhookCalls)
+        assertEquals(featureId, installer.calls.single().id)
+
+        feature.unhook()
+        val reenabled = session.install(executable, hooker("reenabled"), stableId = featureId)
+        assertEquals(featureId, reenabled.id)
     }
 
     @Test
@@ -369,10 +470,31 @@ class ModernHotReloadSessionTest {
         assertTrue(installer.calls.isEmpty())
     }
 
+    @Test fun legacyNetworkArtworkKeepsItsOwnSlotAndRunsAfterLateFiveGaValidation() {
+        for (oldFiveGa in listOf(false, true)) {
+            val method = target("first")
+            val old = (0..if (oldFiveGa) 1 else 0).map { FakeHandle(method, id(it)) }
+            val installer = RecordingInstaller()
+            val replacement = ModernHotReloadSession.Session(
+                true, installer::install, old.map { method },
+                previousKeys = old.map { HotReloadHookKey(method, it.id!!) },
+            )
+            if (oldFiveGa) replacement.install(method, hooker("validate"), "fiveGa", legacySlot = 0)
+            replacement.install(method, hooker("artwork"), "artwork", legacySlot = old.lastIndex,
+                priority = XposedInterface.PRIORITY_DEFAULT - 1)
+            replacement.commit(old)
+            if (!oldFiveGa) replacement.install(method, hooker("validate"), "fiveGa")
+            val installed = installer.calls.associateBy { it.id }
+            assertTrue(installed.getValue("fiveGa").priority > installed.getValue("artwork").priority)
+            assertTrue(old.all { it.unhookCalls == 1 })
+        }
+    }
+
     private data class Installation(
         val executable: Executable,
         val id: String,
         val hooker: XposedInterface.Hooker,
+        val priority: Int,
     )
 
     private class RecordingInstaller {
@@ -381,8 +503,8 @@ class ModernHotReloadSessionTest {
         val failure = IllegalStateException("installer failed")
         var failFor: Executable? = null
 
-        fun install(executable: Executable, id: String, hooker: XposedInterface.Hooker): FakeHandle {
-            calls += Installation(executable, id, hooker)
+        fun install(executable: Executable, id: String, hooker: XposedInterface.Hooker, priority: Int): FakeHandle {
+            calls += Installation(executable, id, hooker, priority)
             if (executable == failFor) throw failure
             return FakeHandle(executable, id).also(installed::add)
         }

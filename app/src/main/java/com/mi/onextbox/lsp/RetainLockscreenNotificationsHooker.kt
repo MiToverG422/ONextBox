@@ -20,7 +20,7 @@ internal object RetainLockscreenNotificationsHooker {
     private const val PROVIDER = "com.oplus.systemui.statusbar.notification.interruption.OplusKeyguardNotificationVisibilityProviderExImpl"
     private val checkingLockscreen = ThreadLocal<Boolean>()
 
-    fun hook(loader: ClassLoader) = SystemUiHookActivation.install(
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
         TAG, setOf(RetainLockscreenNotificationsSettings.KEY), RetainLockscreenNotificationsSettings::enabledXposed,
         legacyTarget = { it.declaringClass.name == PROVIDER && it.name == "shouldHideNotification" && it.parameterCount == 1 },
     ) {
@@ -36,10 +36,10 @@ internal object RetainLockscreenNotificationsHooker {
                 .getDeclaredMethod("getSkipCheckPostedBeforeLock")
             require(visibility.returnType == Boolean::class.javaPrimitiveType &&
                 debug.returnType == Boolean::class.javaPrimitiveType)
-            ModernHookRegistry.installFast("$TAG:age-check", debug, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("$TAG:age-check", debug, 0, XposedInterface.Hooker { chain ->
                 if (checkingLockscreen.get() == true) true else chain.proceed()
             })
-            ModernHookRegistry.installFast("$TAG:visibility", visibility, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("$TAG:visibility", visibility, 0, XposedInterface.Hooker { chain ->
                 val enabled = RetainLockscreenNotificationsSettings.enabledXposed()
                 val previous = checkingLockscreen.get()
                 if (!enabled && previous == null) return@Hooker chain.proceed()

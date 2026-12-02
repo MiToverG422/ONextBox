@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
+import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
@@ -15,64 +16,92 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.lang.reflect.Proxy
 import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 internal object AospBackPanelHooker {
     private const val TAG = "ONextBox-AospBackPanel"
 
-    fun hook(loader: ClassLoader, enabled: Boolean = LspConfig.isAospBackPanelEnabledXposed()) {
-        if (!enabled) return
-        val key = "$TAG@${System.identityHashCode(loader)}"
-        val stateKey = "$key:state"
-        val saved = HotReloadLifecycle.restoredState(stateKey) as? Array<*>
-        var owner: NativeVisuals? = null
-        runCatching {
-            val targets = saved?.getOrNull(0) as? Array<*> ?: resolve(loader)
-            val native = NativeVisuals(targets).also { owner = it }
-            fun install(index: Int, action: (XposedInterface.Chain) -> Any?) {
-                ModernHookRegistry.installFast("$key:$index", targets[index] as Method,
-                    XposedInterface.Hooker(action))
-            }
-            install(7) { chain ->
-                try { chain.proceed() } finally { native.destroyed(chain.thisObject) }
-            }
-            for (index in 1..4) install(index) { chain ->
-                if (native.interceptVisual(index, chain.thisObject, chain.args)) null else chain.proceed()
-            }
-            (targets[23] as Array<*>).filterIsInstance<Method>().forEach {
-                ModernHookRuntime.requireModule().deoptimize(it)
-            }
-            HotReloadLifecycle.register(stateKey,
-                // A new generation binds the live panel on its first accepted edge gesture.
-                capture = { arrayOf(targets) },
-                detach = { native.detach() },
-                canReload = { native.canReload() }, waitForGesture = true,
-            )
-            install(0) { chain ->
-                val detector = chain.thisObject ?: return@install chain.proceed()
-                val event = chain.args.getOrNull(0) as? MotionEvent ?: return@install chain.proceed()
-                val handlers = chain.args.getOrNull(1) as? Map<*, *> ?: return@install chain.proceed()
-                native.dispatch(detector, event, handlers) { chain.proceed() }
-            }
-            if (BackGestureSettings.xposed().selectedHaptics == 1) {
-                runCatching { installColorOsFeedback(loader, targets[6] as Method, key, native) }
-                    .onFailure { HookLog.w(TAG, "ColorOS feedback adapter unavailable", it) }
-            }
-            HookLog.i(TAG, "Native back panel visual routing installed")
-        }.onFailure {
-            runCatching { owner?.detach() }
-            listOf(0, 1, 2, 3, 4, 7).forEach { ModernHookRegistry.unhook("$key:$it") }
-            HookLog.w(TAG, "Native back panel unavailable, stock gestures retained", it)
+    private fun key(loader: ClassLoader): String = "$TAG@${System.identityHashCode(loader)}"
+    fun visualStateKey(loader: ClassLoader): String = "${key(loader)}:state"
+
+    fun hook(loader: ClassLoader, enabled: Boolean? = null) {
+        if (enabled == false) return
+        val key = key(loader)
+        val active = AtomicReference<NativeVisuals>()
+        val visualsEnabled = { enabled ?: LspConfig.isAospBackPanelEnabledXposed() }
+        SystemUiHookActivation.installReversible(
+            visualStateKey(loader), BackGestureSettings.panelKeys, visualsEnabled,
+            canDeactivate = { active.get()?.canReload() != false },
+        ) {
+            installVisuals(loader, key, active, visualsEnabled)
+        }
+        SystemUiHookActivation.installReversible(
+            "$key:feedback", BackGestureSettings.feedbackKeys,
+            {
+                if (enabled == null) BackGestureSettings.xposed().colorOsPanelHaptics
+                else enabled && !BackGestureSettings.usesAospHapticsXposed()
+            },
+            legacyTarget = {
+                HotReloadLifecycle.hasRestoredState(visualStateKey(loader)) &&
+                    it.declaringClass == View::class.java && it.name == "performHapticFeedback" &&
+                    it.parameterTypes.singleOrNull() == Int::class.javaPrimitiveType
+            },
+            canDeactivate = { active.get()?.canReloadColorOsFeedback() != false },
+        ) {
+            val native = checkNotNull(active.get())
+            installColorOsFeedback(loader, native, key)
         }
     }
 
-    private fun installColorOsFeedback(loader: ClassLoader, updateArrowState: Method, key: String, native: NativeVisuals) {
+    private fun installVisuals(
+        loader: ClassLoader,
+        key: String,
+        active: AtomicReference<NativeVisuals>,
+        enabled: () -> Boolean,
+    ) {
+        val stateKey = visualStateKey(loader)
+        val saved = HotReloadLifecycle.restoredState(stateKey) as? Array<*>
+        val targets = saved?.getOrNull(0) as? Array<*> ?: resolve(loader)
+        val native = NativeVisuals(targets, enabled)
+        active.set(native)
+        HookActivationScope.current?.own { active.compareAndSet(native, null) }
+        fun install(index: Int, action: (XposedInterface.Chain) -> Any?) {
+            ModernHookRegistry.installFastMigrating(
+                "$key:$index", targets[index] as Method, 0, XposedInterface.Hooker(action),
+            )
+        }
+        install(7) { chain ->
+            try { chain.proceed() } finally { native.destroyed(chain.thisObject) }
+        }
+        for (index in 1..4) install(index) { chain ->
+            if (native.interceptVisual(index, chain.thisObject, chain.args)) null else chain.proceed()
+        }
+        (targets[23] as Array<*>).filterIsInstance<Method>().forEach {
+            ModernHookRuntime.requireModule().deoptimize(it)
+        }
+        HotReloadLifecycle.register(stateKey,
+            // A new generation binds the live panel on its first accepted edge gesture.
+            capture = { arrayOf(targets) },
+            detach = { native.detach() },
+            canReload = { native.canReload() }, waitForGesture = true,
+        )
+        install(0) { chain ->
+            val detector = chain.thisObject ?: return@install chain.proceed()
+            val event = chain.args.getOrNull(0) as? MotionEvent ?: return@install chain.proceed()
+            val handlers = chain.args.getOrNull(1) as? Map<*, *> ?: return@install chain.proceed()
+            native.dispatch(detector, event, handlers) { chain.proceed() }
+        }
+        HookLog.i(TAG, "Native back panel visual routing installed")
+    }
+
+    private fun installColorOsFeedback(loader: ClassLoader, native: NativeVisuals, key: String) {
         val panel = loader.loadClass("com.android.systemui.navigationbar.gestural.BackPanel")
         val helper = loader.loadClass("com.oplus.systemui.navigationbar.gesture.VibrationHelper")
         val instance = helper.getDeclaredMethod("getInstance", android.content.Context::class.java)
         val perform = helper.getDeclaredMethod("onPerformHapticFeedback")
         val feedback = View::class.java.getDeclaredMethod("performHapticFeedback", Int::class.javaPrimitiveType)
-        ModernHookRuntime.requireModule().deoptimize(updateArrowState)
-        ModernHookRegistry.installFast("$key:panelFeedback", feedback, XposedInterface.Hooker { chain ->
+        ModernHookRuntime.requireModule().deoptimize(native.updateState)
+        ModernHookRegistry.installFastMigrating("$key:panelFeedback", feedback, 0, XposedInterface.Hooker { chain ->
             val view = chain.thisObject as? View ?: return@Hooker chain.proceed()
             if (!panel.isInstance(view) || !native.ownsFeedback(view)) return@Hooker chain.proceed()
             when (chain.args.firstOrNull()) {
@@ -93,6 +122,7 @@ internal object AospBackPanelHooker {
         val panel: Any,
         val manager: Any,
         val down: MotionEvent,
+        val colorOsFeedback: Boolean,
     ) {
         val routing = AospBackPanelGesture(true)
         var fedOnStart = false
@@ -103,13 +133,14 @@ internal object AospBackPanelHooker {
 
     private class Frame(val gesture: Gesture?, val event: MotionEvent)
 
-    private class Binding(val stock: Any, val visual: Any, var lastEvent: Long, var destroyed: Boolean = false)
+    private class Binding(val stock: Any, val visual: Any, var colorOsFeedback: Boolean,
+        var lastEvent: Long = 0L, var destroyed: Boolean = false)
 
-    private class NativeVisuals(targets: Array<*>) {
+    private class NativeVisuals(targets: Array<*>, private val enabled: () -> Boolean) {
         private val downVisual = targets[1] as Method
         private val updateVisual = targets[2] as Method
         private val motion = targets[5] as Method
-        private val updateState = targets[6] as Method
+        val updateState = targets[6] as Method
         private val plugin = targets[11] as Field
         private val allowed = targets[12] as Field
         private val manager = targets[13] as Field
@@ -133,18 +164,22 @@ internal object AospBackPanelHooker {
 
         fun ownsFeedback(view: View): Boolean = synchronized(lock) {
             !broken && panels.any { (panel, binding) ->
-                !binding.destroyed && callback.get(panel) === binding.visual && panelView.invoke(panel) === view
+                binding.colorOsFeedback && !binding.destroyed && callback.get(panel) === binding.visual && panelView.invoke(panel) === view
             }
         }
 
-        private fun own(panel: Any) {
+        private fun own(panel: Any, colorOsFeedback: Boolean) {
             synchronized(lock) {
                 val original = checkNotNull(callback.get(panel))
-                if (panels[panel]?.visual === original) return
+                val existing = panels[panel]
+                if (existing?.visual === original) {
+                    existing.colorOsFeedback = colorOsFeedback
+                    return
+                }
                 check(!Proxy.isProxyClass(original.javaClass))
                 val visual = Proxy.newProxyInstance(callback.type.classLoader, arrayOf(callback.type),
                     AospBackPanelVisualCallback)
-                val binding = Binding(original, visual, 0L)
+                val binding = Binding(original, visual, colorOsFeedback)
                 callback.set(panel, visual)
                 panels[panel] = binding
             }
@@ -153,7 +188,7 @@ internal object AospBackPanelHooker {
         fun dispatch(detector: Any, event: MotionEvent, handlers: Map<*, *>, action: () -> Any?): Any? {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                 removeGesture(detector)
-                val enabled = LspConfig.isAospBackPanelEnabledXposed()
+                val enabled = enabled()
                 releaseIdlePanels(enabled && !broken)
                 if (!broken && event.pointerCount > 0 && AospBackPanelRules.acceptsInput(
                         enabled,
@@ -174,7 +209,12 @@ internal object AospBackPanelHooker {
                             return@runCatching
                         }
                         val viewManager = manager.get(detector) ?: return@runCatching
-                        synchronized(lock) { gestures[detector] = Gesture(panel, viewManager, MotionEvent.obtain(event)) }
+                        synchronized(lock) {
+                            if (this.enabled()) {
+                                gestures[detector] = Gesture(panel, viewManager, MotionEvent.obtain(event),
+                                    !BackGestureSettings.usesAospHapticsXposed())
+                            }
+                        }
                     }.onFailure(::unavailable)
                 }
             }
@@ -205,7 +245,7 @@ internal object AospBackPanelHooker {
                 gesture.rotation = args[2] as Int
                 runCatching {
                     gesture.routing.start {
-                        own(gesture.panel)
+                        own(gesture.panel, gesture.colorOsFeedback)
                         leftPanel.invoke(gesture.panel, gesture.side == 0)
                         send(gesture.panel, gesture.down)
                         send(gesture.panel, event)
@@ -327,6 +367,15 @@ internal object AospBackPanelHooker {
             AospBackPanelRules.canReload(
                 gestures.size, panels.keys.all { state.get(it) === gone },
                 SystemClock.uptimeMillis(), panels.values.maxOfOrNull { it.lastEvent } ?: 0L,
+            )
+        }
+
+        fun canReloadColorOsFeedback(): Boolean = synchronized(lock) {
+            val colorOs = panels.filterValues { it.colorOsFeedback }
+            AospBackPanelRules.canReload(
+                gestures.values.count { it.colorOsFeedback },
+                colorOs.keys.all { state.get(it) === gone },
+                SystemClock.uptimeMillis(), colorOs.values.maxOfOrNull { it.lastEvent } ?: 0L,
             )
         }
 

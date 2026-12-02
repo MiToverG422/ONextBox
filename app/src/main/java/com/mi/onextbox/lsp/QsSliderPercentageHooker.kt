@@ -45,7 +45,7 @@ internal object QsSliderPercentageHooker {
         }
     }
 
-    fun hook(loader: ClassLoader) = SystemUiHookActivation.install(
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
         "$VIEWS:views", setOf(QsSliderPercentageSettings.ENABLED), QsSliderPercentageSettings::enabledXposed,
     ) { late ->
         RuntimeDiagnostics.measure("QsSliderPercentageHooker.hook") { install(loader, late) }
@@ -59,6 +59,10 @@ internal object QsSliderPercentageHooker {
             configurationToken = { QsSliderPercentageSettings.configurationTokenXposed() },
             settingsKeys = QsSliderPercentageSettings.keys,
         ) { view -> view.invalidate(); true }
+        HotReloadLifecycle.register("$VIEWS:paint", detach = {
+            val views = synchronized(styles) { styles.keys.toList().also { styles.clear() } }
+            views.forEach(View::invalidate)
+        })
         type.declaredConstructors.forEach { constructor ->
             ModernHookRegistry.installCompat("$TAG:observe:${constructor.toGenericString()}", constructor,
                 object : ModernMethodHook() {
@@ -69,16 +73,17 @@ internal object QsSliderPercentageHooker {
         }
         type.declaredMethods.filter { it.name == "onDraw" && it.parameterTypes.contentEquals(arrayOf(Canvas::class.java)) }
             .forEach { method ->
-                ModernHookRegistry.installCompat("$TAG:draw", method, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        if (param.throwable != null || HotReloadLifecycle.isRetiring) return
-                        if (!QsSliderPercentageSettings.enabledXposed()) return
-                        val view = param.thisObject as? View ?: return
-                        if (!hasSliderOwner(view)) return
-                        val canvas = param.args.firstOrNull() as? Canvas ?: return
-                        runCatching { draw(view, canvas, QsSliderPercentageSettings.stateXposed()) }.onFailure(::diagnose)
+                ModernHookRegistry.installFast("$TAG:draw", method) { chain ->
+                    val result = chain.proceed()
+                    if (QsSliderPercentageSettings.enabledXposed() && !HotReloadLifecycle.isRetiring) {
+                        val view = chain.thisObject as? View
+                        val canvas = chain.getArg(0) as? Canvas
+                        if (view != null && canvas != null && hasSliderOwner(view)) {
+                            runCatching { draw(view, canvas, QsSliderPercentageSettings.stateXposed()) }.onFailure(::diagnose)
+                        }
                     }
-                })
+                    result
+                }
             }
         hookDetailAnimationFrames(loader)
         hookNativeVolumeTitle(loader)

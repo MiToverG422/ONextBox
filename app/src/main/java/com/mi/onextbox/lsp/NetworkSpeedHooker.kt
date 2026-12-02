@@ -14,6 +14,7 @@ import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal object NetworkSpeedHooker {
     private const val TAG = "ONextBox-NetworkSpeed"
@@ -27,13 +28,13 @@ internal object NetworkSpeedHooker {
     private val appearanceKeys = Feature.entries.filter { it != Feature.CustomRefreshInterval }.mapTo(hashSetOf()) { it.key }
 
     fun hook(loader: ClassLoader) {
-        SystemUiHookActivation.install(
+        SystemUiHookActivation.installReversible(
             "network-speed:refresh-interval", setOf(Feature.CustomRefreshInterval.key),
             { LspConfig.isNetworkSpeedFeatureEnabledXposed(Feature.CustomRefreshInterval) },
             legacyTarget = { it.declaringClass.name == CONTROLLER && it.name == "postUpdateNetworkSpeedDelay" &&
                 it.parameterTypes.contentEquals(arrayOf(java.lang.Long.TYPE)) },
         ) { installRefreshInterval(loader) }
-        SystemUiHookActivation.install(APPEARANCE, appearanceKeys, {
+        SystemUiHookActivation.installReversible(APPEARANCE, appearanceKeys, {
             val settings = NetworkSpeedSettings.snapshot()
             settings.customAppearance || settings.hideLowSpeed
         }) { installAppearance(loader) }
@@ -43,13 +44,13 @@ internal object NetworkSpeedHooker {
         runCatching {
             val type = Reflect.findClass(CONTROLLER, loader)
             val delay = Reflect.findDeclaredMethodExact(type, "postUpdateNetworkSpeedDelay", Long::class.javaPrimitiveType!!)
-            ModernHookRegistry.installFast("network-speed:refresh", delay) { chain ->
+            ModernHookRegistry.installFastMigrating("network-speed:refresh", delay, 0) { chain ->
                 val original = chain.getArg(0) as Long
                 val settings = NetworkSpeedSettings.snapshot()
                 val replacement = NetworkSpeedRules.refreshDelay(original, settings.customRefresh, settings.intervalMs)
                 if (replacement == original) chain.proceed() else chain.proceed(arrayOf(replacement))
             }
-        }.onFailure { HookLog.w(TAG, "Native refresh interface unavailable; original interval retained", it) }
+        }.onFailure { HookLog.w(TAG, "Native refresh interface unavailable; original interval retained", it) }.getOrThrow()
     }
 
     private fun installAppearance(loader: ClassLoader) {
@@ -78,8 +79,8 @@ internal object NetworkSpeedHooker {
             methods += type.declaredMethods.filter { it.name == "setFontTypeface" }
             methods.forEach { method ->
                 val networkUpdate = method.name == "applyNetworkState"
-                ModernHookRegistry.installFast("network-speed:${method.name}:${method.parameterCount}", method) { chain ->
-                    val host = chain.thisObject as? FrameLayout ?: return@installFast chain.proceed()
+                ModernHookRegistry.installFastMigrating("network-speed:${method.name}:${method.parameterCount}", method, 0) { chain ->
+                    val host = chain.thisObject as? FrameLayout ?: return@installFastMigrating chain.proceed()
                     if (host !in hosts) hosts[host] = Unit
                     restore(host)
                     val settings = NetworkSpeedSettings.snapshot()
@@ -92,8 +93,8 @@ internal object NetworkSpeedHooker {
                     result
                 }
             }
-            ModernHookRegistry.installCompat("network-speed:detach",
-                Reflect.findDeclaredMethodExact(type, "onDetachedFromWindow"), object : ModernMethodHook() {
+            ModernHookRegistry.installCompatMigrating("network-speed:detach",
+                Reflect.findDeclaredMethodExact(type, "onDetachedFromWindow"), 0, object : ModernMethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         restore(param.thisObject)
                         visibility?.restore(param.thisObject as FrameLayout)
@@ -103,8 +104,9 @@ internal object NetworkSpeedHooker {
             var lastSettings: NetworkSpeedSettings.State? = null
             var discover = true
             var preferences: SharedPreferences? = null
+            val active = AtomicBoolean()
             val updateHosts = Runnable {
-                if (!HotReloadLifecycle.isRetiring) runCatching {
+                if (active.get() && !HotReloadLifecycle.isRetiring) runCatching {
                     val settings = NetworkSpeedSettings.snapshot()
                     if (discover) {
                         discover = false
@@ -122,11 +124,12 @@ internal object NetworkSpeedHooker {
                 main.post(updateHosts)
             }
             val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                if (key == null || key in appearanceKeys || key == NetworkSpeedSettings.FONT_SIZE ||
-                    key == NetworkSpeedSettings.LOW_SPEED_THRESHOLD || key == MODERN_PREFERENCES_REVISION_KEY
+                if (active.get() && (key == null || key in appearanceKeys || key == NetworkSpeedSettings.FONT_SIZE ||
+                    key == NetworkSpeedSettings.LOW_SPEED_THRESHOLD || key == MODERN_PREFERENCES_REVISION_KEY)
                 ) scheduleRefresh()
             }
             fun observe() {
+                active.set(true)
                 if (preferences == null) preferences = ModernHookRuntime.remotePreferences("lsp_features")?.also {
                     it.registerOnSharedPreferenceChangeListener(listener)
                 }
@@ -136,6 +139,7 @@ internal object NetworkSpeedHooker {
             HotReloadLifecycle.register(APPEARANCE,
                 capture = { hosts.keys.toTypedArray() },
                 detach = {
+                    active.set(false)
                     preferences?.unregisterOnSharedPreferenceChangeListener(listener)
                     preferences = null
                     main.removeCallbacks(updateHosts)
@@ -150,7 +154,7 @@ internal object NetworkSpeedHooker {
             )
             HotReloadLifecycle.afterCommit(::observe)
             HookLog.i(TAG, "Native network-speed interfaces installed")
-        }.onFailure { HookLog.w(TAG, "Native display interface unavailable; original appearance retained", it) }
+        }.onFailure { HookLog.w(TAG, "Native display interface unavailable; original appearance retained", it) }.getOrThrow()
     }
 
     private fun restore(receiver: Any?) {

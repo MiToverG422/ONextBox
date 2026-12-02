@@ -32,11 +32,23 @@ internal object BackGesturePrediction {
         type.getDeclaredMethod(name, *parameters).apply { isAccessible = true }
 
     private fun install(target: Method, callback: (XposedInterface.Chain) -> Any?) {
-        ModernHookRegistry.installFast("$TAG:predictive:${target.toGenericString()}", target, XposedInterface.Hooker(callback))
+        ModernHookRegistry.installFastMigrating("$TAG:predictive:${target.toGenericString()}", target, 0, XposedInterface.Hooker(callback))
         runCatching { ModernHookRuntime.requireModule().deoptimize(target) }
     }
 
-    fun hook(loader: ClassLoader, enabled: Boolean = BackGestureSettings.xposed().predictiveHooks) {
+    fun register(loader: ClassLoader, current: () -> BackGestureSettings.State) {
+        // Native registry defaults remain useful after a preference toggle or a module update.
+        BackGesturePredictionRoutes.retainNativeRoutes()
+        SystemUiHookActivation.installReversible(
+            "$TAG:prediction", setOf(BackGestureSettings.PREDICTIVE), { current().predictiveHooks },
+            canDeactivate = ::idle,
+        ) { hook(loader, enabled = true) }
+    }
+
+    private fun idle(): Boolean =
+        synchronized(sessions) { sessions.isEmpty() } && BackGesturePredictionRoutes.idle()
+
+    fun hook(loader: ClassLoader, enabled: Boolean = BackGestureSettings.usesPredictiveXposed()) {
         if (!enabled) return
         val ext = loader.loadClass(PACKAGE + "CrossBackAnimationExt")
         val backEvent = loader.loadClass("android.window.BackEvent")
@@ -95,9 +107,10 @@ internal object BackGesturePrediction {
                     previous.finishing = true
                     previous.animator?.cancel()
                 }
-                if (native.supports(owner) && BackGestureSettings.xposed().predictive == 1 &&
-                    edge.invoke(chain.args[0]) in listOf(0, 1)) {
-                    synchronized(sessions) { sessions[extension] = Session(owner, native) }
+                if (native.supports(owner) && edge.invoke(chain.args[0]) in listOf(0, 1)) {
+                    synchronized(sessions) {
+                        if (BackGestureSettings.usesPredictiveXposed()) sessions[extension] = Session(owner, native)
+                    }
                 }
                 try { chain.proceed() }
                 catch (error: Throwable) {
@@ -130,7 +143,7 @@ internal object BackGesturePrediction {
             native.deoptimizeCallers()
         }
         BackGesturePredictionRoutes.hook(loader, adapters.any { !it.task }, adapters.any { it.task })
-        HotReloadLifecycle.register("$TAG:prediction", canReload = { synchronized(sessions) { sessions.isEmpty() } }, waitForGesture = true)
+        HotReloadLifecycle.register("$TAG:prediction", canReload = ::idle, waitForGesture = true)
         HookLog.i(TAG, "Predictive style adapters installed; native progress and completion retained")
     }
 

@@ -20,8 +20,6 @@ internal object NativeFiveGaUiPolicy {
         phoneId in 0..1 && subId >= 0 && epoch > 0 &&
         proofPhoneId == phoneId && proofSubId == subId && proofEpoch == epoch &&
         ready && qualified && networkType == 20 && overrideType == 5 && inService
-
-    fun nextRevision(previous: Long): Long = if (previous == Long.MAX_VALUE) 0 else previous + 1
 }
 
 internal class NativeFiveGaUiLineage(val phoneId: Int, val subId: Int) {

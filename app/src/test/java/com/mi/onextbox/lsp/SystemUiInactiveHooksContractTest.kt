@@ -14,18 +14,19 @@ class SystemUiInactiveHooksContractTest {
         assertTrue(activation.contains("capture = { observer.installed }"))
         assertTrue(activation.contains("HotReloadLifecycle.afterCommit(observer::observe)"))
         assertTrue(activation.contains("resumeAfterRejection = observer::observe"))
-        assertTrue(activation.contains("if (HookConfigSnapshot.isAvailable && !SafeModeRuntime.blocked) pending.forEach { it.tryInstall() }"))
-        assertTrue(activation.contains("if (!installed && enabled()) install(late = true)"))
+        assertTrue(activation.contains("HookConfigSnapshot.isAvailable && AdaptationHookGate.isBoundProfileActive()"))
+        assertTrue(activation.contains("if (desired && !installed) install(late = true)"))
+        assertTrue(activation.contains("if (!desired && reversible && installed)"))
         assertTrue(activation.contains("if (!refreshPosted) refreshPosted = main.post(refresh)"))
         val groups = mapOf(
             "CouiDividerHooker" to "CouiDividerSettings::enabledXposed",
             "QsTileCornerHooker" to "QsTileCornerSettings::enabledXposed",
             "QsSliderPercentageHooker" to "QsSliderPercentageSettings::enabledXposed",
             "SoftLightGlassHooker" to "SoftLightGlassSettings::enabledXposed",
-            "SystemUiAppearanceHooker" to "barEnabled() || headerEnabled() || cornersEnabled()",
         )
         groups.forEach { (hook, preference) ->
-            assertTrue(hook, source(hook).substringAfter("SystemUiHookActivation.install(").contains(preference))
+            val api = if (hook in setOf("QsTileCornerHooker", "QsSliderPercentageHooker")) "installReversible" else "install"
+            assertTrue(hook, source(hook).substringAfter("SystemUiHookActivation.$api(", "").contains(preference))
         }
     }
 
@@ -51,7 +52,10 @@ class SystemUiInactiveHooksContractTest {
             "PinSwipeInputHooker" to "::enabled",
         )
         groups.forEach { (hook, preference) ->
-            val entry = source(hook).substringAfter("SystemUiHookActivation.install(").substringBefore("\n    private fun")
+            val api = if (hook in setOf("PasswordEmergencyHooker", "PinShuffleInputHooker", "PinSwipeInputHooker",
+                    "RetainLockscreenNotificationsHooker", "PowerIndicatorHooker"))
+                "installReversible" else "install"
+            val entry = source(hook).substringAfter("SystemUiHookActivation.$api(", "").substringBefore("\n    private fun")
             assertTrue(hook, entry.contains(preference))
         }
         val fluid = source("FluidCloudMaterialHooker")
@@ -93,7 +97,7 @@ class SystemUiInactiveHooksContractTest {
         assertTrue(observer.contains("key in settingsKeys"))
         assertTrue(observer.contains("resumeAfterRejection = ::activate"))
         assertTrue(observer.contains("listening && configurationToken(view) == null"))
-        assertTrue(observer.contains("if (!HotReloadLifecycle.isStaging) guard.attach()"))
+        assertTrue(observer.contains("if (active && !HotReloadLifecycle.isStaging) guard.attach()"))
         val hierarchy = source("QsCornerHierarchyObservers")
         assertTrue(hierarchy.contains("if (enabled) guard.attach() else guard.dispose()"))
         assertTrue(source("QsTileCornerHooker").contains("onRefresh = { hierarchy?.refresh() }"))
@@ -102,7 +106,7 @@ class SystemUiInactiveHooksContractTest {
     @Test fun networkSpeedSchedulesExistingViewRefreshAfterHookReplacement() {
         val hook = source("NetworkSpeedHooker")
         assertTrue(hook.contains("installRefreshInterval(loader)"))
-        assertTrue(hook.contains("SystemUiHookActivation.install(APPEARANCE, appearanceKeys"))
+        assertTrue(hook.contains("SystemUiHookActivation.installReversible(APPEARANCE, appearanceKeys"))
         assertTrue(hook.contains("HotReloadLifecycle.afterCommit(::observe)"))
         assertTrue(hook.contains("resumeAfterRejection = ::observe"))
         assertTrue(hook.contains("SystemUiWindowViews.find(loader, type::isInstance)"))
@@ -111,10 +115,24 @@ class SystemUiInactiveHooksContractTest {
             visibility.indexOf("visible.invoke(state)"))
     }
 
+    @Test fun nativeStatusBarAndSecondsHooksUseIndependentReversibleGates() {
+        val layout = source("StatusBarLayoutHooker")
+        assertTrue(layout.contains("StatusBarLayoutSettings::orderEnabledXposed"))
+        assertTrue(layout.contains("status-bar:insets\", keys, { insets.current().active }"))
+        assertTrue(layout.contains("HotReloadLifecycle.afterCommit(::observe)"))
+        assertTrue(layout.contains("resumeAfterRejection = ::observe"))
+        val seconds = source("PermanentClockSecondsHooker")
+        assertTrue(seconds.contains("clock-seconds:permanent\", setOf(ENABLED), ::enabled"))
+        assertTrue(seconds.contains("canReload = { pendingToggles.get() == 0 }"))
+        val lock = source("ClockSecondsLockHooker")
+        assertTrue(lock.contains("setOf(PermanentClockSecondsHooker.ENABLED, ClockPeriodSettings.LOCK_SECONDS)"))
+        assertTrue(lock.contains("ClockPeriodSettings::secondsLockedXposed"))
+    }
+
     @Test fun clockHooksOnlyRefreshLiveViewsAfterCommitAndRearmAfterRejection() {
         listOf("ClockPeriodHooker", "ClockSpacingHooker", "ClockTabularDigitsHooker").forEach { name ->
             val hook = source(name)
-            assertTrue(name, hook.contains("SystemUiHookActivation.install("))
+            assertTrue(name, hook.contains("SystemUiHookActivation.installReversible("))
             assertTrue(name, hook.contains("HotReloadLifecycle.afterCommit(::scheduleRefresh)"))
             assertTrue(name, hook.contains("resumeAfterRejection = ::scheduleRefresh"))
         }
@@ -122,9 +140,14 @@ class SystemUiInactiveHooksContractTest {
 
     @Test fun appearanceDiscoveryAndAnimationPreparationAreTriggeredByPreferences() {
         val hook = source("SystemUiAppearanceHooker")
-        assertTrue(hook.contains("if (newBar || newHeader || newCorners) discover("))
-        assertTrue(hook.contains("if (newCorners) corners?.prepareAnimations()"))
-        assertTrue(hook.contains("if (!configured && views.isEmpty()) return@installFast result"))
+        assertTrue(hook.contains("SystemUiHookActivation.installReversible("))
+        assertTrue(hook.contains("NotificationHeader(setOf(Option.HideSettings.key))"))
+        assertTrue(hook.contains("if (group == Group.NotificationCorners) Reflect.findClassIfExists"))
+        assertTrue(hook.contains("corners?.prepareAnimations()"))
+        assertTrue(hook.contains("SystemUiWindowViews.find(loader, ::matches)"))
+        assertTrue(hook.contains("if (!group.enabled()) return@installFastMigrating result"))
+        assertTrue(hook.contains("restoreViews(previousViews)"))
+        assertTrue(hook.contains("discardRestoredState(STATE)"))
         val theme = source("ThemeNightResourcesHook")
         assertTrue(theme.contains("enabled() && prepared.compareAndSet(false, true)"))
     }

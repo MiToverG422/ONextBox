@@ -6,6 +6,7 @@ import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.AdaptationHookGate
 import com.mi.onextbox.lsp.compat.AdaptationRuntimePolicy
 import com.mi.onextbox.lsp.compat.HookConfigSnapshot
+import com.mi.onextbox.lsp.compat.HotReloadHookKey
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.HotReloadDispatchMailbox
 import com.mi.onextbox.lsp.compat.ModernHotReloadSession
@@ -223,11 +224,19 @@ class OosLspModuleEntry : XposedModule() {
 
         // Auxiliary package callbacks must not bind the launcher's adapter using another APK's loader.
         if (hostProcess == PACKAGE_LAUNCHER && packageName != PACKAGE_LAUNCHER) return
+        if (packageName == PACKAGE_SYSTEM_UI && hostProcess != PACKAGE_SYSTEM_UI) return
         SystemAdaptationDetector.initialize(packageName, classLoader)
+        if (processName == PACKAGE_SYSTEM_UI && packageName == PACKAGE_SYSTEM_UI) {
+            HotReloadLifecycle.register(SystemUiHookActivation.OWNERSHIP_STATE, capture = { true })
+        }
         val profile = AdaptationHookGate.bind()
         // Recovery and genuine phone reads stay active when feature hooks enter safe mode.
         preparePhoneRecovery(target)
         if (!AdaptationHookGate.isActive(profile)) return
+        if (packageName == PACKAGE_SYSTEM_UI) {
+            SystemUiHookDispatcher.install(profile, classLoader, target.sourceDir, processName)
+            return
+        }
         CouiDividerHooker.hook(packageName, classLoader, target.sourceDir, systemUi = hostProcess == PACKAGE_SYSTEM_UI)
         if (profile == SystemAdaptationVersion.ColorOs17) {
             runCatching { SoftLightGlassHooker.hook(packageName, processName, classLoader, target.sourceDir) }
@@ -239,7 +248,6 @@ class OosLspModuleEntry : XposedModule() {
             com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ColorOs16AppHooks.hook") { ColorOs16AppHooks.hook(packageName, classLoader, target.sourceDir, processName) }
             when (packageName) {
                 PACKAGE_LAUNCHER -> com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ColorOs16SettingsLauncherHooks.hookLauncher") { ColorOs16SettingsLauncherHooks.hookLauncher(classLoader, target.sourceDir) }
-                PACKAGE_SYSTEM_UI -> com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ColorOs16SystemUiHooks.hook") { ColorOs16SystemUiHooks.hook(classLoader) }
                 PACKAGE_SETTINGS -> com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ColorOs16SettingsLauncherHooks.hookSettings") { ColorOs16SettingsLauncherHooks.hookSettings(classLoader) }
                 PACKAGE_OPLUS_AOD -> com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ColorOs16SettingsLauncherHooks.hookAod") { ColorOs16SettingsLauncherHooks.hookAod(classLoader) }
                 PACKAGE_WALLPAPERS, WallpaperMotionSettings.ENGINE_PACKAGE ->
@@ -252,66 +260,12 @@ class OosLspModuleEntry : XposedModule() {
             return
         }
 
-        ThemeNightResourcesHook.install(classLoader)
-        com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("InstallerRedirectHooker.hookApp") { InstallerRedirectHooker.hookApp() }
+        if (hostProcess != PACKAGE_SYSTEM_UI) ThemeNightResourcesHook.install(classLoader)
+        if (hostProcess != PACKAGE_SYSTEM_UI) {
+            com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("InstallerRedirectHooker.hookApp") { InstallerRedirectHooker.hookApp() }
+        }
 
         when (packageName) {
-            PACKAGE_SYSTEM_UI -> {
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("AospSystemUiHooker.hook") { AospSystemUiHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("NativeFiveGaUiHooker.hook") { NativeFiveGaUiHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("PictorialCustomizationHooker.hookSystemUi") { PictorialCustomizationHooker.hookSystemUi(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("LargeNetworkTypeHooker.hook") { LargeNetworkTypeHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("DataSimSignalHooker.hook") { DataSimSignalHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("StatusBarLayoutHooker.hook") { StatusBarLayoutHooker.hook(classLoader) }
-                SystemUiAppearanceHooker.hook(classLoader)
-                PowerIndicatorHooker.hook(classLoader)
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("RotationSuggestionHooker.hook") { RotationSuggestionHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("CarrierNameHooker.hook") { CarrierNameHooker.hook(classLoader) }
-                DeviceSpaceLayoutWarmup.hook(classLoader)
-                if (processName == PACKAGE_SYSTEM_UI) QsRuntimeShaderCacheHooker.hook(classLoader)
-                QsTileCornerHooker.hook(classLoader)
-                QsSliderPercentageHooker.hook(classLoader)
-                SideVolumePercentageHooker.hook(classLoader)
-                SideVolumeAppearanceHooker.hook(classLoader)
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("SideKeySystemUiHooker.hook") { SideKeySystemUiHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ImmersiveNavigationHooker.hook") { ImmersiveNavigationHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("AospBackPanelHooker.hook") { AospBackPanelHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("BackGestureHooker.hook") { BackGestureHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("AospVolumeHooker.hook") { AospVolumeHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("VolumeSafetyWarningHooker.hook") { VolumeSafetyWarningHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("NativeLiveUpdateHooker.hook") { NativeLiveUpdateHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("C16StackedSignalHooker.hook") { C16StackedSignalHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("AssistantHooker.hook") { AssistantHooker.hook(packageName, classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("SystemUiHooker.hook") { SystemUiHooker.hook(packageName, classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("DisconnectedBluetoothIconHooker.hook") { DisconnectedBluetoothIconHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("StatusBarScrollToTopHooker.hookSystemUi") { StatusBarScrollToTopHooker.hookSystemUi(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("FluidCloudBatteryHooker.hook") { FluidCloudBatteryHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("FluidCloudMaterialHooker.hook") { FluidCloudMaterialHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("PermanentClockSecondsHooker.hookSystemUi") { PermanentClockSecondsHooker.hookSystemUi(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ClockPeriodHooker.hook") { ClockPeriodHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ClockTabularDigitsHooker.hook") { ClockTabularDigitsHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ClockSpacingHooker.hook") { ClockSpacingHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("SystemUiRedOneHooker.hook") { SystemUiRedOneHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("NotificationRemovalHooker.hookSystemUi") { NotificationRemovalHooker.hookSystemUi(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("NotificationClearButtonHooker.hook") { NotificationClearButtonHooker.hook(classLoader) }
-                HideNotificationClearHooker.hook(classLoader)
-                RetainLockscreenNotificationsHooker.hook(classLoader)
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("SmallWindowHooker.hookSystemUi") { SmallWindowHooker.hookSystemUi(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("NetworkSpeedHooker.hook") { NetworkSpeedHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("FaceTapUnlockHooker.hook") { FaceTapUnlockHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("FaceAuthCapsuleHooker.hook") { FaceAuthCapsuleHooker.hook(classLoader) }
-                KeyguardGestureHandle.hook(classLoader)
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("KeyguardCaptureHooker.hookSystemUi") { KeyguardCaptureHooker.hookSystemUi(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("PasswordDialHighlightHooker.hook") { PasswordDialHighlightHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("PinSwipeInputHooker.hook") { PinSwipeInputHooker.hook(classLoader) }
-                SystemUiWindowVisibilityObservers.retireLegacyHooks()
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("PinShuffleInputHooker.hook") { PinShuffleInputHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("PasswordEmergencyHooker.hook") { PasswordEmergencyHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("FluidCloudMediaBlacklistHooker.hook") { FluidCloudMediaBlacklistHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("FluidCloudRecentsHooker.hook") { FluidCloudRecentsHooker.hook(classLoader) }
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("StatusBarKeepHooker.hook") { StatusBarKeepHooker.hook(classLoader) }
-            }
-
             PACKAGE_SETTINGS -> {
                 com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("AssistantHooker.hook") { AssistantHooker.hook(packageName, classLoader) }
                 com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("SettingsHooker.hook") { SettingsHooker.hook(
@@ -559,6 +513,10 @@ class OosLspModuleEntry : XposedModule() {
             HotReloadLifecycle.begin(resources)
             session = ModernHotReloadSession.begin(
                 staging = true, previousTargets = param.oldHookHandles.map { it.executable },
+                migratePositionalIds = processName == PACKAGE_SYSTEM_UI && resources[SystemUiHookActivation.OWNERSHIP_STATE] != true,
+                previousKeys = param.oldHookHandles.mapNotNull { handle ->
+                    handle.id?.let { HotReloadHookKey(handle.executable, it) }
+                },
             )
             check(attachRuntime() && HookConfigSnapshot.isAvailable) { "Remote preferences are not ready" }
 

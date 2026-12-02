@@ -23,9 +23,7 @@ class VolumeSafetyWarningHookContractTest {
         assertTrue(hooker.contains("VolumeSafetyWarningSettings.enabledXposed()"))
         assertTrue(hooker.contains("\"disableSafeMediaVolume\""))
         assertTrue(hooker.contains("chain.proceed()"))
-        assertTrue(source("lsp/OosLspModuleEntry.kt").contains(
-            "VolumeSafetyWarningHooker.hook(classLoader)",
-        ))
+        assertSystemUiColorOs17Registration("VolumeSafetyWarningHooker")
     }
 
     @Test

@@ -12,6 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** Device-plugin cards use PluginDrawable, not the ordinary QS tile delegate. */
 internal object QsDeviceCardCorners {
+    const val VIEWS = "qs:device-card-views"
     private const val PREFIX = "com.oplus.deviceplugin.sdk.ui.view.separatecardview."
     private const val TAG = "ONextBox-QsDeviceCorner"
     private val targets = QsTileCornerSettings.DeviceCard.entries.associateBy { PREFIX + it.viewName }
@@ -23,11 +24,19 @@ internal object QsDeviceCardCorners {
     private val nativeShape = ThreadLocal<Boolean>()
     private val reported = ConcurrentHashMap.newKeySet<String>()
     private val innerIds = ConcurrentHashMap<Class<*>, Int>()
-    private val observers = QsCornerViewObservers("qs:device-card-views",
-        onLayout = { update(it, refreshPaint = true) },
-        configurationToken = ::percent, content = ::contentState) { update(it, refreshPaint = true) }
+    private var activeObservers: QsCornerViewObservers? = null
 
     fun hook(loader: ClassLoader) {
+        val observers = QsCornerViewObservers(VIEWS,
+            onLayout = { update(it, refreshPaint = true) },
+            configurationToken = ::percent, content = ::contentState) { update(it, refreshPaint = true) }
+        activeObservers = observers
+        HotReloadLifecycle.register("qs:device-card-corners", detach = {
+            if (activeObservers === observers) activeObservers = null
+            synchronized(applied) { applied.keys.toList() }.forEach(::restore)
+            synchronized(painted) { painted.clear() }
+            innerIds.clear()
+        }, resumeAfterRejection = { activeObservers = observers })
         (classNames + "${PREFIX}d").forEach { name ->
             val type = Reflect.findClassIfExists(name, loader) ?: return@forEach
             if (name != "${PREFIX}d") type.declaredConstructors.forEach { constructor ->
@@ -47,10 +56,6 @@ internal object QsDeviceCardCorners {
                     })
                 }
         }
-        HotReloadLifecycle.register("qs:device-card-corners", detach = {
-            synchronized(applied) { applied.keys.toList() }.forEach(::restore)
-            synchronized(painted) { painted.clear() }
-        })
     }
 
     fun isDeviceView(view: View) = when (targets[view.javaClass.name]) {
@@ -60,6 +65,7 @@ internal object QsDeviceCardCorners {
 
     fun discover(view: View) {
         if (view.javaClass.name in classNames) {
+            val observers = activeObservers ?: return
             observers.watch(view)
             update(view, refreshPaint = true)
         }

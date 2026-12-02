@@ -31,10 +31,24 @@ internal object QsTileCornerHooker {
     private var hierarchy: QsCornerHierarchyObservers? = null
     private val animationCapture = ThreadLocal<Boolean>()
 
-    fun hook(loader: ClassLoader) = SystemUiHookActivation.install(
-        "$VIEWS:views", setOf(QsTileCornerSettings.ENABLED), QsTileCornerSettings::enabledXposed,
-    ) { late ->
-        RuntimeDiagnostics.measure("QsTileCornerHooker.hook") { install(loader, late) }
+    fun hook(loader: ClassLoader) {
+        val deviceViews = QsDeviceCardCorners.VIEWS
+        val deviceReplay = "$deviceViews:views"
+        // The old glass adapter could initialize an empty device-card observer
+        // merely by classifying a view, before the corner feature was installed.
+        if (HotReloadLifecycle.isStaging &&
+            HotReloadLifecycle.restoredState("systemui:activation:$VIEWS:views") != true &&
+            HotReloadLifecycle.hasRestoredState(deviceViews) && HotReloadLifecycle.restoredState(deviceViews) == null &&
+            (HotReloadLifecycle.restoredState(deviceReplay) as? Array<*>)?.isEmpty() == true
+        ) {
+            HotReloadLifecycle.discardRestoredState(deviceViews)
+            HotReloadLifecycle.discardRestoredState(deviceReplay)
+        }
+        SystemUiHookActivation.installReversible(
+            "$VIEWS:views", setOf(QsTileCornerSettings.ENABLED), QsTileCornerSettings::enabledXposed,
+        ) { late ->
+            RuntimeDiagnostics.measure("QsTileCornerHooker.hook") { install(loader, late) }
+        }
     }
 
     private fun install(loader: ClassLoader, late: Boolean) {
@@ -51,7 +65,7 @@ internal object QsTileCornerHooker {
             "com.oplus.systemui.qs.scenario.ui.template.ScenarioTileViewTwoXOne",
             "com.oplus.systemui.qs.scenario.ui.template.ScenarioTileViewTwoXTwo",
             "com.oplus.systemui.qs.scenario.ui.template.ScenarioTileViewFourXOne")
-        hierarchy = QsCornerHierarchyObservers("qs:tile-discovery") { view ->
+        val discovery = QsCornerHierarchyObservers("qs:tile-discovery") { view ->
             QsDeviceCardCorners.discover(view)
             // Constructor calls can be inlined into native factories. Discover
             // actual subclasses (including the normal media panel) after layout.
@@ -60,6 +74,7 @@ internal object QsTileCornerHooker {
                 updateSafely(view, provider, refreshChildren = true)
             }
         }.also { it.adoptPreviousRoots("qs:device-card-discovery") }
+        hierarchy = discovery
         var installed = 0
         types.forEach { name ->
             val type = Reflect.findClassIfExists(name, loader) ?: return@forEach
@@ -195,12 +210,16 @@ internal object QsTileCornerHooker {
             .onFailure { diagnose("Device card corners", it) }
         if (late) {
             SystemUiWindowViews.find(loader) { it.javaClass.name == QS_ROOT }
-                .filterIsInstance<ViewGroup>().forEach { hierarchy?.watch(it) }
+                .filterIsInstance<ViewGroup>().forEach(discovery::watch)
         }
         HotReloadLifecycle.register("qs:tile-corners", detach = {
-            synchronized(owned) { owned.toList() }.forEach { (drawable, state) -> restore(drawable, state) }
+            if (hierarchy === discovery) hierarchy = null
+            synchronized(owned) { owned.toList() }.forEach { (drawable, state) ->
+                restore(drawable, state)
+                synchronized(owned) { owned.remove(drawable) }
+            }
             synchronized(mediaClips) { mediaClips.keys.toList() }.forEach(::restoreMediaClip)
-        })
+        }, resumeAfterRejection = { hierarchy = discovery })
         HookLog.i(TAG, "Per-tile corner adapters installed: $installed")
         if (installed > 0) HookEvidence.report("qs_corner", "installed")
     }

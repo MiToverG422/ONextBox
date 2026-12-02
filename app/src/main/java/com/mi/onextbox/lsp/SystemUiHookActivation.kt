@@ -4,36 +4,43 @@ import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import com.mi.onextbox.diagnostics.SafeModePolicy
+import com.mi.onextbox.lsp.compat.AdaptationHookGate
 import com.mi.onextbox.lsp.compat.HookConfigSnapshot
+import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_READY_KEY
 import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_REVISION_KEY
 import com.mi.onextbox.lsp.compat.ModernHotReloadSession
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.SafeModeRuntime
 import java.lang.reflect.Executable
 
-/** Install optional SystemUI hooks when their settings first require them. */
+/** Reconcile feature hooks outside draws and keep their owners consistent across hot reload. */
 internal object SystemUiHookActivation {
+    const val OWNERSHIP_STATE = "systemui:activation:stable-hook-ids"
+    private const val DEACTIVATION_RETRY_MS = 96L
     private val main by lazy { Handler(Looper.getMainLooper()) }
-    private val waiting = linkedSetOf<PendingActivation>()
+    private val waiting = SystemUiActivationChanges<Activation>(
+        setOf(MODERN_PREFERENCES_READY_KEY, SafeModePolicy.MANUAL, SafeModePolicy.AUTOMATIC),
+        MODERN_PREFERENCES_REVISION_KEY,
+    )
     private var preferences: SharedPreferences? = null
     private var refreshPosted = false
     private val refresh = Runnable {
-        val pending = synchronized(waiting) {
-            refreshPosted = false
-            waiting.toList()
-        }
-        HotReloadLifecycle.withHook(fallback = {}) {
-            if (HookConfigSnapshot.isAvailable && !SafeModeRuntime.blocked) pending.forEach { it.tryInstall() }
+        synchronized(waiting) { refreshPosted = false }
+        HotReloadLifecycle.withInfrastructureHook(fallback = {}) {
+            // A revision is a publication boundary. Compare actual watched values once,
+            // so unrelated settings and per-key callbacks do not rerun every installer.
+            val pending = synchronized(waiting) {
+                val values = runCatching { preferences?.all }.getOrNull()
+                if (values == null) emptyList() else waiting.drain(values)
+            }
+            val ready = HookConfigSnapshot.isAvailable && AdaptationHookGate.isBoundProfileActive()
+            pending.forEach { it.reconcile(ready) }
         }
     }
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { store, key ->
         synchronized(waiting) {
-            if (store === preferences && (key == null || key == MODERN_PREFERENCES_READY_KEY ||
-                key == MODERN_PREFERENCES_REVISION_KEY || key == SafeModePolicy.MANUAL ||
-                key == SafeModePolicy.AUTOMATIC || waiting.any { key in it.keys })
-            ) scheduleRefresh()
+            if (store === preferences && waiting.changed(key)) scheduleRefresh()
         }
     }
 
@@ -43,11 +50,31 @@ internal object SystemUiHookActivation {
         enabled: () -> Boolean,
         legacyTarget: ((Executable) -> Boolean)? = null,
         installHooks: (late: Boolean) -> Unit,
+    ) = register(stateKey, keys, enabled, legacyTarget, reversible = false, canDeactivate = { true }, installHooks)
+
+    fun installReversible(
+        stateKey: String,
+        keys: Set<String>,
+        enabled: () -> Boolean,
+        legacyTarget: ((Executable) -> Boolean)? = null,
+        canDeactivate: () -> Boolean = { true },
+        installHooks: (late: Boolean) -> Unit,
+    ) = register(stateKey, keys, enabled, legacyTarget, reversible = true, canDeactivate, installHooks)
+
+    private fun register(
+        stateKey: String,
+        keys: Set<String>,
+        enabled: () -> Boolean,
+        legacyTarget: ((Executable) -> Boolean)?,
+        reversible: Boolean,
+        canDeactivate: () -> Boolean,
+        installHooks: (Boolean) -> Unit,
     ) {
-        val observer = PendingActivation(stateKey, keys, enabled, installHooks)
+        val observer = Activation(stateKey, keys, enabled, reversible, canDeactivate, installHooks)
         val activationKey = "systemui:activation:$stateKey"
         HotReloadLifecycle.register(activationKey, capture = { observer.installed },
-            detach = observer::detach, resumeAfterRejection = observer::observe)
+            detach = observer::detach, resumeAfterRejection = observer::observe,
+            canReload = { observer.canReload })
         // A replacement generation must still own the previous generation's
         // callbacks and captured views, even if the user has since turned it off.
         val previous = HotReloadLifecycle.restoredState(activationKey) as? Boolean
@@ -57,7 +84,8 @@ internal object SystemUiHookActivation {
         // It can attach to existing views once the callback gate is open.
         if (hadHooks || (!HotReloadLifecycle.isStaging && enabled())) {
             observer.install(late = false)
-        } else {
+        }
+        if (reversible || !observer.installed) {
             HotReloadLifecycle.afterCommit(observer::observe)
         }
     }
@@ -66,19 +94,30 @@ internal object SystemUiHookActivation {
         if (!refreshPosted) refreshPosted = main.post(refresh)
     }
 
-    private class PendingActivation(
+    private class Activation(
         private val stateKey: String,
         val keys: Set<String>,
         private val enabled: () -> Boolean,
+        private val reversible: Boolean,
+        private val canDeactivate: () -> Boolean,
         private val installHooks: (Boolean) -> Unit,
     ) {
-        var installed = false
-            private set
+        private var scope: HookActivationScope? = null
+        private val state = SystemUiActivationState(reversible)
+        val installed: Boolean get() = state.installed
+        val canReload: Boolean get() = state.canReload
+        private val recheckDeactivation = Runnable {
+            HotReloadLifecycle.withInfrastructureHook(fallback = {}) {
+                reconcile(HookConfigSnapshot.isAvailable && AdaptationHookGate.isBoundProfileActive())
+            }
+        }
 
         fun observe() {
-            if (installed) return
+            if (installed && !reversible) return
             synchronized(waiting) {
-                waiting.add(this)
+                // A clean failed attempt waits for another relevant publication. Merely
+                // registering this observer must not immediately repeat the failed install.
+                waiting.add(this, keys, refresh = !state.failed)
                 if (preferences == null) {
                     preferences = ModernHookRuntime.remotePreferences("lsp_features")?.also {
                         it.registerOnSharedPreferenceChangeListener(listener)
@@ -88,30 +127,68 @@ internal object SystemUiHookActivation {
             }
         }
 
-        fun tryInstall() {
-            if (!installed && enabled()) install(late = true)
+        fun reconcile(ready: Boolean) {
+            val desired = ready && enabled()
+            if (desired && !installed) install(late = true)
+            if (!desired && reversible && installed) {
+                // Keep an in-flight gesture paired with its original callbacks until it ends.
+                // New gestures are admitted only by the feature's current preference state.
+                if (!canDeactivate()) {
+                    if (!main.hasCallbacks(recheckDeactivation)) {
+                        main.postDelayed(recheckDeactivation, DEACTIVATION_RETRY_MS)
+                    }
+                    return
+                }
+                val failure = state.disable {
+                    scope?.close()
+                    scope = null
+                    HookLog.i("ONextBox-SystemUI", "Detached feature hooks for $stateKey")
+                }
+                if (failure != null) reportFailure("Hook cleanup failed", failure)
+            }
+            main.removeCallbacks(recheckDeactivation)
         }
 
         fun install(late: Boolean) {
-            runCatching {
-                detach()
-                installed = true
-                installHooks(late)
-            }.onFailure {
-                HookLog.w("ONextBox-SystemUI", "Hook installation unavailable for $stateKey", it)
+            if (installed) return
+            val activation = if (reversible) HookActivationScope() else null
+            scope = activation
+            val failure = state.install(action = {
+                if (activation == null) {
+                    installHooks(late)
+                } else {
+                    activation.run { installHooks(late) }
+                }
+            }, rollback = {
+                activation?.close()
+                scope = null
+            })
+            if (failure != null) {
+                reportFailure("Hook installation unavailable", failure)
+                return
             }
+            if (!reversible) detach()
+            if (reversible && !HotReloadLifecycle.isStaging)
+                HookLog.i("ONextBox-SystemUI", "Attached feature hooks for $stateKey")
+        }
+
+        private fun reportFailure(message: String, failure: Throwable) {
+            // A staged failed installer must never commit a partial replacement, even
+            // when a feature-level caller catches this failure.
+            if (HotReloadLifecycle.isStaging || !state.canReload) ModernHotReloadSession.current?.markFailed()
+            HookLog.w("ONextBox-SystemUI", "$message for $stateKey", failure)
         }
 
         fun detach() {
+            if (reversible) main.removeCallbacks(recheckDeactivation)
             synchronized(waiting) {
-                if (this !in waiting) return
-                if (waiting.size == 1) {
+                waiting.remove(this)
+                if (waiting.isEmpty) {
                     preferences?.unregisterOnSharedPreferenceChangeListener(listener)
                     preferences = null
                     main.removeCallbacks(refresh)
                     refreshPosted = false
                 }
-                waiting.remove(this)
             }
         }
     }

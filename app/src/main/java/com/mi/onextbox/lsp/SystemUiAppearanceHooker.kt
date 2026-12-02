@@ -9,35 +9,61 @@ import com.mi.onextbox.lsp.SystemUiAppearance as Option
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
+import com.mi.onextbox.lsp.compat.ModernHotReloadSession
 import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.util.WeakHashMap
 import java.lang.ref.WeakReference
 import kotlin.math.abs
 
-internal class SystemUiAppearanceHooker private constructor(private val loader: ClassLoader) {
+internal class SystemUiAppearanceHooker private constructor(
+    private val loader: ClassLoader,
+    private val group: Group,
+) {
+    private enum class Group(val keys: Set<String>) {
+        StatusBar(StatusBarIconLayout.keys + Option.Mirror.key),
+        NotificationHeader(setOf(Option.HideSettings.key)),
+        NotificationCorners(listOf(Option.Corners, Option.Radius, Option.Popup, Option.Shade, Option.Lock).map { it.key }.toSet());
+
+        fun enabled(): Boolean = when (this) {
+            StatusBar -> Option.Mirror.current() != 0 || StatusBarIconLayout.current().enabled
+            NotificationHeader -> Option.HideSettings.current() != 0
+            NotificationCorners -> Option.Corners.current() != 0 &&
+                (Option.Popup.current() != 0 || Option.Shade.current() != 0 || Option.Lock.current() != 0)
+        }
+    }
+
     companion object {
         private const val STATE = "systemui-appearance"
-        private val keys = Option.entries.mapTo(hashSetOf()) { it.key } + StatusBarIconLayout.keys
 
-        fun hook(loader: ClassLoader) = SystemUiHookActivation.install(
-            STATE, keys, { barEnabled() || headerEnabled() || cornersEnabled() },
-        ) {
-            RuntimeDiagnostics.measure("SystemUiAppearanceHooker.install") { SystemUiAppearanceHooker(loader).install() }
+        fun hook(loader: ClassLoader) {
+            val combined = HotReloadLifecycle.hasRestoredState(STATE)
+            for (group in Group.entries) {
+                SystemUiHookActivation.installReversible(
+                    "$STATE:${group.name}", group.keys, group::enabled, legacyTarget = { combined },
+                ) {
+                    RuntimeDiagnostics.measure("SystemUiAppearanceHooker.${group.name}") {
+                        val previousViews = HotReloadLifecycle.restoredState(STATE) as? Array<*>
+                        SystemUiAppearanceHooker(loader, group).install(previousViews)
+                    }
+                }
+            }
+            if (HotReloadLifecycle.isStaging) {
+                HotReloadLifecycle.discardRestoredState(STATE)
+                HotReloadLifecycle.discardRestoredState("systemui:activation:$STATE")
+            }
         }
-
-        private fun barEnabled() = Option.Mirror.current() != 0 || StatusBarIconLayout.current().enabled
-        private fun headerEnabled() = Option.HideSettings.current() != 0
-        private fun cornersEnabled() = Option.Corners.current() != 0
     }
 
     private val main = Handler(Looper.getMainLooper())
     private val refreshTask = Runnable { if (!HotReloadLifecycle.isRetiring) refresh() }
     private var prefs: SharedPreferences? = null
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key in keys) scheduleRefresh()
+        if (key == null || key in group.keys) scheduleRefresh()
     }
-    private val barClass = Reflect.findClassIfExists("com.android.systemui.statusbar.phone.PhoneStatusBarView", loader)
+    private val barClass = if (group == Group.StatusBar) {
+        Reflect.findClassIfExists("com.android.systemui.statusbar.phone.PhoneStatusBarView", loader)
+    } else null
     private val barExtension = barClass?.declaredMethods?.firstOrNull {
         it.name == "getPhoneStatusBarViewEx" && it.parameterCount == 0
     }?.apply { isAccessible = true }
@@ -45,13 +71,17 @@ internal class SystemUiAppearanceHooker private constructor(private val loader: 
         it.name == "updateContentsPadding" && it.parameterCount == 0
     }
     private val nativeInsets = WeakHashMap<View, StatusBarIconLayout.State>()
-    private val headerClass = Reflect.findClassIfExists("com.oplus.systemui.separate.OplusQSSimpleHeader", loader)
+    private val headerClass = if (group == Group.NotificationHeader) {
+        Reflect.findClassIfExists("com.oplus.systemui.separate.OplusQSSimpleHeader", loader)
+    } else null
     private val settingsButtonGetter = headerClass?.declaredMethods?.firstOrNull {
         it.name == "getSettingsButton" && it.parameterCount == 0 && View::class.java.isAssignableFrom(it.returnType)
     }
-    private val rowClass = Reflect.findClassIfExists("com.android.systemui.statusbar.notification.row.ExpandableNotificationRow", loader)
-    private val customClass = Reflect.findClassIfExists("com.oplus.systemui.statusbar.notification.customcard.OplusCustomRow", loader)
-    private val bannerClass = Reflect.findClassIfExists("com.oplus.systemui.notification.interruption.fullscreenbanner.view.FullScreenBannerContainer", loader)
+    private fun notificationClass(name: String) =
+        if (group == Group.NotificationCorners) Reflect.findClassIfExists(name, loader) else null
+    private val rowClass = notificationClass("com.android.systemui.statusbar.notification.row.ExpandableNotificationRow")
+    private val customClass = notificationClass("com.oplus.systemui.statusbar.notification.customcard.OplusCustomRow")
+    private val bannerClass = notificationClass("com.oplus.systemui.notification.interruption.fullscreenbanner.view.FullScreenBannerContainer")
     private val customCards = customClass?.let { runCatching { CustomNotificationCorners(it) }.getOrNull() }
     private val banners = bannerClass?.let { runCatching { FullScreenBannerCorners(it) }.getOrNull() }
     private val views = WeakHashMap<View, Unit>()
@@ -67,29 +97,28 @@ internal class SystemUiAppearanceHooker private constructor(private val loader: 
     private var writingRadius = false
     private var corners: NotificationCorners? = null
     private var failedNotificationUpdate = false
-    private var watchedBar = false
-    private var watchedHeader = false
-    private var watchedCorners = false
+    private var watching = false
     private val sideLayout = View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
         if (!HotReloadLifecycle.isRetiring && transforms.containsKey(view)) applySide(view)
     }
 
-    private fun install() {
+    private fun install(previousViews: Array<*>?) {
         rowClass?.let { type ->
             runCatching { NotificationCorners(type).also { it.observeNativeChanges() } }.onSuccess { corners = it }.onFailure {
                 HookLog.w("ONextBox-Appearance", "Notification corner adapter unavailable", it)
             }
         }
-        after(barClass, setOf("onAttachedToWindow", "updateLayout"), ::barEnabled)
-        after(headerClass, setOf("onAttachedToWindow", "onInit", "updateClickAbilities"), ::headerEnabled)
+        after(barClass, setOf("onAttachedToWindow", "updateLayout"))
+        after(headerClass, setOf("onAttachedToWindow", "onInit", "updateClickAbilities"))
         if (corners != null) after(rowClass, setOf("onAttachedToWindow", "setOnKeyguard", "setHeadsUp",
-            "setHeadsUpAnimatingAway", "setPinnedStatus", "initialize", "onDensityOrFontScaleChanged", "reInflateViews"), ::cornersEnabled)
+            "setHeadsUpAnimatingAway", "setPinnedStatus", "initialize", "onDensityOrFontScaleChanged", "reInflateViews"))
         if (customCards != null && corners != null) {
             runCatching { customCards?.install() }.onFailure(::reportCornerFailure)
-            after(customClass, setOf("onAttachedToWindow", "onConfigurationChanged", "setExpandAnimationRunning", "applyLaunchAnimationParams", "updateBaseRoundness"), ::cornersEnabled)
+            after(customClass, setOf("onAttachedToWindow", "onConfigurationChanged", "setExpandAnimationRunning", "applyLaunchAnimationParams", "updateBaseRoundness"))
             val controller = Reflect.findClassIfExists("com.android.systemui.statusbar.StatusBarStateControllerImpl", loader)
             controller?.declaredMethods?.firstOrNull { it.name == "setState" && it.parameterCount == 2 }?.let { method ->
-                ModernHookRegistry.installCompat("appearance:custom-notification-scene", method, object : ModernMethodHook() {
+                val slot = legacySecondSlot(method, "keyguard-gesture-handle")
+                ModernHookRegistry.installCompatMigrating("appearance:custom-notification-scene", method, slot, object : ModernMethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         if (param.result == true && !HotReloadLifecycle.isRetiring && Option.Corners.current() != 0) {
                             scheduleRefresh()
@@ -100,13 +129,19 @@ internal class SystemUiAppearanceHooker private constructor(private val loader: 
         }
         if (banners != null) {
             runCatching { banners?.installTransitions() }.onFailure(::reportCornerFailure)
-            after(bannerClass, setOf("onViewAttachedToWindow", "onConfigurationChanged"), ::cornersEnabled)
+            after(bannerClass, setOf("onViewAttachedToWindow", "onConfigurationChanged"))
         }
-        HotReloadLifecycle.register(STATE,
+        HotReloadLifecycle.register("$STATE:${group.name}",
             capture = { views.keys.toTypedArray() }, detach = ::detach,
-            restore = { state -> (state as? Array<*>)?.filterIsInstance<View>()?.forEach { views[it] = Unit } },
-            resumeAfterRejection = ::activate)
-        HotReloadLifecycle.afterCommit { activate() }
+            restore = { restoreViews(it as? Array<*>) }, resumeAfterRejection = ::activate)
+        HotReloadLifecycle.afterCommit {
+            restoreViews(previousViews)
+            activate()
+        }
+    }
+
+    private fun restoreViews(saved: Array<*>?) {
+        saved?.filterIsInstance<View>()?.filter(::matches)?.forEach { views[it] = Unit }
     }
 
     private fun activate() {
@@ -122,50 +157,44 @@ internal class SystemUiAppearanceHooker private constructor(private val loader: 
         main.post(refreshTask)
     }
 
-    private fun requested(view: View, bar: Boolean, header: Boolean, notifications: Boolean) =
-        (bar && barClass?.isInstance(view) == true) || (header && headerClass?.isInstance(view) == true) ||
-            (notifications && (rowClass?.isInstance(view) == true || customClass?.isInstance(view) == true ||
-                bannerClass?.isInstance(view) == true))
-
-    private fun discover(bar: Boolean, header: Boolean, notifications: Boolean) {
-        SystemUiWindowViews.find(loader) { requested(it, bar, header, notifications) }.forEach { views[it] = Unit }
+    private fun matches(view: View): Boolean = when (group) {
+        Group.StatusBar -> barClass?.isInstance(view) == true
+        Group.NotificationHeader -> headerClass?.isInstance(view) == true
+        Group.NotificationCorners -> rowClass?.isInstance(view) == true || customClass?.isInstance(view) == true ||
+            bannerClass?.isInstance(view) == true
     }
 
-    private fun after(type: Class<*>?, methods: Set<String>, enabled: () -> Boolean) {
+    // Both legacy after-hooks are independent and are replaced in the same transaction.
+    private fun legacySecondSlot(method: java.lang.reflect.Method, otherOwner: String): Int =
+        if (HotReloadLifecycle.hasRestoredState(otherOwner) &&
+            ModernHotReloadSession.current?.hasPreviousPositionalSlot(method, 1) == true) 1 else 0
+
+    private fun after(type: Class<*>?, methods: Set<String>) {
         type?.declaredMethods?.filter { it.name in methods }?.forEach { method ->
             val launchAnimation = method.name == "applyLaunchAnimationParams"
-            ModernHookRegistry.installFast("appearance:${method.toGenericString()}", method) { chain ->
+            val slot = if (type == barClass && method.name == "onAttachedToWindow") {
+                legacySecondSlot(method, "ONextBox-PowerIndicator")
+            } else 0
+            ModernHookRegistry.installFastMigrating("appearance:${method.toGenericString()}", method, slot) { chain ->
                 val result = chain.proceed()
-                if (HotReloadLifecycle.isRetiring) return@installFast result
-                val configured = enabled()
-                if (!configured && views.isEmpty()) return@installFast result
-                val view = chain.thisObject as? View ?: return@installFast result
-                if (!view.isAttachedToWindow || (launchAnimation && chain.args.firstOrNull() != null)) return@installFast result
-                if (configured) views[view] = Unit else if (view !in views) return@installFast result
+                if (!group.enabled()) return@installFastMigrating result
+                val view = chain.thisObject as? View ?: return@installFastMigrating result
+                if (!view.isAttachedToWindow || (launchAnimation && chain.args.firstOrNull() != null)) return@installFastMigrating result
+                views[view] = Unit
                 update(view)
-                if (!configured) views.remove(view)
                 result
             }
         }
     }
 
     private fun refresh() {
-        val bar = barEnabled()
-        val header = headerEnabled()
-        val notifications = cornersEnabled()
-        val newBar = bar && !watchedBar
-        val newHeader = header && !watchedHeader
-        val newCorners = notifications && !watchedCorners
-        if (newCorners) corners?.prepareAnimations()
-        if (newBar || newHeader || newCorners) discover(newBar, newHeader, newCorners)
-        watchedBar = bar
-        watchedHeader = header
-        watchedCorners = notifications
-        if (views.isEmpty()) return
-        views.keys.toList().filter(View::isAttachedToWindow).forEach { view ->
-            update(view)
-            if (!requested(view, bar, header, notifications)) views.remove(view)
+        if (!group.enabled()) return
+        if (!watching) {
+            watching = true
+            corners?.prepareAnimations()
+            SystemUiWindowViews.find(loader, ::matches).forEach { views[it] = Unit }
         }
+        views.keys.toList().filter(View::isAttachedToWindow).forEach(::update)
     }
 
     private fun update(view: View) {
@@ -185,7 +214,7 @@ internal class SystemUiAppearanceHooker private constructor(private val loader: 
     }
 
     private fun updateSettingsButton(header: View) {
-        val hide = headerEnabled()
+        val hide = Group.NotificationHeader.enabled()
         if (!hide && buttonVisibility.isEmpty()) return
         val button = settingsButtonGetter?.invoke(header) as? View ?: header.named("settings_button") ?: return
         val visibility = button.visibility
@@ -285,10 +314,10 @@ internal class SystemUiAppearanceHooker private constructor(private val loader: 
         }
 
         fun observeNativeChanges() {
-            ModernHookRegistry.installFast("appearance:notification-native-radius", setMax) { chain ->
-                if (writingRadius || changedRows.isEmpty() || HotReloadLifecycle.isRetiring) return@installFast chain.proceed()
-                val view = stateView.get(chain.thisObject) as? View ?: return@installFast chain.proceed()
-                val tracked = changedRows[view] ?: return@installFast chain.proceed()
+            ModernHookRegistry.installFastMigrating("appearance:notification-native-radius", setMax, 0) { chain ->
+                if (writingRadius || changedRows.isEmpty() || HotReloadLifecycle.isRetiring) return@installFastMigrating chain.proceed()
+                val view = stateView.get(chain.thisObject) as? View ?: return@installFastMigrating chain.proceed()
+                val tracked = changedRows[view] ?: return@installFastMigrating chain.proceed()
                 tracked.native = chain.getArg(0) as Float
                 customCards?.nativeWrite(view, tracked.atRest())
                 chain.proceed(arrayOf(tracked.resolved()))
@@ -356,9 +385,16 @@ internal class SystemUiAppearanceHooker private constructor(private val loader: 
         buttonVisibility.forEach { (v, original) -> v.visibility = original }
         changedRows.keys.toList().forEach { runCatching { corners?.restore(it) } }
         runCatching { banners?.clear() }.onFailure(::reportCornerFailure)
-        nativeInsets.clear(); forcedRtl.clear(); buttonVisibility.clear(); changedRows.clear(); views.clear()
-        watchedBar = false
-        watchedHeader = false
-        watchedCorners = false
+        val bars = nativeInsets.keys.toList()
+        nativeInsets.clear()
+        forcedRtl.clear()
+        buttonVisibility.clear()
+        changedRows.clear()
+        views.clear()
+        watching = false
+        bars.forEach { bar ->
+            runCatching { barExtension?.invoke(bar)?.let { refreshPadding?.invoke(it) } }
+                .onFailure { HookLog.w("ONextBox-Appearance", "Unable to restore native status bar insets", it) }
+        }
     }
 }

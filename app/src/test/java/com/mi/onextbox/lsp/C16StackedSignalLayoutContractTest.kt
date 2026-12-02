@@ -8,14 +8,16 @@ import org.junit.Test
 class C16StackedSignalLayoutContractTest {
     private val source = File("src/main/java/com/mi/onextbox/lsp/C16StackedSignalHooker.kt").readText()
 
-    @Test fun donorPreparationIsLazyAndPrecedesCompositionWithoutDroppingStateSubscription() {
+    @Test fun ownsOnlyTheEnabledSignalMethodAndInvalidatesTheNativeCaller() {
         val adapter = source.substringAfter("private class Adapter(").substringBefore("private class Drawing(")
         assertFalse(adapter.contains("InMemoryDexClassLoader("))
-        assertTrue(adapter.contains("DeferredHookResource"))
-        assertTrue(adapter.contains("canReload = { false }"))
-        assertTrue(source.indexOf("val drawingReady =") < source.indexOf("renderer.start.invoke"))
-        assertTrue(source.contains("val enabled = renderer.readState.invoke(renderer.state) == true"))
-        assertTrue(source.contains("if (enabled && drawingReady) renderer.render"))
+        assertTrue(source.contains("SystemUiHookActivation.installReversible("))
+        assertTrue(source.contains("installFastMigrating(\"c16-stacked-signal\", method, 0"))
+        assertTrue(source.contains("recordUsed.invoke(composer, scope)"))
+        assertFalse(source.contains("Proxy.newProxyInstance"))
+        assertFalse(source.contains("canReload = { false }"))
+        assertTrue(source.indexOf("val drawing = renderer.drawing() ?: return@Hooker chain.proceed()") <
+            source.indexOf("renderer.draw(drawing, args, composer)"))
     }
 
     @Test fun signalOverridesBottomAlignedHostRowWithoutDiscardingCallerPadding() {
@@ -37,6 +39,6 @@ class C16StackedSignalLayoutContractTest {
         assertFalse(source.contains("OffsetKt"))
         assertFalse(source.contains("graphicsLayer"))
         assertFalse(source.contains("translationY"))
-        assertTrue(source.contains("else chain.proceed()"))
+        assertTrue(source.contains("if (!renderer.observe(composer)) return@Hooker chain.proceed()"))
     }
 }

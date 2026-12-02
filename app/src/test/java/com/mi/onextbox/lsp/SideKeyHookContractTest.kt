@@ -65,7 +65,7 @@ class SideKeyHookContractTest {
     @Test fun dispatcherAndResetContainTheNewFeature() {
         val entry = source("lsp/OosLspModuleEntry.kt")
         assertTrue(entry.contains("SideKeyHooker.hookSystemServer(loader)"))
-        assertTrue(entry.contains("SideKeySystemUiHooker.hook(classLoader)"))
+        assertSystemUiColorOs17Registration("SideKeySystemUiHooker")
         assertTrue(source("lsp/LspConfig.kt").contains("SideKeySettings.save(context, false, SideKeyConfig())"))
         val settings = source("lsp/SideKeySettings.kt")
         assertTrue(settings.contains("values[ENABLED] as? Boolean ?: false"))

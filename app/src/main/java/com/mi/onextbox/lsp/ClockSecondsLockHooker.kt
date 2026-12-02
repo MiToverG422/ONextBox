@@ -13,12 +13,18 @@ import java.util.WeakHashMap
 
 internal object ClockSecondsLockHooker {
     private const val PREFIX = "clock-seconds-lock:"
+    private const val VIEWS = PREFIX + "views"
     private val nativeChoices = WeakHashMap<TextView, Boolean>()
     private val main = Handler(Looper.getMainLooper())
     private var bootstrap: Runnable? = null
     private var restoring = false
 
-    fun hook(loader: ClassLoader) {
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
+        VIEWS, setOf(PermanentClockSecondsHooker.ENABLED, ClockPeriodSettings.LOCK_SECONDS),
+        ClockPeriodSettings::secondsLockedXposed,
+    ) { install(loader) }
+
+    private fun install(loader: ClassLoader) {
         runCatching {
             val clock = Reflect.findClass(ClockPeriodHooker.CLOCK, loader)
             val apply = clock.getDeclaredMethod("applyShowSecondsFromController", Boolean::class.javaPrimitiveType)
@@ -27,7 +33,7 @@ internal object ClockSecondsLockHooker {
             fun refresh(view: TextView, native: Boolean) {
                 runCatching { apply.invoke(view, native) }
             }
-            ModernHookRegistry.installCompat(PREFIX + "apply", apply, object : ModernMethodHook() {
+            ModernHookRegistry.installCompatMigrating(PREFIX + "apply", apply, 0, object : ModernMethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val view = param.thisObject as TextView
                     nativeChoices[view] = param.args[0] as Boolean
@@ -36,7 +42,7 @@ internal object ClockSecondsLockHooker {
                     }
                 }
             })
-            HotReloadLifecycle.register(PREFIX + "views",
+            HotReloadLifecycle.register(VIEWS,
                 capture = { nativeChoices.toMap() },
                 detach = {
                     bootstrap?.let(main::removeCallbacks)
@@ -74,8 +80,7 @@ internal object ClockSecondsLockHooker {
             // saved controller choices on the next main-loop turn with the gate open.
             HotReloadLifecycle.afterCommit { bootstrap?.let(main::post) }
         }.onFailure {
-            ModernHookRegistry.unhookPrefix(PREFIX)
             HookLog.w("ONextBox-ClockSeconds", "Seconds lock unavailable; native choice retained", it)
-        }
+        }.getOrThrow()
     }
 }

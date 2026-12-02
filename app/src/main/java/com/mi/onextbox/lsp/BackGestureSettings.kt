@@ -18,6 +18,8 @@ internal object BackGestureSettings {
     val integers = mapOf(STYLE to 1, HAPTICS to -1, PREDICTIVE to 0,
         LEFT_HEIGHT to 100, LEFT_POSITION to 50, RIGHT_HEIGHT to 100, RIGHT_POSITION to 50)
     val keys = booleans + integers.keys
+    val panelKeys = setOf(AOSP, STYLE)
+    val feedbackKeys = panelKeys + HAPTICS
 
     data class State(val aosp: Boolean = false, val haptics: Int = -1,
         val release: Boolean = false, val predictive: Int = 0, val area: Boolean = false,
@@ -25,6 +27,7 @@ internal object BackGestureSettings {
         val selectedStyle: Int get() = if (aosp) 0 else 1
         val selectedHaptics: Int get() = if (haptics in 0..1) haptics else if (aosp) 0 else 1
         val hapticHooks: Boolean get() = selectedHaptics == 0
+        val colorOsPanelHaptics: Boolean get() = aosp && selectedHaptics == 1
         val gestureHooks: Boolean get() = release || area
         val predictiveHooks: Boolean get() = predictive == 1
         val active: Boolean get() = aosp || hapticHooks || gestureHooks || predictiveHooks
@@ -44,6 +47,17 @@ internal object BackGestureSettings {
         HookConfigSnapshot.boolean(AREA, false) == true, HookConfigSnapshot.int(LEFT_HEIGHT, 100) ?: 100,
         HookConfigSnapshot.int(LEFT_POSITION, 50) ?: 50, HookConfigSnapshot.int(RIGHT_HEIGHT, 100) ?: 100,
         HookConfigSnapshot.int(RIGHT_POSITION, 50) ?: 50)
+
+    fun usesAospHapticsXposed(): Boolean {
+        val configured = HookConfigSnapshot.int(HAPTICS, -1) ?: -1
+        return when (configured) {
+            0 -> true
+            1 -> false
+            else -> LspConfig.isAospBackPanelEnabledXposed()
+        }
+    }
+
+    fun usesPredictiveXposed(): Boolean = (HookConfigSnapshot.int(PREDICTIVE, 0) ?: 0).coerceIn(0, 1) == 1
 
     fun set(context: Context, key: String, enabled: Boolean) {
         require(key in booleans)

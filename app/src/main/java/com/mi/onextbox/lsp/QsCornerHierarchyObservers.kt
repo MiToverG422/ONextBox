@@ -12,7 +12,8 @@ internal class QsCornerHierarchyObservers(key: String, private val found: (View)
     private val roots = WeakHashMap<ViewGroup, Guard>()
     init {
         HotReloadLifecycle.register(key,
-            detach = { synchronized(roots) { roots.values.toList() }.forEach { it.dispose() } })
+            detach = { synchronized(roots) { roots.values.toList() }.forEach { it.dispose() } },
+            resumeAfterRejection = ::refresh)
         registerRoots(key)
     }
     // Older generations tracked device cards with a second observer on the same QS root.
@@ -70,10 +71,14 @@ internal class QsCornerHierarchyObservers(key: String, private val found: (View)
             listening = false
             discovered.clear()
         }
-        override fun onViewAttachedToWindow(view: View) { (view as? ViewGroup)?.let(::arm); onGlobalLayout() }
+        override fun onViewAttachedToWindow(view: View) {
+            if (!listening) return
+            (view as? ViewGroup)?.let(::arm)
+            onGlobalLayout()
+        }
         override fun onViewDetachedFromWindow(view: View) { disarm() }
         override fun onGlobalLayout() = HotReloadLifecycle.withHook(fallback = {}) {
-            if (!HotReloadLifecycle.isRetiring && QsTileCornerSettings.enabledXposed()) target.get()?.let(::scan)
+            if (listening && !HotReloadLifecycle.isRetiring && QsTileCornerSettings.enabledXposed()) target.get()?.let(::scan)
             Unit
         }
     }

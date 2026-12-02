@@ -4,8 +4,6 @@ import android.content.ContentProviderClient
 import android.content.Context
 import android.os.Binder
 import android.os.Bundle
-import android.os.Handler
-import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Parcel
 import android.os.Process
@@ -13,12 +11,22 @@ import android.os.SystemClock
 import java.util.concurrent.FutureTask
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal object NativeFiveGaBridge {
-    private val worker by lazy { Handler(HandlerThread("native-5ga-bridge").apply { start() }.looper) }
+    // Serial ordering is required for Binder leases. Let the thread exit when a disabled
+    // feature or retired module generation has drained its last cleanup.
+    private val worker = ScheduledThreadPoolExecutor(1, { task ->
+        Thread(task, "native-5ga-bridge").apply { isDaemon = true }
+    }).apply {
+        removeOnCancelPolicy = true
+        setKeepAliveTime(60, TimeUnit.SECONDS)
+        allowCoreThreadTimeOut(true)
+    }
     private val io = ThreadPoolExecutor(0, 2, 30, TimeUnit.SECONDS, SynchronousQueue(), { task ->
         Thread(task, "native-5ga-ipc").apply { isDaemon = true }
     })
@@ -31,41 +39,27 @@ internal object NativeFiveGaBridge {
             }).apply { allowCoreThreadTimeOut(true) }
         NativeFiveGaCleanup(executor)
     }
-    @Volatile private var publisher: Publisher? = null
-    private var publisherSource: String? = null
-    private val publisherRetired = AtomicBoolean(false)
+    private val publishers = NativeFiveGaPublisherSlot(Publisher::invalidate)
 
     fun publish(context: Context, snapshot: NativeFiveGaSnapshot, enabled: () -> Boolean) {
         check(Process.myUid() == NativeFiveGaProtocol.PHONE_UID)
-        if (!enabled()) { pausePublisher(); return }
-        worker.post {
-            if (publisherRetired.get() || !enabled()) return@post
-            if (publisherSource == null) publisherSource = snapshot.source
-            if (publisherSource != snapshot.source) return@post
+        val current = publishers.acquire(snapshot.source, enabled) {
+            Publisher(context.applicationContext ?: context, enabled)
+        } ?: return
+        worker.execute {
             runCatching {
-                val current = publisher ?: Publisher(context.applicationContext ?: context, enabled).also { publisher = it }
                 current.update(snapshot)
             }.onFailure {
-                retirePublisher()
+                publishers.failed(snapshot.source, current)?.close()
                 com.mi.onextbox.diagnostics.RuntimeDiagnostics.event("failure", "native_5ga:publisher",
                     "Publication paused: ${it.javaClass.simpleName}")
             }
         }
     }
 
-    /** Pause is reversible; retiring an old module generation is permanent. Neither starts a provider. */
-    fun pausePublisher() {
-        val previous = publisher ?: return
-        previous.invalidate()
-        worker.post {
-            if (publisher === previous) { publisher = null; publisherSource = null }
-            previous.close()
-        }
-    }
-
-    fun retirePublisher() {
-        publisherRetired.set(true)
-        pausePublisher()
+    fun pausePublisher(source: String) {
+        val previous = publishers.pause(source) ?: return
+        worker.execute { previous.close() }
     }
 
     fun subscribe(context: Context, enabled: () -> Boolean, listener: (NativeFiveGaSnapshot?) -> Unit): AutoCloseable {
@@ -74,8 +68,8 @@ internal object NativeFiveGaBridge {
             return AutoCloseable {}
         }
         val consumer = Consumer(context.applicationContext ?: context, enabled, listener)
-        worker.post { consumer.start() }
-        return AutoCloseable { if (consumer.closed.compareAndSet(false, true)) worker.post { consumer.close() } }
+        worker.execute { consumer.start() }
+        return AutoCloseable { if (consumer.closed.compareAndSet(false, true)) worker.execute { consumer.close() } }
     }
 
     private fun <T> bounded(action: () -> T): T {
@@ -130,16 +124,19 @@ internal object NativeFiveGaBridge {
             "Registration cleanup failed: ${error.javaClass.simpleName}")
     }
 
-    private fun retry(enabled: () -> Boolean, role: String, attempt: () -> Boolean) = NativeFiveGaConnectionRetry(
-        enabled = enabled,
-        post = { task, delay -> worker.postDelayed(task, delay) },
-        remove = { worker.removeCallbacks(it) },
-        attempt = attempt,
-        suspended = {
-            com.mi.onextbox.diagnostics.RuntimeDiagnostics.event("bridge", "native_5ga:$role",
-                "Connection suspended after ${NativeFiveGaConnectionRetry.MAX_ATTEMPTS} failed attempts")
-        },
-    )
+    private fun retry(enabled: () -> Boolean, role: String, attempt: () -> Boolean): NativeFiveGaConnectionRetry {
+        var pending: ScheduledFuture<*>? = null
+        return NativeFiveGaConnectionRetry(
+            enabled = enabled,
+            post = { task, delay -> pending = worker.schedule(task, delay, TimeUnit.MILLISECONDS) },
+            remove = { pending?.cancel(false); pending = null },
+            attempt = attempt,
+            suspended = {
+                com.mi.onextbox.diagnostics.RuntimeDiagnostics.event("bridge", "native_5ga:$role",
+                    "Connection suspended after ${NativeFiveGaConnectionRetry.MAX_ATTEMPTS} failed attempts")
+            },
+        )
+    }
 
     private fun moduleUid(context: Context) = context.packageManager
         .getApplicationInfo(NativeFiveGaProtocol.PACKAGE, 0).uid
@@ -157,7 +154,7 @@ internal object NativeFiveGaBridge {
         private fun active() = !retired && enabled()
         private val connection = retry(::active, "publisher", ::connect)
         private val discoveryDeath = IBinder.DeathRecipient {
-            worker.post {
+            worker.execute {
                 discoveryClient?.close(); discoveryClient = null; discovery = null
                 if (active()) connection.reconnect(1000)
             }
@@ -271,6 +268,7 @@ internal object NativeFiveGaBridge {
         private var discoveryDeath: IBinder.DeathRecipient? = null
         private fun active() = !closed.get() && enabled()
         private val connection = retry(::active, "consumer", ::connect)
+        private var healthTimer: ScheduledFuture<*>? = null
         private val health: Runnable = object : Runnable {
             override fun run() {
                 if (!active()) { close(); return }
@@ -279,7 +277,7 @@ internal object NativeFiveGaBridge {
                 val ticket = synchronized(stateLock) { generation }
                 runCatching { accept(transact(remote, NativeFiveGaProtocol.REGISTER, receiver), ticket, remote) }
                     .onFailure { invalidate(expectedEndpoint = remote) }
-                if (active() && endpoint == remote) worker.postDelayed(this, 5000)
+                if (active() && endpoint == remote) healthTimer = worker.schedule(this, 5, TimeUnit.SECONDS)
             }
         }
 
@@ -293,7 +291,7 @@ internal object NativeFiveGaBridge {
                 runCatching { listener(null) }
                 generation
             }
-            worker.post {
+            worker.execute {
                 if (synchronized(stateLock) { !closed.get() && generation == ticket }) {
                     disconnect()
                     dropDiscovery()
@@ -312,7 +310,7 @@ internal object NativeFiveGaBridge {
                     data.enforceInterface(NativeFiveGaProtocol.DESCRIPTOR)
                     val broker = data.readStrongBinder()
                     data.enforceNoDataAvail()
-                    worker.post { if (discoveryObserver === this && broker != null) invalidate(expectedDiscovery = broker) }
+                    worker.execute { if (discoveryObserver === this && broker != null) invalidate(expectedDiscovery = broker) }
                     return true
                 }
             }
@@ -343,14 +341,14 @@ internal object NativeFiveGaBridge {
                         data.enforceInterface(NativeFiveGaProtocol.DESCRIPTOR)
                         val value = NativeFiveGaProtocol.decode(data.readBundle(Bundle::class.java.classLoader))
                         data.enforceNoDataAvail()
-                        worker.post { accept(value, ticket, remote) }
+                        worker.execute { accept(value, ticket, remote) }
                         return true
                     }
                 }
                 callback = receiver
                 check(accept(transact(remote, NativeFiveGaProtocol.REGISTER, receiver), ticket, remote, false))
-                worker.removeCallbacks(health)
-                worker.postDelayed(health, 5000)
+                healthTimer?.cancel(false)
+                healthTimer = worker.schedule(health, 5, TimeUnit.SECONDS)
                 true
             } catch (error: Exception) {
                 disconnect(); dropDiscovery(); next.close()
@@ -372,7 +370,8 @@ internal object NativeFiveGaBridge {
         }
 
         private fun disconnect() {
-            worker.removeCallbacks(health)
+            healthTimer?.cancel(false)
+            healthTimer = null
             val (remote, receiver, previousDeath) = synchronized(stateLock) {
                 ++generation
                 val result = Triple(endpoint, callback, endpointDeath)

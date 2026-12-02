@@ -34,7 +34,7 @@ internal object PasswordEmergencyHooker {
         val update = button.getDeclaredMethod("updateEmergencyCallButton", *Array(4) { Boolean::class.javaPrimitiveType!! })
     }
 
-    fun hook(loader: ClassLoader) = SystemUiHookActivation.install(TAG, setOf(feature.key), ::enabled) { late ->
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(TAG, setOf(feature.key), ::enabled) { late ->
         install(loader, late)
     }
 

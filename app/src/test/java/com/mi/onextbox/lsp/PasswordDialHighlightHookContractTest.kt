@@ -8,7 +8,7 @@ import org.junit.Test
 class PasswordDialHighlightHookContractTest {
     @Test fun disabledFreshScopeDoesNotResolveOrInstallHooks() {
         val text = source("lsp/PasswordDialHighlightHooker.kt")
-        val guard = text.indexOf("if (!enabled()) return")
+        val guard = text.indexOf("SystemUiHookActivation.installReversible(")
         assertTrue(guard >= 0 && guard < text.indexOf("install(loader)"))
         assertTrue(guard < text.indexOf("Reflect.findClass("))
         assertTrue(text.contains("LspConfig.isKeyguardFeatureEnabledXposed(KeyguardFeature.BlockPasswordHighlight)"))
@@ -29,7 +29,7 @@ class PasswordDialHighlightHookContractTest {
         assertTrue(text.contains("check(callerTargets.isNotEmpty())"))
         assertTrue(text.contains("if (enabled()) param.result = false"))
         assertTrue(text.contains("if (enabled()) param.args[1] = false"))
-        assertEquals(2, Regex("ModernHookRegistry\\.installCompat\\(").findAll(text).count())
+        assertEquals(2, Regex("ModernHookRegistry\\.installCompatMigrating\\(").findAll(text).count())
         assertFalse("Blur must stay stock", text.contains("getBlurEnabled"))
         for (mutation in listOf("setObjectField", "BlurDrawable", "disableEnvLight", "applySourceInternal",
             "View.GONE", "setBackground")) {
@@ -42,12 +42,7 @@ class PasswordDialHighlightHookContractTest {
         val enum = config.substringAfter("enum class KeyguardFeature").substringBefore("fun isKeyguardFeatureEnabled")
         assertTrue(enum.contains("BlockPasswordHighlight(\"keyguard_block_password_highlight\")"))
         assertTrue(config.contains("LspPreferenceStore.readBoolean(context, feature.key, false)"))
-        val entry = source("lsp/OosLspModuleEntry.kt")
-        val sharedDispatch = entry.indexOf("InstallerRedirectHooker.hookApp()")
-        assertTrue(sharedDispatch >= 0)
-        val call = entry.indexOf("PasswordDialHighlightHooker.hook(classLoader)", sharedDispatch)
-        assertTrue(call > entry.indexOf("PACKAGE_SYSTEM_UI ->", sharedDispatch))
-        assertTrue(call < entry.indexOf("PACKAGE_SETTINGS ->", sharedDispatch))
+        assertSystemUiColorOs17Registration("PasswordDialHighlightHooker")
         val page = source("ui/screens/KeyguardInteractionSettings.kt")
         assertTrue(page.contains("R.string.keyguard_block_password_highlight_title"))
         assertTrue(page.contains("R.string.keyguard_block_password_highlight_summary"))

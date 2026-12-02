@@ -43,6 +43,13 @@ class BackGestureHookSelectionTest {
         assertFalse(all.copy(aosp = false, haptics = 1, predictive = 0).active)
     }
 
+    @Test fun colorOsThresholdAdapterOnlyBelongsToAnAospIndicatorWithColorOsFeedback() {
+        assertFalse(colorOs.colorOsPanelHaptics)
+        assertFalse(colorOs.copy(aosp = true, haptics = 0).colorOsPanelHaptics)
+        assertFalse(colorOs.copy(aosp = true, haptics = -1).colorOsPanelHaptics)
+        assertTrue(colorOs.copy(aosp = true).colorOsPanelHaptics)
+    }
+
     @Test fun predictiveStyleAloneDoesNotRequireGestureOrHapticAdapters() {
         val state = colorOs.copy(predictive = 1)
         assertTrue(state.active)

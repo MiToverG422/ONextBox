@@ -99,6 +99,10 @@ class PhoneHookRecoveryTest {
         }
     }
 
+    private fun registerFiveGa(lifecycle: HotReloadResourceCoordinator, loader: ClassLoader? = null,
+        transferable: () -> Boolean = { true }, suspend: () -> Unit = {}, resume: () -> Unit = {}) =
+        NativeFiveGaPhoneResources.register(lifecycle, { loader }, {}, {}, transferable, transferable, suspend, resume)
+
     @Test fun disabledReplacementAcceptsAllPreviousFiveGaResourceKeysWithoutStartingWork() {
         val old = HotReloadResourceCoordinator { it() }
         old.register("phone:native-five-ga")
@@ -107,7 +111,7 @@ class PhoneHookRecoveryTest {
         val saved = old.prepare()
         val replacement = HotReloadResourceCoordinator { it() }
         replacement.begin(saved)
-        NativeFiveGaPhoneResources.registerInactive(replacement)
+        registerFiveGa(replacement)
         replacement.replaySavedState()
         replacement.complete()
         assertFalse(replacement.isRetiring)
@@ -117,11 +121,11 @@ class PhoneHookRecoveryTest {
 
     @Test fun inertOwnersCanBeReplacedByAnEnabledOrUnsupportedSession() {
         val old = HotReloadResourceCoordinator { it() }
-        NativeFiveGaPhoneResources.registerInactive(old)
+        registerFiveGa(old)
         val saved = old.prepare()
         val replacement = HotReloadResourceCoordinator { it() }
         replacement.begin(saved)
-        NativeFiveGaPhoneResources.registerInactive(replacement)
+        registerFiveGa(replacement)
         var restored = false
         replacement.register("phone:native-five-ga", restore = { restored = true })
         replacement.replaySavedState()
@@ -129,32 +133,71 @@ class PhoneHookRecoveryTest {
         assertTrue(restored)
     }
 
-    @Test fun disabledInstalledSessionRejectsHotReloadBeforeDetachingItsMethodCoverage() {
-        var detached = false
-        var resumed = false
+    @Test fun activeNativeStateVetoesHandoverUntilTheTrackersReleaseItAndRollbackRearmsTheOwner() {
+        var owned = true
+        var suspended = false
+        var resumed = 0
         val old = HotReloadResourceCoordinator { it() }
-        old.register("phone:native-five-ga",
-            canPrepare = { NativeFiveGaPhoneResources.canReplaceInstalledSession(false, false) },
-            detach = { detached = true }, resumeAfterRejection = { resumed = true })
+        registerFiveGa(old, transferable = { !owned }, suspend = { suspended = true },
+            resume = { suspended = false; resumed++ })
         assertThrows(IllegalStateException::class.java) { old.prepare() }
-        assertFalse(detached)
-        assertTrue(resumed)
-        assertFalse(old.isRetiring)
+        assertFalse(suspended)
+        assertEquals(1, resumed)
+        owned = false
+        val saved = old.prepare()
+        assertTrue(suspended)
+        old.cancelPreparation(saved)
+        assertFalse(suspended)
+        assertEquals(2, resumed)
         assertEquals("hook", old.withHook({ "native" }) { "hook" })
-        assertTrue(NativeFiveGaPhoneResources.canReplaceInstalledSession(true, false))
-        assertFalse(NativeFiveGaPhoneResources.canReplaceInstalledSession(true, true))
+    }
+
+    @Test fun nativePhoneReloadWaitsForTrackerAcknowledgementAndCanResumeTheSameGeneration() {
+        val events = mutableListOf<String>()
+        val lifecycle = HotReloadResourceCoordinator { it() }
+        var trackerAcknowledged = false
+        NativeFiveGaPhoneResources.register(lifecycle, { ClassLoader.getSystemClassLoader().parent },
+            { events += "release-discovery" }, { events += "observe" },
+            prepareSession = { events += "drain"; true },
+            canTransferSession = {
+                val ready = trackerAcknowledged
+                if (!ready) {
+                    events += "pending-tracker"
+                    trackerAcknowledged = true
+                }
+                ready
+            },
+            suspendSession = { events += "suspend" },
+            resumeSession = { events += "resume" })
+        val saved = lifecycle.prepare()
+        assertEquals(listOf("drain", "pending-tracker", "suspend", "release-discovery"), events)
+        lifecycle.cancelPreparation(saved)
+        assertEquals(listOf("observe", "resume"), events.takeLast(2))
+    }
+
+    @Test fun fiveGaRetiresOnlyItsExactOverloadsAndLeavesOtherPhoneHooksOwned() {
+        val type = "com.oplus.internal.telephony.OplusNetworkManagerImpl"
+        assertTrue(NativeFiveGaPhoneResources.isLoaderObserver(ClassLoader::class.java.getDeclaredMethod("loadClass", String::class.java)))
+        assertFalse(NativeFiveGaPhoneResources.isLoaderObserver(ClassLoader::class.java.getDeclaredMethod("getResource", String::class.java)))
+        assertTrue(NativeFiveGaPhoneResources.ownsTarget(type, false, "hasFeature", listOf("java.lang.String", "int")))
+        assertFalse(NativeFiveGaPhoneResources.ownsTarget(type, false, "hasFeature", listOf("java.lang.String")))
+        assertFalse(NativeFiveGaPhoneResources.ownsTarget(type, true, type, emptyList()))
+        assertFalse(NativeFiveGaPhoneResources.ownsTarget(type, false, "getCustomizedDisplayNetworkType",
+            listOf("int", "int", "int")))
+        assertTrue(NativeFiveGaPhoneResources.ownsTarget("com.oplus.internal.telephony.OplusServiceStateTrackerImpl",
+            true, "ignored", emptyList()))
     }
 
     @Test fun inactiveHandoverRetainsOnlyHostLoaderAndRecognizesOnlyFiveGaSessionOwners() {
         val loader = ClassLoader.getSystemClassLoader().parent
         val old = HotReloadResourceCoordinator { it() }
-        NativeFiveGaPhoneResources.registerInactive(old, loader)
+        registerFiveGa(old, loader)
         val saved = old.prepare()
         assertSame(loader, saved["phone:native-five-ga-loader"])
         var replayed: Any? = null
         val next = HotReloadResourceCoordinator { it() }
         next.begin(saved)
-        NativeFiveGaPhoneResources.registerInactive(next)
+        registerFiveGa(next)
         next.registerReplay("phone:native-five-ga-loader", { null }, { replayed = it })
         next.replaySavedState()
         assertSame(loader, replayed)

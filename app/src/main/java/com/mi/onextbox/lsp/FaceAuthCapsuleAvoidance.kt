@@ -28,7 +28,7 @@ internal class FaceAuthCapsuleAvoidance {
         locations = listOf(locationType.getDeclaredField("KEYGUARD").get(null)!!)
         type = target; setter = method
         target.declaredConstructors.forEachIndexed { index, constructor ->
-            ModernHookRegistry.installCompat("FaceCapsule:avoidance:init:$index", constructor, object : ModernMethodHook() {
+            ModernHookRegistry.installCompatMigrating("FaceCapsule:avoidance:init:$index", constructor, 0, object : ModernMethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (!HotReloadLifecycle.isRetiring) runCatching { synchronized(this@FaceAuthCapsuleAvoidance) {
                         param.thisObject?.let(::remember)
@@ -36,7 +36,7 @@ internal class FaceAuthCapsuleAvoidance {
                 }
             })
         }
-        ModernHookRegistry.installCompat("FaceCapsule:avoidance:areas", method, object : ModernMethodHook() {
+        ModernHookRegistry.installCompatMigrating("FaceCapsule:avoidance:areas", method, 0, object : ModernMethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 if (HotReloadLifecycle.isRetiring) return
                 runCatching { synchronized(this@FaceAuthCapsuleAvoidance) {

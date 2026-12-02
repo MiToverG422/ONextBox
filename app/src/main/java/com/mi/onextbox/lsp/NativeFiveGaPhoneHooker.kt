@@ -15,6 +15,8 @@ import android.provider.Settings
 import android.telephony.TelephonyDisplayInfo
 import com.mi.onextbox.diagnostics.SafeModePolicy
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
+import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_READY_KEY
+import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_REVISION_KEY
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernHotReloadSession
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
@@ -23,10 +25,12 @@ import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Executable
 import java.lang.reflect.Method
 import java.util.ArrayDeque
+import java.util.TimerTask
 import java.util.UUID
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 internal object NativeFiveGaPhoneHooker {
     private const val TAG = "ONextBox-Native5GA"
@@ -37,48 +41,145 @@ internal object NativeFiveGaPhoneHooker {
     fun hook(loader: ClassLoader) {
         if (Process.myUid() != NativeFiveGaProtocol.PHONE_UID || Application.getProcessName() != "com.android.phone") return
         if (discovery != null) return
-        val previous = NativeFiveGaPhoneResources.inactiveTargets(ModernHotReloadSession.current?.previousTargets.orEmpty())
-        val previousLoader = previous.firstOrNull { it.declaringClass.name == SST_CLASS }?.declaringClass?.classLoader
-            ?: HotReloadLifecycle.restoredState("phone:native-five-ga-loader") as? ClassLoader
-        NativeFiveGaPhoneResources.registerInactive(HotReloadLifecycle, previousLoader)
-        if (!NativeFiveGaSettings.getEnabled() || SafeModeRuntime.blocked) {
-            // Covers a switch turned off AFTER the old generation's successful preflight.
-            // Pass-through handles preserve coverage without a Session, loader observers, IPC,
-            // native state changes or polling. Retain only the host loader for a later replay.
-            previous.forEach { target -> ModernHotReloadSession.install(target) { chain -> chain.proceed() } }
-            return
+        val owner = Discovery(loader)
+        try {
+            owner.start()
+            discovery = owner
+        } catch (error: Throwable) {
+            if (HotReloadLifecycle.isStaging) ModernHotReloadSession.current?.markFailed()
+            throw error
         }
-        Discovery(loader).also { discovery = it }.start()
     }
+
+    private fun requested() = NativeFiveGaSettings.getEnabled() && !SafeModeRuntime.blocked
 
     private class Discovery(private val entryLoader: ClassLoader) {
         private val main = Handler(Looper.getMainLooper())
         private val observers = arrayListOf<XposedInterface.HookHandle>()
-        private val scheduled = AtomicBoolean(false)
+        private val deoptimized = mutableSetOf<Executable>()
         @Volatile private var candidate: ClassLoader? = null
-        @Volatile private var finished = false
-        @Volatile private var retired = false
-        @Volatile private var installing = false
-        @Volatile private var attached = false
+        private var session: Session? = null
+        private var preferences: SharedPreferences? = null
         private var attempts = 0
-        private val poll = Runnable { schedule() }
+        private var unavailable = false
+        @Volatile private var suspended = false
+        private val refresh = Runnable { HotReloadLifecycle.withInfrastructureHook({}) { reconcile() } }
+        private var lastRequested: Boolean? = null
+        private val preferencesChanged = Runnable {
+            HotReloadLifecycle.withInfrastructureHook({}) {
+                val desired = requested()
+                if (!suspended && lastRequested != desired) {
+                    lastRequested = desired
+                    schedule()
+                }
+            }
+        }
+        private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == NativeFiveGaSettings.ENABLED || key == SafeModePolicy.MANUAL ||
+                key == SafeModePolicy.AUTOMATIC || key == MODERN_PREFERENCES_READY_KEY || key == MODERN_PREFERENCES_REVISION_KEY) {
+                main.removeCallbacks(preferencesChanged)
+                main.post(preferencesChanged)
+            }
+        }
 
         fun start() {
-            HotReloadLifecycle.registerReplay("phone:native-five-ga-loader",
-                capture = { candidate.takeIf { attached } },
-                replay = { saved -> (saved as? ClassLoader)?.let(::attach) })
-            HotReloadLifecycle.register("phone:native-five-ga-discovery",
-                canReload = { finished && !installing },
-                detach = { retired = true; stopObservers(); main.removeCallbacks(poll) },
-                resumeAfterRejection = { if (!finished) schedule() })
-            HotReloadLifecycle.afterCommit {
-                if (retired || finished) return@afterCommit
-                runCatching {
-                    candidate = existingLoader()
-                    if (candidate == null) observeLoads()
-                    schedule()
-                }.onFailure(::unavailable)
+            val plan = ModernHotReloadSession.current
+            val previousTargets = plan?.previousTargets.orEmpty()
+            // Discovery is restarted on demand after commit. A shared ClassLoader method may
+            // have other hooks, so retire only this adapter's exact discovery ID.
+            previousTargets.distinct().filter(NativeFiveGaPhoneResources::isLoaderObserver).forEach {
+                plan?.retireStableHook(it, NativeFiveGaPhoneResources.DISCOVERY_ID)
             }
+            val previous = NativeFiveGaPhoneResources.inactiveTargets(previousTargets)
+            candidate = previous.firstOrNull { it.declaringClass.name == SST_CLASS }?.declaringClass?.classLoader
+                ?: HotReloadLifecycle.restoredState("phone:native-five-ga-loader") as? ClassLoader
+            NativeFiveGaPhoneResources.register(HotReloadLifecycle,
+                loader = { candidate },
+                releaseDiscovery = {
+                    suspended = true
+                    preferences?.unregisterOnSharedPreferenceChangeListener(listener)
+                    preferences = null
+                    // Method handles belong to the replacement plan until commit.
+                    main.removeCallbacks(refresh)
+                    main.removeCallbacks(preferencesChanged)
+                },
+                observe = ::observe, prepareSession = { session?.prepareHandover() != false },
+                canTransferSession = { session?.canTransfer() != false },
+                suspendSession = { session?.suspendWork() },
+                resumeSession = { session?.resumeWork(); schedule() })
+            if (previous.isNotEmpty()) {
+                if (requested()) {
+                    attach(checkNotNull(candidate) { "Missing native 5G-A extension loader" })
+                } else {
+                    // These targets are exclusive to this adapter, including legacy positional slot 0.
+                    previous.distinct().forEach {
+                        plan?.retireStableHook(it, NativeFiveGaPhoneResources.HOOK_ID)
+                        plan?.retireLegacyFirstSlot(it)
+                    }
+                }
+            }
+            // A phone scope may have zero method hooks. Validate the live listener and all
+            // previous target claims before declaring this an intentional empty generation.
+            bindPreferences()
+            plan?.acceptEmptyHookSet()
+            HotReloadLifecycle.afterCommit(::observe)
+        }
+
+        private fun bindPreferences() {
+            if (preferences != null) return
+            val store = checkNotNull(ModernHookRuntime.remotePreferences("lsp_features"))
+            store.registerOnSharedPreferenceChangeListener(listener)
+            preferences = store
+        }
+
+        private fun observe() {
+            suspended = false
+            bindPreferences()
+            lastRequested = requested()
+            schedule()
+        }
+
+        private fun schedule() {
+            main.removeCallbacks(refresh)
+            main.post(refresh)
+        }
+
+        private fun reconcile() {
+            if (suspended) return
+            if (!requested()) {
+                stopObservers()
+                attempts = 0
+                unavailable = false
+                val current = session ?: return
+                current.stop { clean ->
+                    if (clean) session = null
+                    if (clean && requested()) schedule()
+                }
+                return
+            }
+            if (session != null || unavailable) return
+            runCatching {
+                val actual = candidate ?: existingLoader()
+                if (actual != null) attach(actual)
+                else if (++attempts <= 60) {
+                    if (observers.isEmpty()) observeLoads()
+                    main.postDelayed(refresh, 1000)
+                } else error("Native telephony extension did not become available")
+            }.onFailure {
+                unavailable = true
+                stopObservers()
+                main.removeCallbacks(refresh)
+                HookLog.w(TAG, "Native 5G-A phone contract unavailable", it)
+            }
+        }
+
+        private fun attach(actual: ClassLoader) {
+            val next = Session(actual, deoptimized)
+            next.install()
+            session = next
+            candidate = actual
+            stopObservers()
+            HotReloadLifecycle.afterCommit(next::resumeWork)
         }
 
         private fun existingLoader(): ClassLoader? {
@@ -109,83 +210,38 @@ internal object NativeFiveGaPhoneHooker {
             check(methods.isNotEmpty()) { "Native telephony loader discovery unavailable" }
             for (method in methods.distinct()) {
                 method.isAccessible = true
-                runCatching { ModernHookRuntime.requireModule().deoptimize(method) }
-                observers += ModernHotReloadSession.install(method) { chain ->
-                    if (retired || finished || chain.args.firstOrNull() != SST_CLASS) chain.proceed()
-                    else {
-                        val result = chain.proceed()
-                        val type = result as? Class<*>
-                        if (type?.name == SST_CLASS) type.classLoader?.let {
-                            candidate = it
-                            schedule()
-                        }
-                        result
-                    }
+                if (method !in deoptimized && runCatching { ModernHookRuntime.requireModule().deoptimize(method) }.getOrDefault(false)) {
+                    deoptimized += method
                 }
+                observers += ModernHotReloadSession.install(method, NativeFiveGaPhoneResources.DISCOVERY_ID, { chain ->
+                    val result = chain.proceed()
+                    if (!suspended && chain.args.firstOrNull() == SST_CLASS && result is Class<*> && result.name == SST_CLASS) {
+                        HotReloadLifecycle.withInfrastructureHook({}) {
+                            result.classLoader?.let {
+                                candidate = it
+                                schedule()
+                            }
+                        }
+                    }
+                    result
+                })
             }
             HookLog.i(TAG, "Waiting for the native telephony extension loader")
         }
 
-        private fun schedule() {
-            if (retired || finished || !scheduled.compareAndSet(false, true)) return
-            main.post {
-                scheduled.set(false)
-                if (retired || finished) return@post
-                if (!NativeFiveGaSettings.getEnabled() || SafeModeRuntime.blocked) {
-                    finished = true
-                    stopObservers()
-                    main.removeCallbacks(poll)
-                    return@post
-                }
-                HotReloadLifecycle.withInfrastructureHook({}) {
-                    runCatching {
-                        attempts++
-                        val actual = candidate ?: existingLoader()
-                        if (actual != null) {
-                            attach(actual)
-                        } else if (attempts < 60) {
-                            main.removeCallbacks(poll)
-                            main.postDelayed(poll, 1000)
-                        } else unavailable(IllegalStateException("Native telephony extension did not become available"))
-                    }.onFailure(::unavailable)
-                }
-            }
-        }
-
-        private fun attach(actual: ClassLoader) {
-            if (retired || attached) return
-            if (!NativeFiveGaSettings.getEnabled() || SafeModeRuntime.blocked) {
-                finished = true
-                stopObservers()
-                main.removeCallbacks(poll)
-                return
-            }
-            installing = true
-            try {
-                Session(actual).install()
-                candidate = actual
-                attached = true
-                finished = true
-                stopObservers()
-                main.removeCallbacks(poll)
-                HookLog.i(TAG, "Native telephony extension loader attached")
-            } finally { installing = false }
-        }
-
         private fun stopObservers() {
-            observers.asReversed().forEach { runCatching { it.unhook() } }
-            observers.clear()
+            val it = observers.listIterator(observers.size)
+            while (it.hasPrevious()) {
+                val handle = it.previous()
+                runCatching { handle.unhook() }
+                    .onSuccess { _ -> it.remove() }
+                    .onFailure { error -> HookLog.w(TAG, "Could not remove native 5G-A loader observer", error) }
+            }
         }
 
-        private fun unavailable(error: Throwable) {
-            finished = true
-            stopObservers()
-            main.removeCallbacks(poll)
-            HookLog.w(TAG, "Native 5G-A phone contract unavailable; original policy retained", error)
-        }
     }
 
-    private class Session(private val loader: ClassLoader) {
+    private class Session(private val loader: ClassLoader, private val deoptimized: MutableSet<Executable>) {
         private val sstType = Reflect.findClass("com.oplus.internal.telephony.OplusServiceStateTrackerImpl", loader)
         private val networkType = Reflect.findClass("com.oplus.internal.telephony.OplusNetworkManagerImpl", loader)
         private val dicType = Reflect.findClass("com.android.internal.telephony.DisplayInfoController", loader)
@@ -215,9 +271,15 @@ internal object NativeFiveGaPhoneHooker {
         private val countNrca = method(util, "getTotalDLCellCountFromNrcaInfo", nrcaType)
         private val bandwidthNrca = method(util, "getTotalDLBandwidthKHzFromNrcaInfo", nrcaType)
         private val propsGet = HostClassLookup.load("android.os.SystemProperties").getMethod("get", String::class.java, String::class.java)
-        private val source = UUID.randomUUID().toString()
+        @Volatile private var source = UUID.randomUUID().toString()
+        private val epochs = AtomicLong()
+        private val nativeFeatures = arrayOf(NativeFiveGaPhonePolicy.FEATURE, "oplus.software.radio.icon_nrad_5gplus",
+            "oplus.software.radio.icon_nrad_5gplus_plus", "oplus.software.radio.icon_nrad_5gdot_5g")
         private val main = Handler(Looper.getMainLooper())
         private val records = ConcurrentHashMap<Int, Record>()
+        // A replaced tracker can still have an outstanding smoothing task. Keep it until
+        // its own looper acknowledges cleanup, even after it leaves the current slot map.
+        private val recordOwners = mutableSetOf<Record>()
         private val handles = arrayListOf<XposedInterface.HookHandle>()
         private val gateBypass = ThreadLocal.withInitial { false }
         private val dicFrames = ThreadLocal.withInitial { ArrayDeque<DisplayFrame>() }
@@ -228,11 +290,16 @@ internal object NativeFiveGaPhoneHooker {
         private var sequence = 0L
         private var lastSlots: List<NativeFiveGaSlot>? = null
         private var lastStatus = ""
-        private var preferences: SharedPreferences? = null
         private var context: Context? = null
         @Volatile private var complete = false
-        @Volatile private var retired = false
-        private var bootstrapAttempts = 0
+        @Volatile private var suspended = true
+        @Volatile private var stopping = false
+        private val timerHandles = mutableSetOf<XposedInterface.HookHandle>()
+        @Volatile private var quiesced = false
+        private var settling = false
+        private var cleanupFailed = false
+        private var resumeAfterDrain = false
+        private var onStopped: ((Boolean) -> Unit)? = null
         private var registeredReceiver = false
 
         private data class Identity(val subId: Int, val profile: String, val port: Int, val config: Int)
@@ -263,10 +330,6 @@ internal object NativeFiveGaPhoneHooker {
         }
         private data class TimerOwner(val record: Record, val epoch: Long, val timer: Any?, val moduleOwned: Boolean)
 
-        private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == NativeFiveGaSettings.ENABLED || key == SafeModePolicy.MANUAL || key == SafeModePolicy.AUTOMATIC ||
-                key == com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_READY_KEY) schedule()
-        }
         private val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 invalidateAll()
@@ -275,11 +338,11 @@ internal object NativeFiveGaPhoneHooker {
         }
         private val refresh = Runnable {
             HotReloadLifecycle.withInfrastructureHook({}) {
-                if (!retired) runCatching {
+                if (enabled()) runCatching {
                     bootstrap()
                     records.values.forEach(::scheduleRecord)
                     publish()
-                    if (enabled() || (preferences == null || records.isEmpty()) && bootstrapAttempts < 30)
+                    if (enabled())
                         main.postDelayed(refreshRunnable(), 2000)
                 }.onFailure { failClosed(it) }
             }
@@ -289,13 +352,16 @@ internal object NativeFiveGaPhoneHooker {
         private fun method(owner: Class<*>, name: String, vararg parameters: Class<*>) =
             owner.getDeclaredMethod(name, *parameters).apply { isAccessible = true }
 
-        private fun enabled() = complete && !retired && NativeFiveGaSettings.getEnabled() && !SafeModeRuntime.blocked
+        private fun enabled() = complete && !suspended && !stopping && !quiesced && requested()
 
-        private fun installRaw(target: Executable, action: (XposedInterface.Chain) -> Any?) {
+        private fun installRaw(target: Executable, timer: Boolean = false, action: (XposedInterface.Chain) -> Any?) {
             target.isAccessible = true
-            handles += ModernHotReloadSession.install(target) { chain ->
-                HotReloadLifecycle.withInfrastructureHook({ chain.proceed() }) { action(chain) }
-            }
+            val handle = ModernHotReloadSession.install(target, NativeFiveGaPhoneResources.HOOK_ID, { chain ->
+                if (suspended || (stopping || quiesced) && !timer) chain.proceed()
+                else HotReloadLifecycle.withInfrastructureHook({ chain.proceed() }) { action(chain) }
+            }, legacySlot = 0)
+            handles += handle
+            if (timer) timerHandles += handle
         }
 
         fun install() {
@@ -314,7 +380,11 @@ internal object NativeFiveGaPhoneHooker {
                 method(stockSst, "handleMessage", Message::class.java),
                 method(networkType, "getCustomizedDisplayNetworkType", intType, intType, intType),
                 inner, outer, dicUpdate, nativeState, nativeNewState, nativeReset, updateState, timerRun)
-            requiredCallers.forEach { check(ModernHookRuntime.requireModule().deoptimize(it)) { "Cannot deoptimize ${it.name}" } }
+            for (caller in requiredCallers) {
+                if (caller in deoptimized) continue
+                check(ModernHookRuntime.requireModule().deoptimize(caller)) { "Cannot deoptimize " + caller.name }
+                deoptimized += caller
+            }
             try {
                 for (gate in listOf(sstGate, managerGate)) installRaw(gate) { chain ->
                     val original = chain.proceed()
@@ -388,17 +458,20 @@ internal object NativeFiveGaPhoneHooker {
                     }.onFailure(::failClosed)
                     result
                 }
-                timerType.declaredConstructors.forEach { constructor -> installRaw(constructor) { chain ->
+                timerType.declaredConstructors.forEach { constructor -> installRaw(constructor, timer = true) { chain ->
                     val result = chain.proceed()
                     runCatching {
                         val owner = Reflect.getObjectField(chain.thisObject!!, "this\$0")
                         records.values.firstOrNull { it.sst === owner }?.let { record ->
-                            synchronized(timerOwners) { timerOwners[chain.thisObject!!] = TimerOwner(record, record.epoch, Reflect.getObjectField(owner!!, "m5GASmoothTimer"), record.owned) }
+                            synchronized(record.lock) {
+                                val task = TimerOwner(record, record.epoch, Reflect.getObjectField(owner!!, "m5GASmoothTimer"), record.owned)
+                                synchronized(timerOwners) { timerOwners[chain.thisObject!!] = task }
+                            }
                         }
                     }.onFailure(::failClosed)
                     result
                 } }
-                installRaw(timerRun) { chain ->
+                installRaw(timerRun, timer = true) { chain ->
                     val owner = synchronized(timerOwners) { timerOwners[chain.thisObject] }
                     if (owner == null || !owner.moduleOwned) chain.proceed() else synchronized(owner.record.lock) {
                         var factoryOwned = false
@@ -429,20 +502,6 @@ internal object NativeFiveGaPhoneHooker {
                     schedule(); result
                 }
                 complete = true
-                HotReloadLifecycle.register("phone:native-five-ga", canPrepare = {
-                    NativeFiveGaPhoneResources.canReplaceInstalledSession(enabled(),
-                        records.values.any { record -> synchronized(record.lock) { record.owned } })
-                }, canReload = {
-                    NativeFiveGaPhoneResources.canReplaceInstalledSession(enabled(),
-                        records.values.any { record -> synchronized(record.lock) { record.owned } })
-                },
-                    detach = {
-                        retired = true; complete = false; invalidateAll(); NativeFiveGaBridge.retirePublisher()
-                        main.removeCallbacks(refresh)
-                        preferences?.unregisterOnSharedPreferenceChangeListener(listener); preferences = null
-                        if (registeredReceiver) context?.unregisterReceiver(receiver)
-                    }, resumeAfterRejection = { schedule() })
-                HotReloadLifecycle.afterCommit { observePreferences(); schedule() }
                 HookLog.i(TAG, "Native 5G-A phone contract installed")
             } catch (error: Throwable) {
                 complete = false
@@ -451,17 +510,165 @@ internal object NativeFiveGaPhoneHooker {
             }
         }
 
-        private fun schedule() { if (!retired) { main.removeCallbacks(refresh); main.post(refresh) } }
+        // An armed SIM can stay armed for hours. During a reload, first let the actual trackers
+        // return to native state. Their acknowledgements run while the lifecycle gate is open.
+        fun prepareHandover(): Boolean {
+            if (stopping || cleanupFailed) return false
+            if (!quiesced) {
+                if (synchronized(timerOwners) { timerOwners.any { (task, owner) ->
+                        owner.moduleOwned && task !is TimerTask && (task !is Runnable || !owner.record.sst.hasCallbacks(task))
+                    } }) return false
+                drain()
+            }
+            return !cleanupFailed
+        }
 
-        private fun observePreferences() {
-            if (preferences == null) ModernHookRuntime.remotePreferences("lsp_features")?.let {
-                it.registerOnSharedPreferenceChangeListener(listener); preferences = it
+        fun canTransfer() = !stopping && !settling && !cleanupFailed && quiesced
+
+        fun suspendWork() {
+            suspended = true
+            stopRefresh()
+            if (complete) pausePublication()
+        }
+
+        fun resumeWork() {
+            suspended = false
+            if (stopping || cleanupFailed) return
+            if (settling) {
+                resumeAfterDrain = true
+                return
+            }
+            if (quiesced) synchronized(publicationLock) {
+                // The resumed generation must obtain fresh native evidence after a cancelled reload.
+                source = UUID.randomUUID().toString()
+                sequence = 0
+                quiesced = false
+            }
+            if (enabled()) schedule()
+        }
+
+        private fun stopRefresh() {
+            main.removeCallbacks(refresh)
+            if (registeredReceiver) {
+                runCatching { context?.unregisterReceiver(receiver) }.onFailure {
+                    HookLog.w(TAG, "Could not unregister the native 5G-A state receiver", it)
+                }.onSuccess { registeredReceiver = false }
+            }
+        }
+
+        fun stop(finished: (Boolean) -> Unit) {
+            if (stopping) return
+            stopping = true
+            onStopped = finished
+            // The smoothing callback is the only guard still needed while resetting the trackers.
+            val removals = handles.filterNot { it in timerHandles }.asReversed().map { handle ->
+                runCatching { handle.unhook() }.onFailure { HookLog.w(TAG, "Could not remove native 5G-A callback", it) }
+            }
+            if (removals.any { it.isFailure }) cleanupFailed = true
+            if (!quiesced) drain() else if (!settling) finishDrain()
+        }
+
+        private fun drain() {
+            quiesced = true
+            settling = true
+            stopRefresh()
+            pausePublication()
+            val slots = synchronized(recordOwners) { recordOwners.toList() }.filter { record ->
+                synchronized(record.lock) {
+                    record.owned || record.cleanupFailed ||
+                        synchronized(timerOwners) { timerOwners.values.any { it.moduleOwned && it.record === record } }
+                }
+            }
+            if (slots.isEmpty()) { finishDrain(); return }
+            val pending = slots.toMutableSet()
+            val overdue = Runnable {
+                HookLog.w(TAG, "Waiting for native 5G-A cleanup on slots " + pending.map { it.phoneId } +
+                    "; if those trackers remain unresponsive, restart com.android.phone")
+            }
+            main.postDelayed(overdue, 2200)
+            fun done(record: Record, ok: Boolean) {
+                if (!ok) cleanupFailed = true
+                pending.remove(record)
+                if (pending.isEmpty()) {
+                    main.removeCallbacks(overdue)
+                    finishDrain()
+                }
+            }
+            for (record in slots) {
+                val releaseOnTracker = Runnable {
+                    val ok = runCatching { synchronized(record.lock) { release(record) } }.onFailure {
+                        HookLog.w(TAG, "Could not reset native 5G-A tracker for slot " + record.phoneId, it)
+                    }.getOrDefault(false)
+                    if (Looper.myLooper() === main.looper) done(record, ok) else main.post { done(record, ok) }
+                }
+                if (Looper.myLooper() === record.sst.looper) releaseOnTracker.run()
+                else if (!record.sst.post(releaseOnTracker)) done(record, false)
+            }
+        }
+
+        private fun finishDrain() {
+            settling = false
+            if (cleanupFailed) {
+                HookLog.w(TAG, "Native 5G-A cleanup incomplete; restart com.android.phone before enabling it again")
+            } else {
+                records.clear()
+                synchronized(recordOwners) { recordOwners.clear() }
+                synchronized(timerOwners) { timerOwners.clear() }
+            }
+            if (stopping) {
+                if (!cleanupFailed) {
+                    timerHandles.forEach { handle ->
+                        runCatching { handle.unhook() }.onFailure {
+                            cleanupFailed = true
+                            HookLog.w(TAG, "Could not remove native 5G-A smoothing callback", it)
+                        }
+                    }
+                    if (!cleanupFailed) { handles.clear(); timerHandles.clear() }
+                }
+                onStopped?.invoke(!cleanupFailed)
+                onStopped = null
+            } else if (resumeAfterDrain) {
+                resumeAfterDrain = false
+                resumeWork()
+            }
+        }
+
+        private fun release(record: Record): Boolean {
+            val tasks = synchronized(timerOwners) {
+                timerOwners.entries.filter { it.value.record === record && it.value.moduleOwned }.map { it.key to it.value.timer }
+            }
+            if (record.owned || tasks.isNotEmpty()) {
+                var cancelled = true
+                val factoryOwnsState = originalAdvanced(record)
+                val currentTimer = Reflect.getObjectField(record.sst, "m5GASmoothTimer")
+                for ((task, timer) in tasks) {
+                    if (factoryOwnsState && timer === currentTimer && sameIdentity(record)) continue
+                    when {
+                        task is TimerTask -> task.cancel()
+                        task is Runnable && record.sst.hasCallbacks(task) -> record.sst.removeCallbacks(task)
+                        else -> cancelled = false
+                    }
+                }
+                revoke(record, "disabled")
+                if (record.owned && !factoryOwnsState) {
+                    record.cleanupFailed = false
+                    resetOwned(record)
+                }
+                if (record.cleanupFailed || !cancelled) return false
+                record.owned = false
+            }
+            synchronized(timerOwners) { timerOwners.entries.removeAll { it.value.record === record } }
+            return true
+        }
+
+        private fun schedule() {
+            if (enabled()) {
+                main.removeCallbacks(refresh)
+                main.post(refresh)
             }
         }
 
         private fun bootstrap() {
-            observePreferences()
-            bootstrapAttempts++
             if (context == null) context = runCatching {
                 HostClassLookup.load("android.app.ActivityThread").getMethod("currentApplication").invoke(null) as? Context
             }.getOrNull()
@@ -484,8 +691,7 @@ internal object NativeFiveGaPhoneHooker {
                 remember(Reflect.getObjectField(stock, "mInterfaceImpl"))
             }
             records.entries.toList().filter { it.key !in present }.forEach { (slot, record) ->
-                records.remove(slot, record)
-                synchronized(record.lock) { revoke(record, "waiting_sim") }
+                if (records.remove(slot, record)) releaseReplaced(record)
             }
         }
 
@@ -498,14 +704,29 @@ internal object NativeFiveGaPhoneHooker {
             val app = Reflect.callMethod(phone, "getContext") as? Context ?: return null
             context = app
             val record = Record(phoneId, phone, owner as Handler, app)
-            records.put(phoneId, record)?.let { synchronized(it.lock) { revoke(it, "waiting_sim") } }
+            val previous = synchronized(recordOwners) {
+                if (suspended || stopping || quiesced) return null
+                records[phoneId]?.takeIf { it.sst === owner }?.let { return it }
+                recordOwners.add(record)
+                records.put(phoneId, record)
+            }
+            previous?.let(::releaseReplaced)
             scheduleRecord(record)
             return record
         }
 
+        private fun releaseReplaced(record: Record) {
+            synchronized(record.lock) { revoke(record, "waiting_sim") }
+            record.sst.post { HotReloadLifecycle.withInfrastructureHook({}) {
+                if (!stopping && !quiesced && !suspended) runCatching {
+                    if (synchronized(record.lock) { release(record) }) synchronized(recordOwners) { recordOwners.remove(record) }
+                }.onFailure(::failClosed)
+            } }
+        }
+
         private fun scheduleRecord(record: Record) {
             record.sst.post { HotReloadLifecycle.withInfrastructureHook({}) {
-                if (!retired) runCatching { synchronized(record.lock) { reconcile(record) }; publish() }.onFailure(::failClosed)
+                if (enabled()) runCatching { synchronized(record.lock) { reconcile(record) }; publish() }.onFailure(::failClosed)
             } }
         }
 
@@ -545,9 +766,7 @@ internal object NativeFiveGaPhoneHooker {
 
         private fun originalAdvanced(record: Record): Boolean {
             gateBypass.set(true)
-            return try { listOf(NativeFiveGaPhonePolicy.FEATURE, "oplus.software.radio.icon_nrad_5gplus",
-                "oplus.software.radio.icon_nrad_5gplus_plus", "oplus.software.radio.icon_nrad_5gdot_5g")
-                .any { sstGate.invoke(record.sst, it, record.phoneId) == true }
+            return try { nativeFeatures.any { sstGate.invoke(record.sst, it, record.phoneId) == true }
             } finally { gateBypass.set(false) }
         }
 
@@ -571,7 +790,7 @@ internal object NativeFiveGaPhoneHooker {
                 if (!record.owned) { record.reason = "waiting_native"; return }
                 resetOwned(record)
                 if (record.cleanupFailed || !record.owned) return
-                record.epoch++; record.armed = true; record.reason = "waiting_native"
+                record.epoch = epochs.incrementAndGet(); record.armed = true; record.reason = "waiting_native"
                 if (!record.sst.hasMessages(31)) record.sst.sendEmptyMessage(31)
                 HookLog.i(TAG, "Native 5G-A armed: slot=${record.phoneId}, profile=${identity.profile}, epoch=${record.epoch}")
             }
@@ -636,7 +855,7 @@ internal object NativeFiveGaPhoneHooker {
         }
 
         private fun revoke(record: Record, reason: String) {
-            record.epoch++; record.armed = false; record.qualified = false; record.fresh = false
+            record.epoch = epochs.incrementAndGet(); record.armed = false; record.qualified = false; record.fresh = false
             record.count = 0; record.bandwidth = 0; record.reason = reason
         }
 
@@ -646,14 +865,17 @@ internal object NativeFiveGaPhoneHooker {
         }
 
         private fun failClosed(error: Throwable) {
+            if (stopping || quiesced || suspended) return
             complete = false
-            records.values.forEach { record -> record.sst.post {
-                synchronized(record.lock) {
-                    revoke(record, "restart_required")
-                    if (record.owned) resetOwned(record)
+            records.values.forEach { record -> record.sst.post { HotReloadLifecycle.withInfrastructureHook({}) {
+                if (!stopping && !quiesced && !suspended) {
+                    synchronized(record.lock) {
+                        revoke(record, "restart_required")
+                        if (record.owned) resetOwned(record)
+                    }
+                    publish()
                 }
-                publish()
-            } }
+            } } }
             publish()
             HookLog.w(TAG, "Native 5G-A paused; scope restart required", error)
         }
@@ -669,8 +891,11 @@ internal object NativeFiveGaPhoneHooker {
         }
 
         private fun pausePublication() {
-            synchronized(publicationLock) { lastSlots = null; lastStatus = "" }
-            NativeFiveGaBridge.pausePublisher()
+            synchronized(publicationLock) {
+                if (enabled()) return
+                lastSlots = null; lastStatus = ""
+                NativeFiveGaBridge.pausePublisher(source)
+            }
         }
 
         private fun publishNow() {
@@ -693,7 +918,10 @@ internal object NativeFiveGaPhoneHooker {
             synchronized(publicationLock) {
                 if (lastSlots == slots && lastStatus == status) return
                 lastSlots = slots; lastStatus = status
-                NativeFiveGaBridge.publish(app, NativeFiveGaSnapshot(source, ++sequence, slots, status), ::enabled)
+                val publisherSource = source
+                NativeFiveGaBridge.publish(app, NativeFiveGaSnapshot(publisherSource, ++sequence, slots, status)) {
+                    source == publisherSource && enabled()
+                }
             }
         }
     }

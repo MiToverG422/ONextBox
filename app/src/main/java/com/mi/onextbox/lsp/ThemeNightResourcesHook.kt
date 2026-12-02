@@ -15,9 +15,14 @@ internal object ThemeNightResourcesHook {
     private var installed = false
     private fun enabled() = HookConfigSnapshot.boolean(ThemeStoreSettings.NIGHT_RESOURCES, false) == true
 
+    fun installForSystemUi(loader: ClassLoader) = SystemUiHookActivation.installReversible(
+        KEY, setOf(ThemeStoreSettings.NIGHT_RESOURCES), ::enabled,
+    ) { install(loader) }
+
     @Synchronized
     fun install(loader: ClassLoader) {
         if (installed) return
+        val scoped = com.mi.onextbox.lsp.compat.HookActivationScope.current != null
         runCatching {
             val base = Class.forName("android.content.res.OplusBaseFile", false, loader)
             val ext = Class.forName("android.content.res.IResourcesImplExt", false, loader)
@@ -56,6 +61,7 @@ internal object ThemeNightResourcesHook {
                 prefs?.unregisterOnSharedPreferenceChangeListener(listener)
                 prefs = null
                 main.removeCallbacks(prepare)
+                if (scoped && !HotReloadLifecycle.isRetiring) synchronized(this) { installed = false }
             }, resumeAfterRejection = ::activate)
             prepare.run()
             HotReloadLifecycle.afterCommit(::activate)

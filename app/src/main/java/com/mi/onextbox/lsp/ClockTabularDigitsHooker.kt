@@ -11,7 +11,7 @@ import java.util.WeakHashMap
 
 internal object ClockTabularDigitsHooker {
     private const val PREFIX = "clock-tabular-digits:"
-    private const val VIEWS = PREFIX + "views"
+    internal const val VIEWS = PREFIX + "views"
     private data class Appearance(val original: String?, val applied: String)
     private val hosts = WeakHashMap<TextView, Unit>()
     private val appearances = WeakHashMap<TextView, Appearance>()
@@ -24,7 +24,7 @@ internal object ClockTabularDigitsHooker {
             .filter { it.isNotEmpty() && !digitFeature.matches(it) } + listOf("'pnum' 0", "'tnum' 1"))
             .joinToString(", ")
 
-    fun hook(loader: ClassLoader) = SystemUiHookActivation.install(
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
         VIEWS, setOf(ClockPeriodSettings.TABULAR_DIGITS), ClockPeriodSettings::tabularDigitsXposed,
     ) { install(loader) }
 
@@ -65,14 +65,15 @@ internal object ClockTabularDigitsHooker {
                 suffixWidth?.setFloat(view, -1f)
                 if (refreshLayout) refresh(view)
             }
+            val precedingPeriod = if (HotReloadLifecycle.hasRestoredState(ClockPeriodHooker.VIEWS)) 1 else 0
             for ((name, method) in listOf("update" to update, "measure" to measure)) {
-                ModernHookRegistry.installCompat(PREFIX + name, method, object : ModernMethodHook() {
+                ModernHookRegistry.installCompatMigrating(PREFIX + name, method, if (method == update) precedingPeriod else 0, object : ModernMethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (stat.isInstance(param.thisObject)) apply(param.thisObject as TextView)
                     }
                 })
             }
-            if (refreshWidth != null) ModernHookRegistry.installCompat(PREFIX + "width", refreshWidth, object : ModernMethodHook() {
+            if (refreshWidth != null) ModernHookRegistry.installCompatMigrating(PREFIX + "width", refreshWidth, 0, object : ModernMethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     apply(param.thisObject as TextView, refreshLayout = false)
                 }
@@ -100,8 +101,7 @@ internal object ClockTabularDigitsHooker {
             HotReloadLifecycle.afterCommit(::scheduleRefresh)
             HookLog.i("ONextBox-ClockDigits", "Native tabular clock digits installed")
         }.onFailure {
-            ModernHookRegistry.unhookPrefix(PREFIX)
             HookLog.w("ONextBox-ClockDigits", "Clock digit interface unavailable; native typography retained", it)
-        }
+        }.getOrThrow()
     }
 }

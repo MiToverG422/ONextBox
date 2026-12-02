@@ -20,11 +20,20 @@ internal object PasswordDialHighlightHooker {
 
     private fun enabled() = LspConfig.isKeyguardFeatureEnabledXposed(KeyguardFeature.BlockPasswordHighlight)
 
-    fun hook(loader: ClassLoader) {
-        if (!enabled()) return
-        runCatching { install(loader) }
-            .onSuccess { HookLog.i(TAG, "Installed password dial highlight gate") }
-            .onFailure { HookLog.w(TAG, "Unavailable password dial highlight, stock glow retained", it) }
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
+        TAG, setOf(KeyguardFeature.BlockPasswordHighlight.key), ::enabled,
+        legacyTarget = { target ->
+            target is Method && (
+                target.declaringClass.name == EFFECT_PARAMS && target.name in getters &&
+                    target.parameterCount == 0 && target.returnType == Boolean::class.javaPrimitiveType ||
+                target.declaringClass.name in setOf(MATERIAL_HELPER, ENV_LIGHT_HELPER, BLUR_HOLDER) &&
+                    target.name == "applyAllParams" && target.parameterCount == 2 &&
+                    target.parameterTypes[1] == Boolean::class.javaPrimitiveType && target.returnType == Void.TYPE
+            )
+        },
+    ) {
+        install(loader)
+        HookLog.i(TAG, "Installed password dial highlight gate")
     }
 
     private fun install(loader: ClassLoader) {
@@ -41,13 +50,13 @@ internal object PasswordDialHighlightHooker {
         check(callerTargets.isNotEmpty()) { "No password dial effect caller resolved" }
         (gates + stroke + callerTargets).forEach(::deoptimize)
         gates.forEach { gate ->
-            ModernHookRegistry.installCompat("$TAG:${gate.name}", gate, object : ModernMethodHook() {
+            ModernHookRegistry.installCompatMigrating("$TAG:${gate.name}", gate, 0, object : ModernMethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (enabled()) param.result = false
                 }
             })
         }
-        ModernHookRegistry.installCompat("$TAG:stroke", stroke, object : ModernMethodHook() {
+        ModernHookRegistry.installCompatMigrating("$TAG:stroke", stroke, 0, object : ModernMethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 if (enabled()) param.args[1] = false
             }

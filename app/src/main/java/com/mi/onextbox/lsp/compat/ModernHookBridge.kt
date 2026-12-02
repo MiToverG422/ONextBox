@@ -17,13 +17,22 @@ internal object ModernHookBridge {
     fun hookMethodFast(
         executable: Executable,
         hooker: XposedInterface.Hooker,
+    ): XposedInterface.HookHandle = hookMethodFast(executable, null, hooker)
+
+    fun hookMethodFast(
+        executable: Executable,
+        hookId: String?,
+        hooker: XposedInterface.Hooker,
+        legacySlot: Int? = null,
+        priority: Int = XposedInterface.PRIORITY_DEFAULT,
     ): XposedInterface.HookHandle {
         executable.isAccessible = true
         val profile = AdaptationHookGate.bind()
-        return ModernHotReloadSession.install(executable) { chain ->
-            if (!AdaptationHookGate.isActive(profile)) chain.proceed()
+        val owner = HookActivationScope.current
+        return ModernHotReloadSession.install(executable, hookId, legacySlot = legacySlot, priority = priority, hooker = { chain ->
+            if (owner?.active == false || !AdaptationHookGate.isActive(profile)) chain.proceed()
             else HotReloadLifecycle.withInfrastructureHook({ chain.proceed() }) { hooker.intercept(chain) }
-        }
+        })
     }
 
     /** Recovery/real-value protection only: must remain active while feature hooks are gated. */
@@ -40,13 +49,21 @@ internal object ModernHookBridge {
     fun hookMethod(
         executable: Executable,
         callback: ModernMethodHook,
+    ): XposedInterface.HookHandle = hookMethod(executable, callback, null)
+
+    fun hookMethod(
+        executable: Executable,
+        callback: ModernMethodHook,
+        hookId: String?,
+        legacySlot: Int? = null,
     ): XposedInterface.HookHandle {
         executable.isAccessible = true
         val profile = AdaptationHookGate.bind()
-        return ModernHotReloadSession.install(executable) { chain ->
-            if (!AdaptationHookGate.isActive(profile)) chain.proceed()
+        val owner = HookActivationScope.current
+        return ModernHotReloadSession.install(executable, hookId, legacySlot = legacySlot, hooker = { chain ->
+            if (owner?.active == false || !AdaptationHookGate.isActive(profile)) chain.proceed()
             else HotReloadLifecycle.withInfrastructureHook({ chain.proceed() }) { intercept(chain, callback) }
-        }
+        })
     }
 
     fun hookAllMethods(

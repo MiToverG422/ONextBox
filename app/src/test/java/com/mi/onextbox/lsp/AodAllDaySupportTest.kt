@@ -33,6 +33,32 @@ class AodAllDaySupportTest {
         support.apply(null, true)
     }
 
+    @Test fun removalRestoresOnlyFieldsTheHookActuallyOverrode() {
+        val controller = Controller().apply { isSupportPanoramicAllDayByPanelFeature = true }
+        val support = AodAllDaySupport(Controller::class.java) { fail(it) }
+        support.apply(controller, true)
+        assertEquals(listOf(controller), support.capture().toList())
+
+        support.restoreStock()
+
+        assertFalse(controller.isSupportPanoramicAllDay)
+        assertTrue(controller.isSupportPanoramicAllDayByPanelFeature)
+        assertTrue(support.capture().isEmpty())
+    }
+
+    @Test fun nativeReinitializationRebasesTheSavedFields() {
+        val controller = Controller()
+        val support = AodAllDaySupport(Controller::class.java) { fail(it) }
+        support.apply(controller, true)
+        support.restoreStock(controller)
+        controller.isSupportPanoramicAllDay = true
+        support.apply(controller, true)
+        support.restoreStock()
+
+        assertTrue(controller.isSupportPanoramicAllDay)
+        assertFalse(controller.isSupportPanoramicAllDayByPanelFeature)
+    }
+
     @Test fun incompatibleFieldsAreReportedWithoutCrashing() {
         val messages = mutableListOf<String>()
         val support = AodAllDaySupport(Any::class.java, messages::add)

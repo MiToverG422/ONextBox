@@ -3,7 +3,6 @@ package com.mi.onextbox.lsp
 import android.animation.ValueAnimator
 import android.app.KeyguardManager
 import android.content.Context
-import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
@@ -11,7 +10,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernHookRuntime
+import com.mi.onextbox.lsp.compat.ModernHotReloadSession
 import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.lang.ref.WeakReference
@@ -23,6 +22,9 @@ import java.util.WeakHashMap
 internal object FaceAuthCapsuleHooker {
     private const val TAG = "ONextBox-FaceCapsule"
     private const val OWNER = "face-capsule:views"
+    private const val MONITOR = "com.android.keyguard.KeyguardUpdateMonitor"
+    private val faceTapLifecycle = setOf("handleStartedGoingToSleep", "handleUserSwitching",
+        "handleUserSwitchComplete", "handleKeyguardReset")
     private enum class UnlockSource { Face, Fingerprint, Credential }
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private var monitor = WeakReference<Any>(null)
@@ -30,7 +32,7 @@ internal object FaceAuthCapsuleHooker {
     private var sessionUser: Int? = null
     private var sessionEpoch = 0L
     private val state = FaceAuthCapsuleState()
-    private var prefs: SharedPreferences? = null
+    @Volatile private var active = false
     private val native by lazy {
         FaceAuthCapsuleNativeIndicators(::enabled, { (locked() || state.phase != FaceAuthCapsuleState.Phase.Hidden) &&
             avoidance.ownsArea() }) { owner ->
@@ -46,143 +48,147 @@ internal object FaceAuthCapsuleHooker {
             main.post { guarded { throw error } }
         }
     }
-    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == LspConfig.KeyguardFeature.FaceAuthCapsule.key) onMain {
-            failed = false
-            if (enabled() && locked() && running()) start()
-            reconcile()
-        }
-    }
     private val tick = Runnable { guarded { reconcile() } }
+    private val feature = LspConfig.KeyguardFeature.FaceAuthCapsule
 
-    fun hook(loader: ClassLoader) {
-        runCatching {
-            val type = Reflect.findClass("com.android.keyguard.KeyguardUpdateMonitor", loader)
-            val callback = type.getDeclaredField("mFaceAuthenticationListener").type
-            val int = Int::class.javaPrimitiveType!!
-            val bool = Boolean::class.javaPrimitiveType!!
-            val runChanged = Reflect.findDeclaredMethodExact(callback, "onRunningStateChanged")
-            // This native entry is reached after the current user/sleep checks, before keyguard is dismissed.
-            val success = Reflect.findDeclaredMethodExact(type, "onFaceAuthenticated", int, bool)
-            val failure = Reflect.findDeclaredMethodExact(type, "handleFaceAuthFailed")
-            val error = Reflect.findDeclaredMethodExact(type, "handleFaceError", int, String::class.java)
-            val fingerprint = Reflect.findDeclaredMethodExact(type, "onFingerprintAuthenticated", int, bool)
-            val viewManager = Reflect.findClass("com.android.systemui.statusbar.phone.StatusBarKeyguardViewManager", loader)
-            val monitorField = viewManager.getDeclaredField("mKeyguardUpdateManager").apply { isAccessible = true }
-            val visibility = Reflect.findDeclaredMethodExact(viewManager, "updateStates")
-            val waking = Reflect.findDeclaredMethodExact(viewManager, "onStartedWakingUp")
-            val security = Reflect.findClass("com.android.keyguard.KeyguardSecurityContainerController", loader)
-            val securityMode = Reflect.findClass("com.android.keyguard.KeyguardSecurityModel\$SecurityMode", loader)
-            val credential = Reflect.findDeclaredMethodExact(security, "showNextSecurityScreenOrFinish", bool, int, bool, securityMode)
-            val securityMonitor = security.getDeclaredField("mUpdateMonitor").apply { isAccessible = true }
-            listOf("mKeyguardShowing", "mKeyguardOccluded", "mGoingToSleep", "mSwitchingUser", "mContext")
-                .forEach(type::getDeclaredField)
-            Reflect.findDeclaredMethodExact(type, "isFaceAuthRunning")
-            Reflect.findDeclaredMethodExact(type, "getUserUnlockedWithBiometric", int)
-            Reflect.findDeclaredMethodExact(type, "getCurrentUser")
-            val outer = callback.declaredFields.single { type.isAssignableFrom(it.type) }.apply { isAccessible = true }
-            for (method in listOf(visibility, waking)) after(method) { p -> onMain {
-                val owner = p.thisObject ?: return@onMain
-                monitorField.get(owner)?.let(::remember)
-                reconcile()
-                if (method == waking && state.phase == FaceAuthCapsuleState.Phase.Hidden) main.postDelayed(tick, 100L)
-            } }
-            observeCredential(credential, securityMonitor)
-            after(runChanged) { p -> onMain {
-                remember(outer.get(p.thisObject) ?: return@onMain)
-                if (running()) {
-                    if (enabled() && locked()) start()
-                } else state.stopped(SystemClock.uptimeMillis())
-                reconcile()
-            } }
-            // An acquired event also catches a listening transition which happened before the view was ready.
-            callback.declaredMethods.filter { it.name == "onAuthenticationStatusChanged" }.forEach { method ->
-                after(method) { p ->
-                    if (p.args.firstOrNull()?.javaClass?.simpleName == "AcquiredFaceAuthenticationStatus") onMain {
-                        remember(outer.get(p.thisObject) ?: return@onMain)
-                        if (enabled() && locked() && running() && state.phase != FaceAuthCapsuleState.Phase.Success) start()
-                        reconcile()
-                    }
-                }
-            }
-            before(success) { p -> onMain {
-                val owner = p.thisObject ?: return@onMain
-                remember(owner)
-                val user = p.args.firstOrNull() as? Int
-                if (!fingerprintAccepted()) acceptUnlock(user, UnlockSource.Face)
-                reconcile()
-            } }
-            before(fingerprint) { p -> onMain {
-                p.thisObject?.let(::remember)
-                acceptUnlock(p.args.firstOrNull() as? Int, UnlockSource.Fingerprint)
-                reconcile()
-            } }
-            after(failure) { p -> onMain {
-                p.thisObject?.let(::remember)
-                if (enabled() && locked()) state.finish(false, SystemClock.uptimeMillis())
-                reconcile()
-            } }
-            after(error) { p -> onMain {
-                p.thisObject?.let(::remember)
-                val code = p.args[0] as? Int
-                if (code == 5 || code == 10) state.stopped(SystemClock.uptimeMillis())
-                else if (enabled() && locked()) state.finish(false, SystemClock.uptimeMillis())
-                reconcile()
-            } }
-            for (name in listOf("handleStartedGoingToSleep", "handleUserSwitching", "handleUserSwitchComplete")) {
-                type.declaredMethods.filter { it.name == name }.forEach { method ->
-                    before(method) { onMain { reset() } }
-                }
-            }
-            type.declaredMethods.filter { it.name == "handleKeyguardReset" }.forEach { method ->
-                after(method) { p -> onMain {
-                    p.thisObject?.let(::remember)
-                    if (locked() && !flag("mKeyguardGoingAway") && !unlockAccepted() &&
-                        state.phase == FaceAuthCapsuleState.Phase.Hidden) state.resetSession()
-                    if (enabled() && locked() && running()) start()
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
+        OWNER, setOf(feature.key), ::configured,
+        legacyTarget = { target ->
+            target is Method && target.declaringClass.name == MONITOR && target.name == "onFaceAuthenticated" &&
+                target.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType))
+        },
+    ) {
+        installHooks(loader)
+    }
+
+    private fun installHooks(loader: ClassLoader) {
+        active = true
+        failed = false
+        HotReloadLifecycle.register(OWNER,
+            // Keep the old two-slot host-state format; authentication results are never transferred.
+            capture = { arrayOf(null, monitor.get()) },
+            detach = ::detach,
+            restore = ::restore,
+            resumeAfterRejection = { active = true; reconcile() })
+        val type = Reflect.findClass(MONITOR, loader)
+        val callback = type.getDeclaredField("mFaceAuthenticationListener").type
+        val int = Int::class.javaPrimitiveType!!
+        val bool = Boolean::class.javaPrimitiveType!!
+        val runChanged = Reflect.findDeclaredMethodExact(callback, "onRunningStateChanged")
+        // This native entry is reached after the current user/sleep checks, before keyguard is dismissed.
+        val success = Reflect.findDeclaredMethodExact(type, "onFaceAuthenticated", int, bool)
+        val failure = Reflect.findDeclaredMethodExact(type, "handleFaceAuthFailed")
+        val error = Reflect.findDeclaredMethodExact(type, "handleFaceError", int, String::class.java)
+        val fingerprint = Reflect.findDeclaredMethodExact(type, "onFingerprintAuthenticated", int, bool)
+        val viewManager = Reflect.findClass("com.android.systemui.statusbar.phone.StatusBarKeyguardViewManager", loader)
+        val monitorField = viewManager.getDeclaredField("mKeyguardUpdateManager").apply { isAccessible = true }
+        val visibility = Reflect.findDeclaredMethodExact(viewManager, "updateStates")
+        val waking = Reflect.findDeclaredMethodExact(viewManager, "onStartedWakingUp")
+        val security = Reflect.findClass("com.android.keyguard.KeyguardSecurityContainerController", loader)
+        val securityMode = Reflect.findClass("com.android.keyguard.KeyguardSecurityModel\$SecurityMode", loader)
+        val credential = Reflect.findDeclaredMethodExact(security, "showNextSecurityScreenOrFinish", bool, int, bool, securityMode)
+        val securityMonitor = security.getDeclaredField("mUpdateMonitor").apply { isAccessible = true }
+        listOf("mKeyguardShowing", "mKeyguardOccluded", "mGoingToSleep", "mSwitchingUser", "mContext")
+            .forEach(type::getDeclaredField)
+        Reflect.findDeclaredMethodExact(type, "isFaceAuthRunning")
+        Reflect.findDeclaredMethodExact(type, "getUserUnlockedWithBiometric", int)
+        Reflect.findDeclaredMethodExact(type, "getCurrentUser")
+        val outer = callback.declaredFields.single { type.isAssignableFrom(it.type) }.apply { isAccessible = true }
+        for (method in listOf(visibility, waking)) after(method) { p -> onMain {
+            val owner = p.thisObject ?: return@onMain
+            monitorField.get(owner)?.let(::remember)
+            reconcile()
+            if (method == waking && state.phase == FaceAuthCapsuleState.Phase.Hidden) main.postDelayed(tick, 100L)
+        } }
+        observeCredential(credential, securityMonitor)
+        after(runChanged) { p -> onMain {
+            remember(outer.get(p.thisObject) ?: return@onMain)
+            if (running()) {
+                if (enabled() && locked()) start()
+            } else state.stopped(SystemClock.uptimeMillis())
+            reconcile()
+        } }
+        // An acquired event also catches a listening transition which happened before the view was ready.
+        callback.declaredMethods.filter { it.name == "onAuthenticationStatusChanged" }.forEach { method ->
+            after(method) { p ->
+                if (p.args.firstOrNull()?.javaClass?.simpleName == "AcquiredFaceAuthenticationStatus") onMain {
+                    remember(outer.get(p.thisObject) ?: return@onMain)
+                    if (enabled() && locked() && running() && state.phase != FaceAuthCapsuleState.Phase.Success) start()
                     reconcile()
-                } }
+                }
             }
-            runCatching { native.hook(loader) }.onFailure {
-                HookLog.w(TAG, "Native face glyph adapter unavailable; other lockscreen tips retained", it)
-            }
-            avoidance.hook(loader)
-            HotReloadLifecycle.register(OWNER,
-                // Keep the old two-slot host-state format; authentication results are never transferred.
-                capture = { arrayOf(null, monitor.get()) },
-                detach = {
-                    main.removeCallbacksAndMessages(null)
-                    prefs?.unregisterOnSharedPreferenceChangeListener(listener); prefs = null
-                    sessionEpoch++; state.resetSession(); window.remove(); native.clear(); avoidance.clear(); monitor.clear()
-                    sessionUser = null
-                },
-                restore = ::restore,
-                resumeAfterRejection = { observe(); reconcile() })
-            HotReloadLifecycle.afterCommit { restore(HotReloadLifecycle.restoredState(OWNER)) }
-            HookLog.i(TAG, "Lockscreen capsule v9: independent locked state and face/fingerprint/credential unlock animation installed")
-        }.onFailure {
-            failed = true
-            main.post { runCatching { window.remove(); native.clear(); avoidance.clear() } }
-            HookLog.w(TAG, "Face capsule unavailable; native lockscreen retained", it)
         }
+        before(success) { p -> onMain {
+            val owner = p.thisObject ?: return@onMain
+            remember(owner)
+            val user = p.args.firstOrNull() as? Int
+            if (!fingerprintAccepted()) acceptUnlock(user, UnlockSource.Face)
+            reconcile()
+        } }
+        before(fingerprint) { p -> onMain {
+            p.thisObject?.let(::remember)
+            acceptUnlock(p.args.firstOrNull() as? Int, UnlockSource.Fingerprint)
+            reconcile()
+        } }
+        after(failure) { p -> onMain {
+            p.thisObject?.let(::remember)
+            if (enabled() && locked()) state.finish(false, SystemClock.uptimeMillis())
+            reconcile()
+        } }
+        after(error) { p -> onMain {
+            p.thisObject?.let(::remember)
+            val code = p.args[0] as? Int
+            if (code == 5 || code == 10) state.stopped(SystemClock.uptimeMillis())
+            else if (enabled() && locked()) state.finish(false, SystemClock.uptimeMillis())
+            reconcile()
+        } }
+        for (name in listOf("handleStartedGoingToSleep", "handleUserSwitching", "handleUserSwitchComplete")) {
+            type.declaredMethods.filter { it.name == name }.forEach { method ->
+                before(method) { onMain { reset() } }
+            }
+        }
+        type.declaredMethods.filter { it.name == "handleKeyguardReset" }.forEach { method ->
+            after(method) { p -> onMain {
+                p.thisObject?.let(::remember)
+                if (locked() && !flag("mKeyguardGoingAway") && !unlockAccepted() &&
+                    state.phase == FaceAuthCapsuleState.Phase.Hidden) state.resetSession()
+                if (enabled() && locked() && running()) start()
+                reconcile()
+            } }
+        }
+        runCatching { native.hook(loader) }.onFailure {
+            HookLog.w(TAG, "Native face glyph adapter unavailable; other lockscreen tips retained", it)
+        }
+        avoidance.hook(loader)
+        HotReloadLifecycle.afterCommit {
+            if (!HotReloadLifecycle.hasRestoredState(OWNER)) reconcile()
+        }
+        HookLog.i(TAG, "Lockscreen capsule: independent lock and unlock animations installed")
+    }
+
+    private fun detach() {
+        active = false
+        main.removeCallbacksAndMessages(null)
+        sessionEpoch++
+        state.resetSession()
+        window.remove()
+        native.clear()
+        avoidance.clear()
+        monitor.clear()
+        sessionUser = null
     }
 
     private fun restore(saved: Any?) {
+        active = true
         monitor = WeakReference((saved as? Array<*>)?.getOrNull(1))
         sessionEpoch++; state.resetSession(); sessionUser = null
-        failed = false; observe()
+        failed = false
         if (enabled() && locked() && running()) start()
         reconcile()
     }
 
-    private fun observe() {
-        if (prefs == null) ModernHookRuntime.remotePreferences("lsp_features")?.let {
-            prefs = it; it.registerOnSharedPreferenceChangeListener(listener)
-        }
-    }
-
-    private fun enabled() = !failed && !HotReloadLifecycle.isRetiring &&
-        LspConfig.isKeyguardFeatureEnabledXposed(LspConfig.KeyguardFeature.FaceAuthCapsule)
+    private fun configured() = LspConfig.isKeyguardFeatureEnabledXposed(feature)
+    private fun enabled() = active && !failed && !HotReloadLifecycle.isRetiring && configured()
     private fun context() = monitor.get()?.let { Reflect.getObjectField(it, "mContext") as? Context }
     private fun interactive() = context()?.getSystemService(PowerManager::class.java)?.isInteractive == true
     private fun currentUser() = monitor.get()?.let {
@@ -270,7 +276,7 @@ internal object FaceAuthCapsuleHooker {
 
     private fun observeCredential(method: Method, monitorField: Field) {
         val attempts = WeakHashMap<ModernMethodHook.MethodHookParam, Long>()
-        ModernHookRegistry.installCompat("$TAG:${method.declaringClass.name}:${method.name}", method,
+        ModernHookRegistry.installCompatMigrating("$TAG:${method.declaringClass.name}:${method.name}", method, legacySlot(method),
             object : ModernMethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (Looper.myLooper() != Looper.getMainLooper()) return
@@ -301,11 +307,17 @@ internal object FaceAuthCapsuleHooker {
         install(method, before = true, action)
     }
     private fun install(method: Method, before: Boolean, action: (ModernMethodHook.MethodHookParam) -> Unit) {
-        ModernHookRegistry.installCompat("$TAG:${method.declaringClass.name}:${method.name}", method,
+        ModernHookRegistry.installCompatMigrating("$TAG:${method.declaringClass.name}:${method.name}", method, legacySlot(method),
             object : ModernMethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) { if (before) guarded { action(param) } }
                 override fun afterHookedMethod(param: MethodHookParam) { if (!before) guarded { action(param) } }
             })
+    }
+
+    private fun legacySlot(method: Method): Int {
+        // Face tap is installed ahead of the capsule and observes these same monitor events.
+        if (method.declaringClass.name != MONITOR || method.name !in faceTapLifecycle) return 0
+        return if (ModernHotReloadSession.current?.hasPreviousPositionalSlot(method, 1) == true) 1 else 0
     }
 
     private fun onMain(action: () -> Unit) {
@@ -314,7 +326,7 @@ internal object FaceAuthCapsuleHooker {
     }
 
     private fun guarded(action: () -> Unit) {
-        if (HotReloadLifecycle.isRetiring) return
+        if (!active || HotReloadLifecycle.isRetiring) return
         runCatching(action).onFailure {
             failed = true; state.cancel(); main.removeCallbacks(tick)
             runCatching { window.remove() }; runCatching { native.clear() }; runCatching { avoidance.clear() }

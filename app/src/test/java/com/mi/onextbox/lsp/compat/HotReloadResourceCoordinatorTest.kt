@@ -15,6 +15,37 @@ class HotReloadResourceCoordinatorTest {
     private fun hookResult(owner: HotReloadResourceCoordinator) =
         owner.withHook(fallback = { "original" }, action = { "module" })
 
+    @Test fun disablingFeatureRemovesItsResourcesFromTheNextReload() {
+        val owner = coordinator()
+        val feature = HookActivationScope()
+        val events = mutableListOf<String>()
+        owner.register("core", capture = { true }, detach = { events += "core" })
+        feature.run {
+            owner.register("view", detach = { events += "view" })
+            owner.registerReplay("view-targets", { emptyArray<Any>() }, {})
+            owner.register("listener", detach = { events += "listener" })
+        }
+        feature.close()
+        feature.close()
+
+        assertEquals(listOf("listener", "view"), events)
+        assertEquals(mapOf("core" to true), owner.prepare())
+        assertEquals(listOf("listener", "view", "core"), events)
+    }
+
+    @Test fun disablingFeaturePreventsItsQueuedWorkFromReinstallingHooks() {
+        val owner = coordinator()
+        owner.begin(emptyMap())
+        val feature = HookActivationScope()
+        var called = false
+        feature.run { owner.afterCommit { called = true } }
+        feature.close()
+
+        owner.complete()
+
+        assertFalse(called)
+    }
+
     @Test fun pendingFeatureCanWaitUntilTheReplacementGateOpens() {
         val owner = coordinator()
         owner.begin(emptyMap())

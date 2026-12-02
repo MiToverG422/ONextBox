@@ -29,7 +29,7 @@ internal class FaceAuthCapsuleNativeIndicators(
         val methods = type.declaredMethods.filter { it.name == "init" || it.name == "checkUpdateStateAndVisibility" }
         require(methods.any { it.name == "checkUpdateStateAndVisibility" })
         methods.forEach { method ->
-            ModernHookRegistry.installCompat("FaceCapsule:native-tips:${method.name}", method, object : ModernMethodHook() {
+            ModernHookRegistry.installCompatMigrating("FaceCapsule:native-tips:${method.name}", method, 0, object : ModernMethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (param.thisObject === controller.get()) restoreIcon()
                 }

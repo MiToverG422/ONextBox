@@ -25,11 +25,19 @@ internal object CarrierNameHooker {
     private val diagnosed = ConcurrentHashMap.newKeySet<String>()
     private val applied = ConcurrentHashMap.newKeySet<String>()
 
-    fun hook(loader: ClassLoader) {
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
+        TAG, CarrierNameSettings.keys, CarrierNameSettings::enabledXposed,
+        legacyTarget = {
+            it.declaringClass == SubscriptionInfo::class.java &&
+                it.name == "getCarrierName" && it.parameterCount == 0
+        },
+    ) { install(loader) }
+
+    private fun install(loader: ClassLoader) {
         val scope = CarrierNameFormatScope()
         runCatching {
             val getter = SubscriptionInfo::class.java.getDeclaredMethod("getCarrierName")
-            ModernHookRegistry.installFast("$TAG:displayName", getter, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("$TAG:displayName", getter, 0, XposedInterface.Hooker { chain ->
                 val original = chain.proceed()
                 if (!enabled()) return@Hooker original
                 val owner = scope.owner() ?: return@Hooker original
@@ -57,7 +65,7 @@ internal object CarrierNameHooker {
                 }
                 check(methods.isNotEmpty()) { "Native carrier formatter not found" }
                 methods.forEach { method ->
-                    ModernHookRegistry.installFast("$TAG:scope:${method.toGenericString()}", method, XposedInterface.Hooker { chain ->
+                    ModernHookRegistry.installFastMigrating("$TAG:scope:${method.toGenericString()}", method, 0, XposedInterface.Hooker { chain ->
                         val target = if (Modifier.isStatic(method.modifiers)) chain.getArg(0) else chain.thisObject
                         scope.during(if (enabled()) target else null) { chain.proceed() }
                     })
@@ -81,7 +89,7 @@ internal object CarrierNameHooker {
                 controller.getDeclaredMethod("joinNotEmpty", CharSequence::class.java,
                     Array<CharSequence>::class.java, Int::class.javaPrimitiveType)
             }
-            ModernHookRegistry.installFast("$TAG:finalMerge", method, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("$TAG:finalMerge", method, 0, XposedInterface.Hooker { chain ->
                 if (!enabled()) return@Hooker chain.proceed()
                 val names = runCatching {
                     val owner = requireNotNull(chain.thisObject)
@@ -152,7 +160,7 @@ internal object CarrierNameHooker {
             val method = collector.declaredMethods.single { it.name == "emit" && it.parameterCount == 2 }
             val dependency = Reflect.findClass("com.android.systemui.Dependency", loader)
             val monitorType = Reflect.findClass("com.android.keyguard.KeyguardUpdateMonitor", loader)
-            ModernHookRegistry.installFast("$TAG:operatorFlow", method, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("$TAG:operatorFlow", method, 0, XposedInterface.Hooker { chain ->
                 val text = chain.getArg(0) as? String
                 val replacement = if (enabled() && !text.isNullOrEmpty()) runCatching {
                     val context = Reflect.callStaticMethod(HostClassLookup.load("android.app.ActivityThread"), "currentApplication") as? Context

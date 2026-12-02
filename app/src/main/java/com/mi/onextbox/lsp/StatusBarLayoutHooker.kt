@@ -1,16 +1,31 @@
 package com.mi.onextbox.lsp
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
 import android.view.View
+import com.mi.onextbox.lsp.compat.HookConfigSnapshot
+import com.mi.onextbox.lsp.compat.HotReloadLifecycle
+import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_READY_KEY
+import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_REVISION_KEY
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
+import java.lang.reflect.Constructor
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal object StatusBarLayoutHooker {
     private const val TAG = "ONextBox-StatusBarLayout"
+    private const val ICON_LIST = "com.android.systemui.statusbar.phone.ui.StatusBarIconList"
+    private const val PADDING_PROVIDER = "com.oplus.systemui.statusbar.phone.StatusBarPaddingProvider"
+    private const val GET_HOME_PADDING = "getHomeStatusBarLeftRightPadding"
+    private val insetKeys = setOf(
+        StatusBarLayoutSettings.MARGINS_ENABLED, StatusBarLayoutSettings.LEFT, StatusBarLayoutSettings.RIGHT,
+        StatusBarLayoutSettings.VERTICAL_MARGINS_ENABLED, StatusBarLayoutSettings.TOP, StatusBarLayoutSettings.BOTTOM,
+    )
     fun hook(loader: ClassLoader) {
         hook(loader, "status_bar_icon_container_height", true)
     }
@@ -20,18 +35,51 @@ internal object StatusBarLayoutHooker {
     }
 
     private fun hook(loader: ClassLoader, iconHeightResource: String, mergedLayout: Boolean) {
-        runCatching { hookOrder(loader) }.onFailure { HookLog.w(TAG, "Icon-order adapter unavailable", it) }
-        runCatching { hookMargins(loader, iconHeightResource, mergedLayout) }.onFailure { HookLog.w(TAG, "Margin adapter unavailable", it) }
+        SystemUiHookActivation.installReversible(
+            "status-bar:order", setOf(StatusBarLayoutSettings.ORDER_ENABLED),
+            StatusBarLayoutSettings::orderEnabledXposed,
+            legacyTarget = {
+                it is Constructor<*> && it.declaringClass.name == ICON_LIST &&
+                    it.parameterTypes.contentEquals(arrayOf(Array<String>::class.java))
+            },
+        ) { hookOrder(loader) }
+        val keys = if (mergedLayout) insetKeys + StatusBarIconLayout.keys + SystemUiAppearance.Mirror.key else insetKeys
+        val insets = InsetSnapshot(mergedLayout)
+        SystemUiHookActivation.installReversible(
+            "status-bar:insets", keys, { insets.current().active },
+            legacyTarget = {
+                it.declaringClass.name == PADDING_PROVIDER && it.name == GET_HOME_PADDING &&
+                    it.parameterTypes.map { type -> type.name } == listOf("java.lang.String", "kotlin.Pair", "kotlin.Pair")
+            },
+        ) { hookMargins(loader, iconHeightResource, keys, insets::current) }
+    }
+
+    private data class Insets(val horizontal: Pair<Int, Int>?, val vertical: Pair<Int, Int>?, val mirror: Boolean) {
+        val active get() = horizontal != null || vertical != null
+    }
+
+    private class InsetSnapshot(private val mergedLayout: Boolean) {
+        @Volatile private var cached: Pair<Any?, Insets>? = null
+
+        fun current(): Insets {
+            val revision = HookConfigSnapshot.identity
+            cached?.let { if (it.first === revision) return it.second }
+            val layout = if (mergedLayout) StatusBarIconLayout.current() else null
+            val offsets = StatusBarLayoutSettings.marginsXposed().takeIf { layout?.nativeX != false }
+            val vertical = StatusBarLayoutSettings.verticalMarginsXposed().takeIf { layout?.nativeY != false }
+            return Insets(offsets, vertical, mergedLayout && SystemUiAppearance.Mirror.current() != 0)
+                .also { cached = revision to it }
+        }
     }
 
     private fun hookOrder(loader: ClassLoader) {
-        val type = ModernReflect.findClass("com.android.systemui.statusbar.phone.ui.StatusBarIconList", loader)
+        val type = ModernReflect.findClass(ICON_LIST, loader)
         val slots = type.getDeclaredField("mSlots").apply { isAccessible = true }
         val slot = ModernReflect.findClass("${type.name}\$Slot", loader)
         val name = slot.getMethod("getName")
         val constructor = type.getDeclaredConstructor(Array<String>::class.java)
         val reached = AtomicBoolean()
-        ModernHookRegistry.installCompat("$TAG:order", constructor, object : ModernMethodHook() {
+        ModernHookRegistry.installCompatMigrating("$TAG:order", constructor, 0, object : ModernMethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 if (param.throwable != null || !StatusBarLayoutSettings.orderEnabledXposed()) return
                 // Run after construction so explicit custom order wins over the legacy C16 preset.
@@ -48,23 +96,22 @@ internal object StatusBarLayoutHooker {
         HookLog.i(TAG, "Native icon-order hook installed")
     }
 
-    private fun hookMargins(loader: ClassLoader, iconHeightResource: String, mergedLayout: Boolean) {
-        val type = ModernReflect.findClass("com.oplus.systemui.statusbar.phone.StatusBarPaddingProvider", loader)
+    private fun hookMargins(loader: ClassLoader, iconHeightResource: String, keys: Set<String>, resolve: () -> Insets) {
+        val type = ModernReflect.findClass(PADDING_PROVIDER, loader)
         val pair = ModernReflect.findClass("kotlin.Pair", loader)
-        val method = type.getDeclaredMethod("getHomeStatusBarLeftRightPadding", String::class.java, pair, pair)
+        val method = type.getDeclaredMethod(GET_HOME_PADDING, String::class.java, pair, pair)
         val context = type.getDeclaredField("context").apply { isAccessible = true }
         val first = pair.getMethod("getFirst")
         val second = pair.getMethod("getSecond")
         val reached = AtomicBoolean()
         val verticalReached = AtomicBoolean()
         val verticalFailure = AtomicBoolean()
-        ModernHookRegistry.installCompat("$TAG:margins", method, object : ModernMethodHook() {
+        ModernHookRegistry.installCompatMigrating("$TAG:margins", method, 0, object : ModernMethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 if (param.throwable != null) return
-                val layout = if (mergedLayout) StatusBarIconLayout.current() else null
-                if (layout != null && !layout.nativeX && !layout.nativeY) return
-                val offsets = StatusBarLayoutSettings.marginsXposed().takeIf { layout?.nativeX != false }
-                val vertical = StatusBarLayoutSettings.verticalMarginsXposed().takeIf { layout?.nativeY != false }
+                val insets = resolve()
+                val offsets = insets.horizontal
+                val vertical = insets.vertical
                 if (offsets == null && vertical == null) return
                 val original = param.result as? Rect ?: return
                 val ownerContext = context.get(param.thisObject) as Context
@@ -77,7 +124,7 @@ internal object StatusBarLayoutHooker {
                     if (cutouts != null) {
                         val leftSafe = (first.invoke(cutouts) as Number).toInt()
                         val rightSafe = (second.invoke(cutouts) as Number).toInt()
-                        val reversed = mergedLayout && SystemUiAppearance.Mirror.current() != 0 &&
+                        val reversed = insets.mirror &&
                             ownerContext.resources.configuration.layoutDirection != View.LAYOUT_DIRECTION_RTL
                         result.left = StatusBarLayoutRules.padding(original.left, if (reversed) offsets.second else offsets.first, density, leftSafe)
                         result.right = StatusBarLayoutRules.padding(original.right, if (reversed) offsets.first else offsets.second, density, rightSafe)
@@ -107,6 +154,63 @@ internal object StatusBarLayoutHooker {
                 runCatching { ModernHookRuntime.requireModule().deoptimize(it) }
                     .onFailure { error -> HookLog.w(TAG, "Padding caller deoptimization unavailable", error) }
             }
+        observePadding(loader, keys, resolve)
         HookLog.i(TAG, "Native side/vertical-margin hook installed")
+    }
+
+    private fun observePadding(loader: ClassLoader, keys: Set<String>, resolve: () -> Insets) {
+        val bar = ModernReflect.findClassIfExists("com.android.systemui.statusbar.phone.PhoneStatusBarView", loader) ?: return
+        val extension = bar.declaredMethods.firstOrNull { it.name == "getPhoneStatusBarViewEx" && it.parameterCount == 0 }
+            ?.apply { isAccessible = true } ?: return
+        val update = extension.returnType.methods.firstOrNull { it.name == "updateContentsPadding" && it.parameterCount == 0 }
+            ?: return
+        fun refreshViews() {
+            SystemUiWindowViews.find(loader, bar::isInstance).forEach { view ->
+                runCatching { extension.invoke(view)?.let { update.invoke(it) } }
+            }
+        }
+
+        val main = Handler(Looper.getMainLooper())
+        var applied: Insets? = null
+        val active = AtomicBoolean()
+        val refresh = Runnable {
+            if (active.get() && !HotReloadLifecycle.isRetiring) {
+                val current = resolve()
+                if (current != applied) {
+                    applied = current
+                    refreshViews()
+                }
+            }
+        }
+        fun scheduleRefresh() {
+            main.removeCallbacks(refresh)
+            main.post(refresh)
+        }
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (active.get() && (key == null || key in keys || key == MODERN_PREFERENCES_READY_KEY ||
+                    key == MODERN_PREFERENCES_REVISION_KEY)) scheduleRefresh()
+        }
+        var preferences: SharedPreferences? = null
+        fun observe() {
+            active.set(true)
+            applied = null
+            if (preferences == null) {
+                preferences = ModernHookRuntime.remotePreferences("lsp_features")?.also {
+                    it.registerOnSharedPreferenceChangeListener(listener)
+                }
+            }
+            scheduleRefresh()
+        }
+        HotReloadLifecycle.register("status-bar:inset-views",
+            detach = {
+                active.set(false)
+                preferences?.unregisterOnSharedPreferenceChangeListener(listener)
+                preferences = null
+                main.removeCallbacks(refresh)
+                refreshViews()
+            },
+            resumeAfterRejection = ::observe,
+        )
+        HotReloadLifecycle.afterCommit(::observe)
     }
 }

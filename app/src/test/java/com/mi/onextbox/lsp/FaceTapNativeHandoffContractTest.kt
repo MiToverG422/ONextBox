@@ -50,6 +50,22 @@ class FaceTapNativeHandoffContractTest {
         assertTrue(ui.contains("MotionEvent.ACTION_UP -> nativeHandoff.touchReleased(event.eventTime)"))
     }
 
+    @Test fun inactiveFaceTapOwnsNoDeviceCallbacksAndFinishesPendingOpticalEventsSafely() {
+        val ui = source()
+        val entry = ui.substringAfter("fun hook(loader: ClassLoader)").substringBefore("private fun detach()")
+        assertTrue(entry.contains("SystemUiHookActivation.installReversible("))
+        assertTrue(entry.contains("canDeactivate = ::canDeactivate"))
+        assertTrue(entry.contains("sessionUser == null && pendingDismiss == null && pendingHold == null"))
+        assertTrue(ui.contains("scope?.run { installNativePointerCallbacks(callback.javaClass) }"))
+        val optical = ui.substringAfter("if (!opticalMain.post {").substringBefore("private fun before(")
+        assertTrue(optical.contains("scope === owner && owner.active"))
+        assertTrue(optical.contains("copy.recycle()"))
+        assertTrue(optical.contains("pendingOpticalEvents.decrementAndGet()"))
+        val close = ui.substringAfter("private fun canDeactivate()").substringBefore("private fun install(")
+        assertTrue(close.contains("pendingOpticalEvents.get() != 0"))
+        assertTrue(close.contains("FaceTapNativeHandoff.MAX_HELD_MS"))
+    }
+
     @Test fun handoffCannotSurviveLifecycleOrHotReloadBoundaries() {
         val ui = source()
         assertTrue(ui.contains("!nativeHandoff.pending"))

@@ -14,12 +14,12 @@ import java.util.WeakHashMap
 
 internal object ClockSpacingHooker {
     private const val PREFIX = "clock-spacing:"
-    private const val VIEWS = PREFIX + "views"
+    internal const val VIEWS = PREFIX + "views"
     private val hosts = WeakHashMap<TextView, Unit>()
     private val main = Handler(Looper.getMainLooper())
     private var restoring = false
 
-    fun hook(loader: ClassLoader) = SystemUiHookActivation.install(
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
         VIEWS, setOf(ClockPeriodSettings.COMPACT), ClockPeriodSettings::compactXposed,
     ) { install(loader) }
 
@@ -45,7 +45,10 @@ internal object ClockSpacingHooker {
             fun refresh(view: TextView) {
                 runCatching { refreshWidth?.invoke(view); view.requestLayout() }
             }
-            ModernHookRegistry.installCompat(PREFIX + "measure", measure, object : ModernMethodHook() {
+            // Both adapters owned these exact StatClock targets. Digits runs before the body
+            // and spacing runs after it, independently of the old live activation order.
+            val precedingDigits = if (HotReloadLifecycle.hasRestoredState(ClockTabularDigitsHooker.VIEWS)) 1 else 0
+            ModernHookRegistry.installCompatMigrating(PREFIX + "measure", measure, precedingDigits, object : ModernMethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (param.throwable != null || !enabled()) return
                     val view = param.thisObject as TextView
@@ -59,14 +62,14 @@ internal object ClockSpacingHooker {
                     if (!showSeconds.getBoolean(view)) minutes?.setInt(view, view.measuredWidth)
                 }
             })
-            if (fixedWidth != null) ModernHookRegistry.installCompat(PREFIX + "seconds-area", fixedWidth, object : ModernMethodHook() {
+            if (fixedWidth != null) ModernHookRegistry.installCompatMigrating(PREFIX + "seconds-area", fixedWidth, 0, object : ModernMethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (param.throwable == null && enabled() && stat.isInstance(param.thisObject)) {
                         param.result = compact(param.thisObject as TextView, param.result as Int)
                     }
                 }
             })
-            if (refreshWidth != null && minutes != null) ModernHookRegistry.installCompat(PREFIX + "minutes-area", refreshWidth, object : ModernMethodHook() {
+            if (refreshWidth != null && minutes != null) ModernHookRegistry.installCompatMigrating(PREFIX + "minutes-area", refreshWidth, precedingDigits, object : ModernMethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (param.throwable == null && enabled()) {
                         val view = param.thisObject as TextView
@@ -97,8 +100,7 @@ internal object ClockSpacingHooker {
             HotReloadLifecycle.afterCommit(::scheduleRefresh)
             HookLog.i("ONextBox-ClockSpacing", "Native clock spacing interfaces installed")
         }.onFailure {
-            ModernHookRegistry.unhookPrefix(PREFIX)
             HookLog.w("ONextBox-ClockSpacing", "Clock spacing interface unavailable; native spacing retained", it)
-        }
+        }.getOrThrow()
     }
 }

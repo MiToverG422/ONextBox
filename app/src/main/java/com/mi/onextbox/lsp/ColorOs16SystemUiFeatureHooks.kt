@@ -20,7 +20,7 @@ internal object ColorOs16SystemUiFeatureHooks {
         SideVolumeAppearanceHooker.hook(loader)
         install("volume-safety") { VolumeSafetyWarningHooker.hook(loader) }
         install("native-volume") { ColorOs16AospVolumeHooker.hook(loader) }
-        install("navigation") { ImmersiveNavigationHooker.hook(loader) }
+        install("navigation") { ImmersiveNavigationHooker.hookSystemUi(loader) }
         install("keyguard-gesture-handle") { KeyguardGestureHandle.hook(loader) }
         install("assistant-power") { AssistantHooker.hook("com.android.systemui", loader) }
         install("presentation") { SystemUiHooker.hookColorOs16(loader) }

@@ -390,7 +390,7 @@ object LspConfig {
         SETTINGS_EXPRESS_NO_MINI_PROGRAM, KEY_EXPRESS_NO_MINI_PROGRAM, false,
     )
 
-    private const val KEY_IMMERSIVE_NAVIGATION = "immersive_navigation"
+    internal const val KEY_IMMERSIVE_NAVIGATION = "immersive_navigation"
     private const val PROP_IMMERSIVE_NAVIGATION = "oost.$KEY_IMMERSIVE_NAVIGATION"
     private const val PERSIST_PROP_IMMERSIVE_NAVIGATION = "persist.sys.$PROP_IMMERSIVE_NAVIGATION"
     private const val SETTINGS_IMMERSIVE_NAVIGATION = "oost_$KEY_IMMERSIVE_NAVIGATION"
@@ -416,7 +416,7 @@ object LspConfig {
         defaultValue = false,
     )
 
-    private const val KEY_NAVIGATION_HANDLE_CUSTOM_LENGTH = "navigation_handle_custom_length"
+    internal const val KEY_NAVIGATION_HANDLE_CUSTOM_LENGTH = "navigation_handle_custom_length"
     private const val PROP_NAVIGATION_HANDLE_CUSTOM_LENGTH = "oost.$KEY_NAVIGATION_HANDLE_CUSTOM_LENGTH"
     private const val PERSIST_PROP_NAVIGATION_HANDLE_CUSTOM_LENGTH = "persist.sys.$PROP_NAVIGATION_HANDLE_CUSTOM_LENGTH"
     private const val SETTINGS_NAVIGATION_HANDLE_CUSTOM_LENGTH = "oost_$KEY_NAVIGATION_HANDLE_CUSTOM_LENGTH"
@@ -428,7 +428,7 @@ object LspConfig {
     private const val PROP_NAVIGATION_HANDLE_OPACITY = "oost.$KEY_NAVIGATION_HANDLE_OPACITY"
     private const val PERSIST_PROP_NAVIGATION_HANDLE_OPACITY = "persist.sys.$PROP_NAVIGATION_HANDLE_OPACITY"
     private const val SETTINGS_NAVIGATION_HANDLE_OPACITY = "oost_$KEY_NAVIGATION_HANDLE_OPACITY"
-    private const val KEY_NAVIGATION_HANDLE_AUTO_HIDE = "navigation_handle_auto_hide"
+    internal const val KEY_NAVIGATION_HANDLE_AUTO_HIDE = "navigation_handle_auto_hide"
     private const val PROP_NAVIGATION_HANDLE_AUTO_HIDE = "oost.$KEY_NAVIGATION_HANDLE_AUTO_HIDE"
     private const val PERSIST_PROP_NAVIGATION_HANDLE_AUTO_HIDE = "persist.sys.$PROP_NAVIGATION_HANDLE_AUTO_HIDE"
     private const val SETTINGS_NAVIGATION_HANDLE_AUTO_HIDE = "oost_$KEY_NAVIGATION_HANDLE_AUTO_HIDE"
@@ -884,9 +884,9 @@ object LspConfig {
     private const val KEY_AOD_SETTINGS_SWITCH = "aod_settings_switch"
     private const val KEY_AOD_SINGLE_CLICK_BLOCK = "aod_single_click_block"
     private const val KEY_NATIVE_NOTIFICATION_BUBBLES = "native_notification_bubbles"
-    private const val KEY_SYSTEMUI_INTERNATIONAL_NETWORK_DISPLAY =
+    internal const val KEY_SYSTEMUI_INTERNATIONAL_NETWORK_DISPLAY =
         "systemui_international_network_display"
-    private const val KEY_SYSTEMUI_HIDE_MOBILE_ROAMING_INDICATOR =
+    internal const val KEY_SYSTEMUI_HIDE_MOBILE_ROAMING_INDICATOR =
         "systemui_hide_mobile_roaming_indicator"
     private const val KEY_SYSTEMUI_HIDE_NETWORK_ACTIVITY_INDICATOR =
         "systemui_hide_network_activity_indicator"

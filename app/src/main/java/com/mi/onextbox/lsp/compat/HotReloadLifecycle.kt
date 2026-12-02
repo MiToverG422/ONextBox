@@ -70,16 +70,32 @@ internal open class HotReloadResourceCoordinator(
         waitForGesture: Boolean = false,
         resumeAfterRejection: () -> Unit = {},
     ) {
+        val owner = HookActivationScope.current
+        val participant = Participant(capture, detach,
+            { state -> if (owner == null) restore(state) else owner.run { restore(state) } },
+            canReload, canPrepare, waitForGesture,
+            { if (owner == null) resumeAfterRejection() else owner.run(resumeAfterRejection) })
         synchronized(lock) {
             check(!isRetiring) { "Cannot acquire resources after retirement" }
-            participants[key] = Participant(capture, detach, restore, canReload, canPrepare, waitForGesture, resumeAfterRejection)
+            participants[key] = participant
+        }
+        owner?.own {
+            val removed = synchronized(lock) {
+                participants[key] === participant && participants.remove(key) != null
+            }
+            if (removed) detach()
         }
     }
 
     fun registerReplay(key: String, capture: () -> Any?, replay: (Any?) -> Unit) {
+        val owner = HookActivationScope.current
+        val entry = Replay(capture) { state -> if (owner == null) replay(state) else owner.run { replay(state) } }
         synchronized(lock) {
             check(!isRetiring) { "Cannot register dynamic hooks after retirement" }
-            replays[key] = Replay(capture, replay)
+            replays[key] = entry
+        }
+        owner?.own {
+            synchronized(lock) { if (replays[key] === entry) replays.remove(key) }
         }
     }
 
@@ -87,17 +103,24 @@ internal open class HotReloadResourceCoordinator(
 
     fun hasRestoredState(key: String): Boolean = key in imported
 
+    fun discardRestoredState(key: String) = synchronized(lock) {
+        check(staging) { "Only a staged generation can discard legacy state" }
+        imported = imported - key
+    }
+
     fun afterCommit(action: () -> Unit) {
+        val owner = HookActivationScope.current
+        val invoke: () -> Unit = if (owner == null) action else ({ owner.run(action) })
         synchronized(lock) {
             if (isRetiring) return
             if (staging) {
-                afterCommitActions += action
+                afterCommitActions += invoke
                 return
             }
         }
-        if (mainDispatch != null) mainDispatch { if (!isRetiring) action() }
-        else if (Looper.myLooper() == Looper.getMainLooper()) action()
-        else check(main.post { if (!isRetiring) action() }) { "Main thread is unavailable" }
+        if (mainDispatch != null) mainDispatch { if (!isRetiring) invoke() }
+        else if (Looper.myLooper() == Looper.getMainLooper()) invoke()
+        else check(main.post { if (!isRetiring) invoke() }) { "Main thread is unavailable" }
     }
 
     open fun <T> withHook(fallback: () -> T, action: () -> T): T = gate.invoke(fallback, action)

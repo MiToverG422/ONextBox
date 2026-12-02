@@ -23,7 +23,13 @@ internal object DataSimSignalHooker {
     private const val OWNER = "$TAG:owner"
     private const val DATA_CHANGED = "android.intent.action.ACTION_DEFAULT_DATA_SUBSCRIPTION_CHANGED"
 
-    fun hook(loader: ClassLoader) {
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
+        OWNER,
+        setOf(DataSimSignalSettings.KEY, StatusBarLayoutSettings.ORDER_ENABLED, StatusBarLayoutSettings.SIM_ENABLED),
+        { DataSimSignalSettings.enabledXposed() || StatusBarLayoutSettings.simEnabledXposed() },
+    ) { install(loader) }
+
+    private fun install(loader: ClassLoader) {
         runCatching {
             val controller = HostClassLookup.load("com.android.systemui.statusbar.phone.ui.StatusBarIconControllerImpl", false, loader)
             val update = controller.getDeclaredMethod("setNewMobileIconSubIds", List::class.java)
@@ -31,7 +37,7 @@ internal object DataSimSignalHooker {
             val stack = HostClassLookup.load("com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.MobileIconsViewModel\$isStackable\$1", false, loader)
             val calculateStack = stack.getDeclaredMethod("invokeSuspend", Any::class.java)
             val owner = Owner(update)
-            ModernHookRegistry.installCompat("$TAG:icons", update, object : ModernMethodHook() {
+            ModernHookRegistry.installCompatMigrating("$TAG:icons", update, 0, object : ModernMethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val target = param.thisObject ?: return
                     val ids = (param.args[0] as? List<*>)?.map { (it as Number).toInt() } ?: return
@@ -44,7 +50,7 @@ internal object DataSimSignalHooker {
                     HotReloadLifecycle.afterCommit { owner.attach(context.applicationContext) }
                 }
             })
-            ModernHookRegistry.installCompat("$TAG:stack", calculateStack, object : ModernMethodHook() {
+            ModernHookRegistry.installCompatMigrating("$TAG:stack", calculateStack, 0, object : ModernMethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (param.throwable == null && param.result is Boolean &&
                         (DataSimSignalRules.forceIndependent(DataSimSignalSettings.enabledXposed(),
@@ -52,16 +58,13 @@ internal object DataSimSignalHooker {
                 }
             })
             HotReloadLifecycle.register(OWNER, capture = owner::capture, detach = owner::detach,
-                restore = { state -> owner.restore(state) })
-            HotReloadLifecycle.restoredState(OWNER)?.let { state ->
-                HotReloadLifecycle.afterCommit { owner.restore(state) }
-            }
+                restore = owner::restore, resumeAfterRejection = owner::scheduleRefresh)
             stack.declaredMethods.filter { it.name == "invoke" }.forEach {
                 runCatching { ModernHookRuntime.requireModule().deoptimize(it) }
                     .onFailure { error -> HookLog.w(TAG, "Could not deoptimize stacked-layout caller", error) }
             }
             HookLog.i(TAG, "Data-SIM status-bar filtering hooks installed")
-        }.onFailure { HookLog.w(TAG, "Data-SIM signal adapter unavailable", it) }
+        }.onFailure { HookLog.w(TAG, "Data-SIM signal adapter unavailable", it) }.getOrThrow()
     }
 
     private fun dataSubId() = runCatching { SubscriptionManager.getDefaultDataSubscriptionId() }.getOrDefault(-1)
@@ -112,11 +115,13 @@ internal object DataSimSignalHooker {
         }
         private val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (intent.action == DATA_CHANGED) {
-                    main.removeCallbacks(refresh)
-                    main.post(refresh)
-                }
+                if (intent.action == DATA_CHANGED) scheduleRefresh()
             }
+        }
+
+        fun scheduleRefresh() {
+            main.removeCallbacks(refresh)
+            main.post(refresh)
         }
 
         fun remember(target: Any, source: List<Int>, rendered: List<Int>) {
@@ -142,7 +147,16 @@ internal object DataSimSignalHooker {
             main.removeCallbacks(refresh)
             context?.unregisterReceiver(receiver)
             context = null
-            synchronized(controllers) { controllers.clear() }
+            val snapshots = synchronized(controllers) {
+                controllers.entries.map { it.key to it.value }.also { controllers.clear() }
+            }
+            if (!HotReloadLifecycle.isRetiring) {
+                snapshots.forEach { (target, entry) ->
+                    if (entry.source != entry.rendered) runCatching {
+                        update.invoke(target, ArrayList(entry.source))
+                    }.onFailure { HookLog.w(TAG, "Could not restore native mobile icons", it) }
+                }
+            }
         }
 
         fun restore(state: Any?) {
@@ -154,7 +168,7 @@ internal object DataSimSignalHooker {
                 synchronized(controllers) { controllers[target] = Entry(ids, emptyList()) }
             }
             (saved["context"] as? Context)?.let(::attach)
-            main.post(refresh)
+            scheduleRefresh()
         }
     }
 }

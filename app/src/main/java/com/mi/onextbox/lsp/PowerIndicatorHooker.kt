@@ -39,7 +39,7 @@ internal object PowerIndicatorHooker {
     private val batteryVoltage = File("/sys/class/power_supply/battery/voltage_now")
     private val owners = IdentityHashMap<ViewGroup, Owner>()
 
-    fun hook(loader: ClassLoader) = SystemUiHookActivation.install(
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
         TAG, setOf(PowerIndicatorSettings.ENABLED), ::enabled,
     ) { late ->
         RuntimeDiagnostics.measure("PowerIndicatorHooker.hook") { install(loader, late) }
@@ -79,7 +79,7 @@ internal object PowerIndicatorHooker {
                 main.post(refresh)
             }
             for (methodName in listOf("onAttachedToWindow", "onDetachedFromWindow")) {
-                ModernHookRegistry.installCompat("$TAG:$methodName", type.getDeclaredMethod(methodName), object : ModernMethodHook() {
+                ModernHookRegistry.installCompatMigrating("$TAG:$methodName", type.getDeclaredMethod(methodName), 0, object : ModernMethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         if (param.throwable != null) return
                         val root = param.thisObject as? ViewGroup ?: return

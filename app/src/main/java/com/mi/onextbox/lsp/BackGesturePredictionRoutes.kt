@@ -17,8 +17,32 @@ internal object BackGesturePredictionRoutes {
     private val registries = WeakHashMap<Any, Retained>()
 
     private fun install(target: Method, callback: (XposedInterface.Chain) -> Any?) {
-        ModernHookRegistry.installFast("$TAG:route:${target.toGenericString()}", target, XposedInterface.Hooker(callback))
+        ModernHookRegistry.installFastMigrating("$TAG:route:${target.toGenericString()}", target, 0, XposedInterface.Hooker(callback))
         runCatching { ModernHookRuntime.requireModule().deoptimize(target) }
+    }
+
+    fun idle(): Boolean = synchronized(registries) {
+        registries.values.none { it.activitySlot.active || it.taskSlot.active }
+    }
+
+    fun retainNativeRoutes() {
+        val stateKey = "$TAG:predictionRoutes"
+        fun restore(snapshot: Any?) {
+            synchronized(registries) {
+                (snapshot as? Array<*>)?.forEach { value ->
+                    val row = value as? Array<*> ?: return@forEach
+                    val owner = row.getOrNull(0) ?: return@forEach
+                    registries[owner] = Retained(row.getOrNull(1), row.getOrNull(2))
+                }
+            }
+        }
+        restore(HotReloadLifecycle.restoredState(stateKey))
+        HotReloadLifecycle.register(stateKey,
+            capture = { synchronized(registries) {
+                registries.entries.map { arrayOf(it.key, it.value.activity, it.value.task) }.toTypedArray()
+            } }, detach = { synchronized(registries) { registries.clear() } }, restore = ::restore,
+            canReload = ::idle,
+            waitForGesture = true)
     }
 
     fun hook(loader: ClassLoader, activitySupported: Boolean, taskSupported: Boolean) {
@@ -64,12 +88,14 @@ internal object BackGesturePredictionRoutes {
             val retained = synchronized(registries) { registries[owner] }
             if (owner != null && retained != null) {
                 @Suppress("UNCHECKED_CAST") val map = definitions.get(owner) as SparseArray<Any>
-                for ((type, slot) in listOf(2 to retained.activitySlot, 3 to retained.taskSlot)) {
-                    val current = map[type]
-                    val restored = slot.restore(current)
-                    if (restored !== current) {
-                        current?.let { resetWaiting.invoke(it) }
-                        if (restored == null) map.remove(type) else map.put(type, restored)
+                synchronized(registries) {
+                    for ((type, slot) in listOf(2 to retained.activitySlot, 3 to retained.taskSlot)) {
+                        val current = map[type]
+                        val restored = slot.restore(current)
+                        if (restored !== current) {
+                            current?.let { resetWaiting.invoke(it) }
+                            if (restored == null) map.remove(type) else map.put(type, restored)
+                        }
                     }
                 }
             }
@@ -79,7 +105,7 @@ internal object BackGesturePredictionRoutes {
         install(start) { chain ->
             val previous = request.get()
             val owner = chain.thisObject ?: return@install chain.proceed()
-            request.set(BackGestureSettings.xposed().predictive to edge.getInt(tracker.get(owner)))
+            request.set((if (BackGestureSettings.usesPredictiveXposed()) 1 else 0) to edge.getInt(tracker.get(owner)))
             try { chain.proceed() }
             finally { if (previous == null) request.remove() else request.set(previous) }
         }
@@ -91,13 +117,15 @@ internal object BackGesturePredictionRoutes {
             val retained = retain(owner)
             val slot = if (type == 2) retained.activitySlot else retained.taskSlot
             @Suppress("UNCHECKED_CAST") val map = definitions.get(owner) as SparseArray<Any>
-            val current = map[type]
-            val restored = slot.restore(current)
-            if (restored !== current) {
-                current?.let { resetWaiting.invoke(it) }
-                if (restored == null) map.remove(type) else map.put(type, restored)
-                // The previous selected runner may have received this gesture's waiting flag.
-                restored?.let { startGesture.invoke(it) }
+            synchronized(registries) {
+                val current = map[type]
+                val restored = slot.restore(current)
+                if (restored !== current) {
+                    current?.let { resetWaiting.invoke(it) }
+                    if (restored == null) map.remove(type) else map.put(type, restored)
+                    // The previous selected runner may have received this gesture's waiting flag.
+                    restored?.let { startGesture.invoke(it) }
+                }
             }
             val original = chain.proceed() ?: return@install null
             val choice = request.get()
@@ -114,31 +142,17 @@ internal object BackGesturePredictionRoutes {
                 getRunner.invoke(candidate)
             }.onFailure { HookLog.w(TAG, "AOSP predictive runner preparation unavailable", it) }.getOrNull()
                 ?: return@install original
-            if (selected !== original) {
-                resetWaiting.invoke(original)
-                startGesture.invoke(selected)
-                map.put(type, slot.replace(original, selected))
+            synchronized(registries) {
+                if (!BackGestureSettings.usesPredictiveXposed()) return@install original
+                if (selected !== original) {
+                    resetWaiting.invoke(original)
+                    startGesture.invoke(selected)
+                    map.put(type, slot.replace(original, selected))
+                }
             }
             if (logged.add(type)) HookLog.i(TAG, "AOSP predictive runner selected type=$type")
             selected
         }
-        val stateKey = "$TAG:predictionRoutes"
-        fun restore(snapshot: Any?) {
-            synchronized(registries) {
-                (snapshot as? Array<*>)?.forEach { value ->
-                    val row = value as? Array<*> ?: return@forEach
-                    val owner = row.getOrNull(0) ?: return@forEach
-                    registries[owner] = Retained(row.getOrNull(1), row.getOrNull(2))
-                }
-            }
-        }
-        restore(HotReloadLifecycle.restoredState(stateKey))
-        HotReloadLifecycle.register(stateKey,
-            capture = { synchronized(registries) {
-                registries.entries.map { arrayOf(it.key, it.value.activity, it.value.task) }.toTypedArray()
-            } }, detach = { synchronized(registries) { registries.clear() } }, restore = ::restore,
-            canReload = { synchronized(registries) { registries.values.none { it.activitySlot.active || it.taskSlot.active } } },
-            waitForGesture = true)
         (registry.declaredMethods.toList() + controller.declaredMethods).forEach {
             runCatching { ModernHookRuntime.requireModule().deoptimize(it) }
         }

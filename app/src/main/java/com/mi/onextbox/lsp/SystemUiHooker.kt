@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.AssetManager
 import android.content.res.Resources
+import android.graphics.Canvas
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -15,6 +16,9 @@ import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernMethodHook as XC_MethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as XposedHelpers
 import io.github.libxposed.api.XposedInterface
+import java.lang.ref.WeakReference
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -69,6 +73,7 @@ object SystemUiHooker {
     )
     private const val MOBILE_ROAMING_SPACE_VIEW_ID = 0x7f0a0889
     private const val MOBILE_ROAMING_TEXT_VIEW_ID = 0x7f0a088a
+    private const val HIDE_MOBILE_ROAMING = "systemui:hide-mobile-roaming"
     private val installedHookKeys = ConcurrentHashMap.newKeySet<String>()
     private val internationalNetworkDisplayApplied = AtomicBoolean(false)
     private val internationalNotificationStyleApplied = AtomicBoolean(false)
@@ -128,14 +133,30 @@ object SystemUiHooker {
                     (values?.getOrNull(0) as? Array<*>)?.filterIsInstance<View>()?.forEach(::guardWifiActivityViews)
                 }
             })
-        if (LspConfig.isSystemUiInternationalNetworkDisplayEnabledXposed()) {
+        val previousHookTargets = com.mi.onextbox.lsp.compat.ModernHotReloadSession.current?.previousTargets.orEmpty()
+        val legacyNavigationSlot = if (previousHookTargets.any(ImmersiveNavigationHooker::isLegacyResourceTarget)) 1 else 0
+        SystemUiHookActivation.installReversible(
+            "systemui:international-network-display",
+            setOf(LspConfig.KEY_SYSTEMUI_INTERNATIONAL_NETWORK_DISPLAY),
+            LspConfig::isSystemUiInternationalNetworkDisplayEnabledXposed,
+            legacyTarget = { target ->
+                target.declaringClass == Resources::class.java && target.name == "getBoolean" &&
+                    target.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType)) &&
+                    previousHookTargets.count { it == target } > legacyNavigationSlot
+            },
+        ) {
             install("network-display") { hookInternationalNetworkDisplayResource() }
         }
-        if (LspConfig.isSystemUiHideMobileRoamingIndicatorEnabledXposed()) {
-            install("roaming") {
-                if (colorOs16) ColorOs16SignalPresentationHooks.hookRoaming(requireNotNull(classLoader))
-                else hookHideMobileRoamingIndicator(classLoader)
+        if (colorOs16) {
+            if (LspConfig.isSystemUiHideMobileRoamingIndicatorEnabledXposed()) {
+                install("roaming") { ColorOs16SignalPresentationHooks.hookRoaming(requireNotNull(classLoader)) }
             }
+        } else {
+            SystemUiHookActivation.installReversible(
+                HIDE_MOBILE_ROAMING, setOf(LspConfig.KEY_SYSTEMUI_HIDE_MOBILE_ROAMING_INDICATOR),
+                LspConfig::isSystemUiHideMobileRoamingIndicatorEnabledXposed,
+                legacyTarget = { it is Method && roamingTarget(it) != null },
+            ) { hookHideMobileRoamingIndicator(classLoader) }
         }
         if (LspConfig.isSystemUiHideNetworkActivityIndicatorEnabledXposed()) {
             install("network-activity") { hookHideNetworkActivityIndicator(classLoader) }
@@ -155,31 +176,14 @@ object SystemUiHooker {
             hookForceMonetColorSpec(classLoader, monetColorSpecMode)
         }
 
-        val hideQsEdit = LspConfig.isSystemUiHideQsEditEnabledXposed()
-        val hideQsSettings = LspConfig.isSystemUiHideQsSettingsEnabledXposed()
-        val hideQsMore = LspConfig.isSystemUiHideQsMoreEnabledXposed()
-        if (hideQsEdit || hideQsMore) {
-            install("qs-menu") { hookControlCenterMenuVisibility(classLoader) }
-        }
-        if (hideQsEdit || hideQsSettings || hideQsMore) {
-            install("qs-entrance") { hookControlCenterQuickEntranceVisibility(classLoader) }
-        }
-        if (LspConfig.isSystemUiHideQsTopCarrierEnabledXposed()) {
-            install("qs-carrier") { hookControlCenterTopCarrier(classLoader) }
-        }
+        SystemUiControlCenterHooks.hook(classLoader)
         if (LspConfig.isSystemUiForceNativeClipboardOverlayEnabledXposed()) {
             install("clipboard-overlay") { hookForceNativeClipboardOverlay(classLoader) }
         }
         if (LspConfig.isNativeNotifyIconEnabledXposed()) {
             install("notification-icons") { SystemUiNotificationIconHooker.hook(classLoader, packageName) }
         }
-        if (
-            LspConfig.isAodEnhanceEnabledXposed() ||
-            LspConfig.isAodAllDayUnlockEnabledXposed() ||
-            LspConfig.isAodSingleClickBlockEnabledXposed()
-        ) {
-            install("aod") { SystemUiAodHooker.hook(classLoader, packageName) }
-        }
+        install("aod") { SystemUiAodHooker.hook(classLoader, packageName) }
         log("SystemUI hooked in $packageName")
     }
 
@@ -282,6 +286,7 @@ object SystemUiHooker {
                 key = "systemui:international-network-display:${method.toGenericString()}",
                 executable = method,
                 hooker = XposedInterface.Hooker { chain ->
+                    if (!LspConfig.isSystemUiInternationalNetworkDisplayEnabledXposed()) return@Hooker chain.proceed()
                     val resourceId = chain.getArg(0) as? Int ?: return@Hooker chain.proceed()
                     if (resourceId == 0) return@Hooker chain.proceed()
                     val resources = chain.thisObject as? Resources ?: return@Hooker chain.proceed()
@@ -292,7 +297,7 @@ object SystemUiHooker {
                             resources.getIdentifier(ALWAYS_SHOW_DATA_RAT_ICON_RESOURCE, "bool", SYSTEM_UI_RESOURCE_PACKAGE)
                         }
                     }
-                    if (resourceId != targetId || !LspConfig.isSystemUiInternationalNetworkDisplayEnabledXposed()) {
+                    if (resourceId != targetId) {
                         return@Hooker chain.proceed()
                     }
 
@@ -306,137 +311,193 @@ object SystemUiHooker {
         log("SystemUI international network display hook: ${methods.size}")
     }
 
-    /** Hides only the status-bar roaming presentation while preserving telephony roaming state. */
+    private fun roamingTarget(method: Method): String? {
+        val args = method.parameterTypes
+        return when (method.declaringClass.name) {
+            TextView::class.java.name -> "text-draw".takeIf {
+                method.name == "onDraw" && args.contentEquals(arrayOf(Canvas::class.java)) && method.returnType == Void.TYPE
+            }
+            STACKED_MOBILE_ICON_VIEW_MODEL_CLASS -> "stacked-state".takeIf {
+                method.name == "getRoaming" && args.isEmpty() && method.returnType == Boolean::class.javaPrimitiveType
+            }
+            OS17_MOBILE_BINDING_CLASS -> "os17".takeIf {
+                method.name == "bindRoamingText" && args.contentEquals(arrayOf(Boolean::class.javaPrimitiveType))
+            }
+            LEGACY_OS16_MOBILE_BINDING_CLASS -> "legacy".takeIf {
+                method.name == "bindRoamingIcon" && args.contentEquals(arrayOf(Int::class.javaPrimitiveType))
+            }
+            BIG_TYPE_MOBILE_BINDER_LEGACY_CLASS -> "big-type".takeIf {
+                method.name == "bindCustEx\$updateMobileRoaming" && args.lastOrNull() == Int::class.javaPrimitiveType
+            }
+            else -> null
+        }
+    }
+
+    /** Suppress only the rendered indicator and retain native inputs for live disable. */
     private fun hookHideMobileRoamingIndicator(classLoader: ClassLoader?) {
-        var hookCount = 0
-
-        // A quick SystemUI restart can inflate and bind the roaming TextView before the module
-        // finishes installing the vendor binder hook. Catch the already-created view on its
-        // first draw, using the exact SystemUI resource id so unrelated TextViews are untouched.
-        TextView::class.java.declaredMethods
-            .filter { method ->
-                method.name == "onDraw" &&
-                    method.parameterTypes.size == 1 &&
-                    method.returnType == java.lang.Void.TYPE
-            }
-            .forEach { method ->
-                val key = "systemui:hide-mobile-roaming:text-draw:${method.toGenericString()}"
-                if (!addHookKeyIfAbsent(key)) return@forEach
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        val view = param.thisObject as? TextView ?: return
-                        if (view.id != MOBILE_ROAMING_TEXT_VIEW_ID) return
-
-                        view.visibility = View.GONE
-                        view.alpha = 0f
-                        runCatching {
-                            view.rootView.findViewById<View>(MOBILE_ROAMING_SPACE_VIEW_ID)
-                        }.getOrNull()?.let { roamingSpace ->
-                            roamingSpace.visibility = View.GONE
-                            roamingSpace.alpha = 0f
-                        }
-                        logMobileRoamingIndicatorHidden("ColorOS 17 roaming TextView draw")
-                        param.result = null
+        val saved = HotReloadLifecycle.restoredState(HIDE_MOBILE_ROAMING) as? Array<*>
+        val presentation = RoamingPresentation(saved)
+        val hosts = listOfNotNull(
+            TextView::class.java,
+            XposedHelpers.findClassIfExists(STACKED_MOBILE_ICON_VIEW_MODEL_CLASS, classLoader),
+            XposedHelpers.findClassIfExists(OS17_MOBILE_BINDING_CLASS, classLoader),
+            XposedHelpers.findClassIfExists(LEGACY_OS16_MOBILE_BINDING_CLASS, classLoader),
+            XposedHelpers.findClassIfExists(BIG_TYPE_MOBILE_BINDER_LEGACY_CLASS, classLoader),
+        )
+        var installed = 0
+        for (host in hosts) for (method in host.declaredMethods) {
+            val target = roamingTarget(method) ?: continue
+            val key = "$HIDE_MOBILE_ROAMING:$target:${method.toGenericString()}"
+            when (target) {
+                "text-draw" -> ModernHookRegistry.installFast(key, method) { chain ->
+                    val view = chain.thisObject as? TextView
+                    if (view?.id != MOBILE_ROAMING_TEXT_VIEW_ID) return@installFast chain.proceed()
+                    presentation.hide(view, transparent = true)
+                    view.rootView.findViewById<View>(MOBILE_ROAMING_SPACE_VIEW_ID)?.let {
+                        presentation.hide(it, transparent = true)
                     }
-                })
-                hookCount++
-            }
-
-        // ColorOS 17 renders mobile icons through Compose. All three active layout strategies
-        // read this presentation-only value before composing the roaming label.
-        XposedHelpers.findClassIfExists(STACKED_MOBILE_ICON_VIEW_MODEL_CLASS, classLoader)
-            ?.declaredMethods
-            ?.filter { method ->
-                method.name == "getRoaming" &&
-                    method.parameterTypes.isEmpty() &&
-                    method.returnType == java.lang.Boolean.TYPE
-            }
-            ?.forEach { method ->
-                val key = "systemui:hide-mobile-roaming:stacked-state:${method.toGenericString()}"
-                if (!addHookKeyIfAbsent(key)) return@forEach
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        param.result = false
+                    logMobileRoamingIndicatorHidden("ColorOS 17 roaming TextView draw")
+                    null
+                }
+                "stacked-state" -> {
+                    presentation.observeCompose(host.classLoader, saved?.getOrNull(0))
+                    ModernHookRegistry.installFast(key, method) { chain ->
+                        chain.proceed()
+                        // Preserve the native Compose snapshot subscription as well as our flag.
+                        presentation.readComposeFlag()
                         logMobileRoamingIndicatorHidden("ColorOS 17 stacked view model")
+                        false
                     }
-                })
-                hookCount++
-            }
-
-        XposedHelpers.findClassIfExists(OS17_MOBILE_BINDING_CLASS, classLoader)
-            ?.declaredMethods
-            ?.filter { method ->
-                method.name == "bindRoamingText" &&
-                    method.parameterTypes.contentEquals(arrayOf(Boolean::class.javaPrimitiveType))
-            }
-            ?.forEach { method ->
-                val key = "systemui:hide-mobile-roaming:os17:${method.toGenericString()}"
-                if (!addHookKeyIfAbsent(key)) return@forEach
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        param.args[0] = false
-                    }
-
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val binding = param.thisObject ?: return
-                        (runCatching {
-                            XposedHelpers.getObjectField(binding, "mobileRoamingText")
-                        }.getOrNull() as? View)?.visibility = View.GONE
-                        (runCatching {
-                            XposedHelpers.callMethod(binding, "getRoamingSpace")
-                        }.getOrNull() as? View)?.visibility = View.GONE
-                        logMobileRoamingIndicatorHidden("ColorOS 17 text binding")
-                    }
-                })
-                hookCount++
-            }
-
-        XposedHelpers.findClassIfExists(LEGACY_OS16_MOBILE_BINDING_CLASS, classLoader)
-            ?.declaredMethods
-            ?.filter { method ->
-                method.name == "bindRoamingIcon" &&
-                    method.parameterTypes.contentEquals(arrayOf(Integer.TYPE))
-            }
-            ?.forEach { method ->
-                val key = "systemui:hide-mobile-roaming:legacy:${method.toGenericString()}"
-                if (!addHookKeyIfAbsent(key)) return@forEach
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        param.args[0] = 0
-                    }
-
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        logMobileRoamingIndicatorHidden("legacy icon binding")
-                    }
-                })
-                hookCount++
-            }
-
-        XposedHelpers.findClassIfExists(BIG_TYPE_MOBILE_BINDER_LEGACY_CLASS, classLoader)
-            ?.declaredMethods
-            ?.filter { method ->
-                method.name == "bindCustEx\$updateMobileRoaming" &&
-                    method.parameterTypes.lastOrNull() == Integer.TYPE
-            }
-            ?.forEach { method ->
-                val key = "systemui:hide-mobile-roaming:big-type:${method.toGenericString()}"
-                if (!addHookKeyIfAbsent(key)) return@forEach
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        param.args[param.args.lastIndex] = 0
-                    }
-
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        param.args.filterIsInstance<View>().forEach { view ->
-                            view.visibility = View.GONE
+                }
+                else -> ModernHookRegistry.installFast(key, method) { chain ->
+                    val receiver = chain.thisObject
+                    val originals = chain.args
+                    val owner = receiver ?: originals.firstOrNull { it is View }
+                        ?: return@installFast chain.proceed()
+                    presentation.remember(owner, method, originals)
+                    val hidden = originals.toTypedArray()
+                    if (target == "os17") hidden[0] = false else hidden[hidden.lastIndex] = 0
+                    val result = chain.proceed(hidden)
+                    when (target) {
+                        "os17" -> {
+                            val binding = receiver ?: return@installFast result
+                            (runCatching { XposedHelpers.getObjectField(binding, "mobileRoamingText") }
+                                .getOrNull() as? View)?.let(presentation::hide)
+                            (runCatching { XposedHelpers.callMethod(binding, "getRoamingSpace") }
+                                .getOrNull() as? View)?.let(presentation::hide)
+                            logMobileRoamingIndicatorHidden("ColorOS 17 text binding")
                         }
-                        logMobileRoamingIndicatorHidden("large-text icon binding")
+                        "legacy" -> logMobileRoamingIndicatorHidden("legacy icon binding")
+                        "big-type" -> {
+                            originals.filterIsInstance<View>().forEach(presentation::hide)
+                            logMobileRoamingIndicatorHidden("large-text icon binding")
+                        }
                     }
-                })
-                hookCount++
+                    result
+                }
+            }
+            installed++
+        }
+        HotReloadLifecycle.register(
+            HIDE_MOBILE_ROAMING,
+            capture = presentation::capture,
+            detach = {
+                // Live disable restores the native values. A staged replacement adopts them.
+                if (!HotReloadLifecycle.isRetiring) presentation.restoreNative()
+            },
+        )
+        log("SystemUI hide mobile roaming indicator hooks: $installed")
+    }
+
+    private class RoamingPresentation(saved: Array<*>?) {
+        private class ViewState(var visibility: Int, var alpha: Float?)
+        private class Binding(val method: Method, args: List<Any?>) {
+            private val args = args.map {
+                if (it == null || it is Number || it is Boolean || it is Char) it else WeakReference(it)
             }
 
-        log("SystemUI hide mobile roaming indicator hooks: $hookCount")
+            fun arguments(): Array<Any?>? = args.map {
+                if (it is WeakReference<*>) it.get() ?: return null else it
+            }.toTypedArray()
+
+            fun restore(owner: Any) {
+                val arguments = arguments() ?: return
+                method.invoke(if (Modifier.isStatic(method.modifiers)) null else owner, *arguments)
+            }
+        }
+
+        private class ComposeFlag(loader: ClassLoader?, previous: Any?) {
+            private val snapshots = HostClassLookup.load("androidx.compose.runtime.SnapshotStateKt", false, loader)
+            private val mutableState = HostClassLookup.load("androidx.compose.runtime.MutableState", false, loader)
+            private val read = mutableState.getMethod("getValue")
+            private val write = mutableState.getMethod("setValue", Any::class.java)
+            val state = previous?.takeIf(mutableState::isInstance) ?: snapshots.getMethod(
+                "mutableStateOf", Any::class.java,
+                HostClassLookup.load("androidx.compose.runtime.SnapshotMutationPolicy", false, loader),
+            ).invoke(null, true, snapshots.getMethod("structuralEqualityPolicy").invoke(null))
+
+            fun subscribe() { read.invoke(state) }
+            fun invalidate() { write.invoke(state, false) }
+        }
+
+        private val views = WeakHashMap<View, ViewState>()
+        private val bindings = WeakHashMap<Any, Binding>()
+        private var compose: ComposeFlag? = null
+
+        init {
+            (saved?.getOrNull(1) as? Array<*>)?.filterIsInstance<Array<*>>()?.forEach { row ->
+                val view = row.getOrNull(0) as? View ?: return@forEach
+                val visibility = row.getOrNull(1) as? Int ?: return@forEach
+                views[view] = ViewState(visibility, row.getOrNull(2) as? Float)
+            }
+            (saved?.getOrNull(2) as? Array<*>)?.filterIsInstance<Array<*>>()?.forEach { row ->
+                val owner = row.getOrNull(0) ?: return@forEach
+                val method = row.getOrNull(1) as? Method ?: return@forEach
+                val args = row.getOrNull(2) as? Array<*> ?: return@forEach
+                remember(owner, method, args.toList())
+            }
+        }
+
+        fun observeCompose(loader: ClassLoader?, previous: Any?) {
+            compose = runCatching { ComposeFlag(loader, previous) }.getOrNull()
+        }
+
+        fun readComposeFlag() { compose?.subscribe() }
+
+        fun remember(owner: Any, method: Method, args: List<Any?>) {
+            bindings[owner] = Binding(method, args)
+        }
+
+        fun hide(view: View) = hide(view, transparent = false)
+
+        fun hide(view: View, transparent: Boolean) {
+            val state = views.getOrPut(view) { ViewState(view.visibility, null) }
+            if (view.visibility != View.GONE) state.visibility = view.visibility
+            if (transparent) {
+                if (state.alpha == null || view.alpha != 0f) state.alpha = view.alpha
+                view.alpha = 0f
+            }
+            view.visibility = View.GONE
+        }
+
+        fun capture(): Array<Any?> = arrayOf(
+            compose?.state,
+            views.map { (view, state) -> arrayOf(view, state.visibility, state.alpha) }.toTypedArray(),
+            bindings.mapNotNull { (owner, call) -> call.arguments()?.let { arrayOf(owner, call.method, it) } }.toTypedArray(),
+        )
+
+        fun restoreNative() {
+            views.toMap().forEach { (view, state) ->
+                if (view.visibility == View.GONE) view.visibility = state.visibility
+                state.alpha?.let { if (view.alpha == 0f) view.alpha = it }
+            }
+            bindings.toMap().forEach { (owner, call) ->
+                runCatching { call.restore(owner) }.onFailure { HookLog.w(TAG, "Roaming binding could not be refreshed", it) }
+            }
+            compose?.invalidate()
+            views.clear()
+            bindings.clear()
+        }
     }
 
     private fun logMobileRoamingIndicatorHidden(binding: String) {
@@ -784,111 +845,6 @@ object SystemUiHooker {
         return (internationalNotificationStyleScope.get() ?: 0) > 0
     }
 
-    private fun hookControlCenterMenuVisibility(classLoader: ClassLoader?) {
-        val popupClasses = listOf(
-            "com.oplus.systemui.qs.widget.MoreButtonPopupWindow",
-            "com.oplus.systemui.plugins.qs.quickentrance.popupwindow.OplusQSMoreButtonPopupWindow"
-        ).mapNotNull { className ->
-            XposedHelpers.findClassIfExists(className, classLoader)
-        }
-        popupClasses.forEach { popupClass ->
-            popupClass.declaredMethods
-                .filter { method ->
-                    method.name == "initList\$1" ||
-                        method.name == "initList" ||
-                        method.name.startsWith("initList")
-                }
-                .forEach { method ->
-                    val key = "qs_more_menu_visibility|${method.declaringClass.name}|${method.name}"
-                    if (!addHookKeyIfAbsent(key)) return@forEach
-                    XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            applyControlCenterMenuVisibility(param.thisObject)
-                        }
-                    })
-                }
-            popupClass.declaredMethods
-                .filter { method -> method.name == "show" || method.name.startsWith("show") }
-                .forEach { method ->
-                    val key = "qs_more_menu_visibility|${method.declaringClass.name}|${method.name}|show|${method.parameterTypes.joinToString { it.name }}"
-                    if (!addHookKeyIfAbsent(key)) return@forEach
-                    XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            applyControlCenterMenuVisibility(param.thisObject)
-                            refreshControlCenterMenuList(param.thisObject)
-                        }
-                    })
-                }
-            val constructorKey = "qs_more_menu_visibility|${popupClass.name}|constructors"
-            if (addHookKeyIfAbsent(constructorKey)) {
-                XposedBridge.hookAllConstructors(popupClass, object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        applyControlCenterMenuVisibility(param.thisObject)
-                        refreshControlCenterMenuList(param.thisObject)
-                    }
-                })
-            }
-            log("SystemUI control center menu visibility hook: ${popupClass.name}")
-        }
-        val controllerClass = XposedHelpers.findClassIfExists(
-            "com.oplus.systemui.plugins.qs.quickentrance.popupwindow.OplusQSMoreButtonPopupWindowController",
-            classLoader
-        )
-        controllerClass?.declaredMethods
-            ?.filter { method -> method.name == "showEdit" || method.name == "showPopupWindow" }
-            ?.forEach { method ->
-                val key = "qs_more_menu_visibility|${method.declaringClass.name}|${method.name}|block"
-                if (!addHookKeyIfAbsent(key)) return@forEach
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (
-                            method.name == "showEdit" &&
-                            LspConfig.isSystemUiHideQsEditEnabledXposed()
-                        ) {
-                            param.result = null
-                        }
-                        if (
-                            method.name == "showPopupWindow" &&
-                            LspConfig.isSystemUiHideQsMoreEnabledXposed()
-                        ) {
-                            param.result = null
-                        }
-                    }
-                })
-            }
-    }
-
-    private fun hookControlCenterQuickEntranceVisibility(classLoader: ClassLoader?) {
-        val componentClass = XposedHelpers.findClassIfExists(
-            "com.oplus.systemui.plugins.qs.quickentrance.OplusQSQuickEntranceComponent",
-            classLoader
-        ) ?: return
-        val constructorKey = "qs_quick_entrance_visibility|${componentClass.name}|constructors"
-        if (addHookKeyIfAbsent(constructorKey)) {
-            XposedBridge.hookAllConstructors(componentClass, object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    applyControlCenterQuickEntranceVisibility(param.thisObject)
-                }
-            })
-        }
-        componentClass.declaredMethods
-            .filter { method ->
-                method.name.startsWith("update") ||
-                    method.name == "onViewAttached" ||
-                    method.name == "refreshItemViewBackground"
-            }
-            .forEach { method ->
-                val key = "qs_quick_entrance_visibility|${method.declaringClass.name}|${method.name}|${method.parameterTypes.joinToString { it.name }}"
-                if (!addHookKeyIfAbsent(key)) return@forEach
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        applyControlCenterQuickEntranceVisibility(param.thisObject)
-                    }
-                })
-            }
-        log("SystemUI control center quick entrance visibility hook: ${componentClass.name}")
-    }
-
     private fun hookForceNativeClipboardOverlay(classLoader: ClassLoader?) {
         val featureOptionClass = XposedHelpers.findClassIfExists(
             "com.oplusos.systemui.common.feature.FeatureOption",
@@ -921,94 +877,6 @@ object SystemUiHooker {
             frame.className == "com.android.systemui.clipboardoverlay.ClipboardListener" &&
                 frame.methodName == "onPrimaryClipChanged"
         }
-    }
-
-    private fun applyControlCenterMenuVisibility(popupWindow: Any?) {
-        if (popupWindow == null) return
-        if (LspConfig.isSystemUiHideQsEditEnabledXposed()) {
-            setFieldViewGone(popupWindow, "editButton")
-        }
-        if (LspConfig.isSystemUiHideQsMoreEnabledXposed()) {
-            setFieldViewGone(popupWindow, "outSwitchView")
-            setFieldViewGone(popupWindow, "usersView")
-        }
-    }
-
-    private fun applyControlCenterQuickEntranceVisibility(component: Any?) {
-        if (component == null) return
-        if (LspConfig.isSystemUiHideQsEditEnabledXposed()) {
-            setFieldViewGone(component, "editBtn")
-            setFieldViewGone(component, "editBtnRedDot")
-        }
-        if (LspConfig.isSystemUiHideQsSettingsEnabledXposed()) {
-            setFieldViewGone(component, "settingsButton")
-            setFieldViewGone(component, "settingsButtonIcon")
-        }
-        if (LspConfig.isSystemUiHideQsMoreEnabledXposed()) {
-            setFieldViewGone(component, "moreBtn")
-            setFieldViewGone(component, "moreBtnIcon")
-            setFieldViewGone(component, "moreBtnRedDot")
-        }
-    }
-
-    private fun refreshControlCenterMenuList(popupWindow: Any?) {
-        if (popupWindow == null) return
-        runCatching {
-            XposedHelpers.callMethod(popupWindow, "initList")
-        }.recoverCatching {
-            XposedHelpers.callMethod(popupWindow, "initList\$1")
-        }
-    }
-
-    private fun hookControlCenterTopCarrier(classLoader: ClassLoader?) {
-        val carrierClass = XposedHelpers.findClassIfExists(
-            "com.oplus.systemui.qs.widget.OplusSecondCarrierText",
-            classLoader
-        ) ?: return
-        val constructorKey = "qs_top_carrier_visibility|${carrierClass.name}|constructors"
-        if (addHookKeyIfAbsent(constructorKey)) {
-            XposedBridge.hookAllConstructors(carrierClass, object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    hideControlCenterTopCarrier(param.thisObject)
-                }
-            })
-        }
-        val refreshMethodNames = setOf(
-            "onAttachedToWindow",
-            "onConfigurationChanged",
-            "onSizeChanged",
-            "onWindowFocusChanged",
-            "setMarqueeAllowedByPanel",
-            "updateTextSize\$1"
-        )
-        carrierClass.declaredMethods
-            .filter { method -> method.name in refreshMethodNames }
-            .forEach { method ->
-                val key = "qs_top_carrier_visibility|${method.declaringClass.name}|${method.name}|${method.parameterTypes.joinToString { it.name }}"
-                if (!addHookKeyIfAbsent(key)) return@forEach
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        hideControlCenterTopCarrier(param.thisObject)
-                    }
-                })
-            }
-        log("SystemUI control center top carrier hook: ${carrierClass.name}")
-    }
-
-    private fun hideControlCenterTopCarrier(target: Any?) {
-        if (!LspConfig.isSystemUiHideQsTopCarrierEnabledXposed()) return
-        (target as? View)?.let { view ->
-            view.visibility = View.GONE
-            view.alpha = 0f
-        }
-    }
-
-    private fun setFieldViewGone(target: Any, fieldName: String) {
-        val view = runCatching {
-            XposedHelpers.getObjectField(target, fieldName) as? View
-        }.getOrNull() ?: return
-        view.visibility = View.GONE
-        view.alpha = 0f
     }
 
     private fun log(message: String) {

@@ -1,6 +1,7 @@
 package com.mi.onextbox.lsp
 
 import android.graphics.Rect
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -19,17 +20,29 @@ internal object PinSwipeInputHooker {
     private val feature = LspConfig.KeyguardFeature.SwipePinInput
     private val hosts = setOf("com.oplus.keyguard.security.view.OplusKeyguardPinView",
         "com.oplus.keyguard.security.view.OplusKeyguardFixedPinView")
-    private class Gesture(val dial: ViewGroup, val keys: List<View>, val x: Float, val y: Float,
+    private class Gesture(val dial: ViewGroup, val keys: List<View>, event: MotionEvent,
         val slop: Int, first: Int) {
         val state = PinSwipeGesture(first)
         val feedback = PinSwipeNativeClick()
+        val x = event.rawX
+        val y = event.rawY
+        private val downTime = event.downTime
+        private val source = event.source
+        private val meta = event.metaState
         var cancelled = false
+
+        fun cancelInitialPress(key: View) {
+            if (cancelled || state.sliding || !key.isAttachedToWindow) return
+            val cancel = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL,
+                key.width / 2f, key.height / 2f, meta).apply { this.source = this@Gesture.source }
+            try { key.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
+        }
     }
     private val gestures = IdentityHashMap<View, Gesture>()
     private var dispatchingNativeTouch = false
     private fun enabled() = LspConfig.isKeyguardFeatureEnabledXposed(feature)
 
-    fun hook(loader: ClassLoader) = SystemUiHookActivation.install(TAG, setOf(feature.key), ::enabled) {
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(TAG, setOf(feature.key), ::enabled) {
         install(loader)
     }
 
@@ -58,18 +71,28 @@ internal object PinSwipeInputHooker {
                         }
                     }
                 })
-            HotReloadLifecycle.register(TAG,
-                capture = { null },
-                detach = {
-                    gestures.forEach { (key, gesture) ->
-                        nativeTouch { gesture.feedback.release(cancelled = true) }
-                        key.parent?.requestDisallowInterceptTouchEvent(false)
-                    }
-                    gestures.clear()
-                },
-                restore = { },
-            )
-        }.onFailure { HookLog.w(TAG, "PIN swipe unavailable; native input retained", it) }
+            HotReloadLifecycle.register(TAG, detach = ::cancelGestures)
+        }.onFailure {
+            ModernHookRegistry.unhook(TAG)
+            ModernHookRegistry.unhookPrefix("$TAG:")
+            cancelGestures()
+            HookLog.w(TAG, "PIN swipe unavailable; native input retained", it)
+        }
+    }
+
+    private fun cancelGestures() {
+        val active = gestures.entries.map { it.key to it.value }
+        gestures.clear()
+        active.forEach { (key, gesture) ->
+            try {
+                nativeTouch {
+                    gesture.feedback.release(cancelled = true)
+                    gesture.cancelInitialPress(key)
+                }
+            } finally {
+                key.parent?.requestDisallowInterceptTouchEvent(false)
+            }
+        }
     }
 
     private fun dialFor(key: View): ViewGroup? {
@@ -120,7 +143,7 @@ internal object PinSwipeInputHooker {
             val dial = dialFor(key) ?: return false
             val keys = keysIn(dial)
             if (keys.size != 10 || keys.any { !available(it) }) return false
-            gestures[key] = Gesture(dial, keys, event.rawX, event.rawY,
+            gestures[key] = Gesture(dial, keys, event,
                 ViewConfiguration.get(key.context).scaledTouchSlop, keys.indexOf(key))
             key.parent?.requestDisallowInterceptTouchEvent(true)
             return false

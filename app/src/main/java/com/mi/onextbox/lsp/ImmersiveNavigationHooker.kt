@@ -12,6 +12,7 @@ import android.view.View
 import com.mi.onextbox.lsp.compat.HookConfigSnapshot
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import io.github.libxposed.api.XposedInterface
+import java.lang.reflect.Executable
 import java.util.WeakHashMap
 
 // Gesture navigation insets, handle dimensions, and system colors.
@@ -34,6 +35,31 @@ internal object ImmersiveNavigationHooker {
     }
     private val dimensionMethods = setOf("getDimension", "getDimensionPixelSize", "getDimensionPixelOffset")
     private val colorMethods = setOf("getColor", "getColorStateList")
+    private val handleClasses = listOf(
+        "com.oplus.systemui.navigationbar.gesture.sidegesture.OplusNavigationHandle",
+        "com.android.systemui.navigationbar.gestural.NavigationHandle",
+    )
+
+    fun hookSystemUi(loader: ClassLoader) {
+        val immersive = LspConfig.KEY_IMMERSIVE_NAVIGATION
+        val dimensions = LspConfig.KEY_NAVIGATION_HANDLE_CUSTOM_LENGTH
+        val autoHide = LspConfig.KEY_NAVIGATION_HANDLE_AUTO_HIDE
+        SystemUiHookActivation.installReversible("navigation:dimensions", setOf(immersive, dimensions),
+            ::dimensionsEnabled, ::isLegacyResourceTarget) { installHooks("dimen") }
+        SystemUiHookActivation.installReversible("navigation:booleans", setOf(immersive),
+            LspConfig::isImmersiveNavigationEnabledXposed, ::isLegacyResourceTarget) { installHooks("bool") }
+        SystemUiHookActivation.installReversible("navigation:colors", setOf(autoHide),
+            LspConfig::isNavigationHandleAutoHideEnabledXposed, ::isLegacyResourceTarget) { installHooks("color") }
+        SystemUiHookActivation.installReversible("navigation:opacity", setOf(dimensions),
+            LspConfig::isNavigationHandleCustomLengthEnabledXposed,
+            legacyTarget = { it.name == "onDraw" && it.declaringClass.name in handleClasses }) {
+            installOpacityHooks(loader)
+        }
+    }
+
+    fun isLegacyResourceTarget(target: Executable) =
+        target.declaringClass == TypedArray::class.java && target.name == "getLayoutDimension" &&
+            target.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType, String::class.java))
 
     fun hook(classLoader: ClassLoader? = null) {
         if (!LspConfig.isImmersiveNavigationEnabledXposed() &&
@@ -48,10 +74,7 @@ internal object ImmersiveNavigationHooker {
     }
 
     private fun installOpacityHooks(classLoader: ClassLoader) {
-        for (className in listOf(
-            "com.oplus.systemui.navigationbar.gesture.sidegesture.OplusNavigationHandle",
-            "com.android.systemui.navigationbar.gestural.NavigationHandle",
-        )) {
+        for (className in handleClasses) {
             runCatching {
                 val handleClass = HostClassLookup.load(className, false, classLoader)
                 val paintField = handleClass.getDeclaredField("mPaint").apply { isAccessible = true }
@@ -82,7 +105,7 @@ internal object ImmersiveNavigationHooker {
         }
     }
 
-    private fun installHooks() {
+    private fun installHooks(only: String? = null) {
         Resources::class.java.declaredMethods.filter { method ->
             method.parameterTypes.firstOrNull() == Int::class.javaPrimitiveType && when {
                 method.name in colorMethods -> method.parameterTypes.size == 1 ||
@@ -95,6 +118,7 @@ internal object ImmersiveNavigationHooker {
                 "getBoolean" -> "bool"
                 else -> "dimen"
             }
+            if (only != null && type != only) return@forEach
             ModernHookRegistry.installFast(
                 key = "immersive-navigation:resources:${method.toGenericString()}",
                 executable = method,
@@ -115,6 +139,7 @@ internal object ImmersiveNavigationHooker {
                 (method.name in colorMethods || method.parameterTypes.size == 2)
         }.forEach { method ->
             val type = if (method.name in colorMethods) "color" else "dimen"
+            if (only != null && type != only) return@forEach
             ModernHookRegistry.installFast(
                 key = "immersive-navigation:typed-array:${method.toGenericString()}",
                 executable = method,
@@ -134,8 +159,11 @@ internal object ImmersiveNavigationHooker {
     private fun needsLookup(type: String): Boolean = when (type) {
         "color" -> LspConfig.isNavigationHandleAutoHideEnabledXposed()
         "bool" -> LspConfig.isImmersiveNavigationEnabledXposed()
-        else -> true
+        else -> dimensionsEnabled()
     }
+
+    private fun dimensionsEnabled() = LspConfig.isImmersiveNavigationEnabledXposed() ||
+        LspConfig.isNavigationHandleCustomLengthEnabledXposed()
 
     private fun replacement(type: String, method: String, resources: Resources, id: Int): Any? {
         val name = resourceName(resources, id) ?: return null

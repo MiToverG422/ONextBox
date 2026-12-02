@@ -1,9 +1,12 @@
 package com.mi.onextbox.lsp
 
 import android.view.MotionEvent
+import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernReflect
 import io.github.libxposed.api.XposedInterface
+import java.lang.reflect.Executable
+import java.lang.reflect.Method
 
 /** API 102-native AOD hooks kept outside the main SystemUI feature dispatcher. */
 internal object SystemUiAodHooker {
@@ -14,6 +17,13 @@ internal object SystemUiAodHooker {
     private const val BRIGHTNESS_MIN = 0
     private const val BRIGHTNESS_MAX = 255
     private const val DOZE_SENSOR_SINGLE_TAP = 9
+    private const val DOZE_SERVICE = "com.oplus.systemui.aod.OplusDozeServiceExImpl"
+    private const val DISPLAY_UTIL = "com.oplus.systemui.aod.display.BaseDisplayUtil"
+    private const val SMOOTH_CONTROLLER = "com.oplus.systemui.aod.display.SmoothTransitionController"
+    private const val DOUBLE_CLICK_SLEEP = "com.oplus.systemui.keyguard.gesture.OplusDoubleClickSleep"
+    private const val POWER_INTERACTOR = "com.android.systemui.power.domain.interactor.PowerInteractor"
+    private const val DOZE_TRIGGERS = "com.android.systemui.doze.DozeTriggers"
+    private const val PANORAMIC_OWNER = "aod:panoramic-support"
 
     private val brightnessArgs = ThreadLocal.withInitial<Array<Any?>> { arrayOfNulls(2) }
     private val singleClickCallbackClassNames = listOf(
@@ -26,11 +36,31 @@ internal object SystemUiAodHooker {
         "com.oplus.systemui.aod.display.OplusWakeUpController\$AodSingleClickWakeUpCallback",
     )
 
-    fun hook(classLoader: ClassLoader?, packageName: String): Int {
-        var installed = 0
+    fun hook(classLoader: ClassLoader?, packageName: String) {
+        SystemUiHookActivation.installReversible(
+            "aod:brightness", setOf("aod_enhance_enabled"), LspConfig::isAodEnhanceEnabledXposed,
+            legacyTarget = ::legacyBrightnessTarget,
+        ) {
+            report(packageName, "brightness", installBrightness(classLoader))
+        }
+        SystemUiHookActivation.installReversible(
+            PANORAMIC_OWNER, setOf("aod_panoramic_support", "aod_settings_switch"),
+            LspConfig::isAodAllDayUnlockEnabledXposed, legacyTarget = ::legacyPanoramicTarget,
+        ) {
+            report(packageName, "panoramic", installPanoramicSupport(classLoader))
+        }
+        SystemUiHookActivation.installReversible(
+            "aod:single-tap", setOf("aod_single_click_block"), LspConfig::isAodSingleClickBlockEnabledXposed,
+            legacyTarget = ::legacySingleTapTarget,
+        ) {
+            report(packageName, "single-tap", installSingleTapBlock(classLoader))
+        }
+    }
 
+    private fun installBrightness(classLoader: ClassLoader?): Int {
+        var installed = 0
         val dozeServiceClass = ModernReflect.findClassIfExists(
-            "com.oplus.systemui.aod.OplusDozeServiceExImpl",
+            DOZE_SERVICE,
             classLoader,
         )
         val dozeServiceMethods = dozeServiceClass
@@ -43,9 +73,10 @@ internal object SystemUiAodHooker {
             .orEmpty()
         dozeServiceMethods.forEach { method ->
             val key = "aod:init:${method.declaringClass.name}#${method.name}"
-            ModernHookRegistry.installFast(
+            ModernHookRegistry.installFastMigrating(
                 key,
                 method,
+                0,
                 XposedInterface.Hooker { chain ->
                     val originalResult = chain.proceed()
                     if (!LspConfig.isAodEnhanceEnabledXposed()) {
@@ -71,7 +102,7 @@ internal object SystemUiAodHooker {
         }
 
         val displayUtilClass = ModernReflect.findClassIfExists(
-            "com.oplus.systemui.aod.display.BaseDisplayUtil",
+            DISPLAY_UTIL,
             classLoader,
         )
         val runningMethods = displayUtilClass
@@ -85,9 +116,10 @@ internal object SystemUiAodHooker {
             .orEmpty()
         runningMethods.forEach { method ->
             val key = "aod:running:${method.declaringClass.name}#${method.name}"
-            ModernHookRegistry.installFast(
+            ModernHookRegistry.installFastMigrating(
                 key,
                 method,
+                0,
                 XposedInterface.Hooker { chain ->
                     if (!LspConfig.isAodEnhanceEnabledXposed()) {
                         chain.proceed()
@@ -122,14 +154,26 @@ internal object SystemUiAodHooker {
             installed++
         }
 
-        val smoothController = ModernReflect.findClassIfExists(
-            "com.oplus.systemui.aod.display.SmoothTransitionController", classLoader,
+        return installed
+    }
+
+    private fun installPanoramicSupport(classLoader: ClassLoader?): Int {
+        var installed = 0
+        val smoothController = ModernReflect.findClassIfExists(SMOOTH_CONTROLLER, classLoader) ?: return 0
+        val allDaySupport = AodAllDaySupport(smoothController) { message -> HookLog.i(TAG, message) }
+        HotReloadLifecycle.register(PANORAMIC_OWNER,
+            capture = allDaySupport::capture,
+            detach = allDaySupport::restoreStock,
+            restore = { saved ->
+                if (LspConfig.isAodAllDayUnlockEnabledXposed()) {
+                    (saved as? Array<*>)?.forEach {
+                        if (smoothController.isInstance(it)) allDaySupport.apply(it, enabled = true)
+                    }
+                }
+            },
         )
-        val allDaySupport = smoothController?.let { type ->
-            AodAllDaySupport(type) { message -> HookLog.i(TAG, message) }
-        }
         val smoothControllerCompanion = ModernReflect.findClassIfExists(
-            "com.oplus.systemui.aod.display.SmoothTransitionController\$Companion",
+            "$SMOOTH_CONTROLLER\$Companion",
             classLoader,
         )
         val panoramicMethods = smoothControllerCompanion
@@ -138,12 +182,13 @@ internal object SystemUiAodHooker {
             .orEmpty()
         panoramicMethods.forEach { method ->
             val key = "aod:panoramic:${method.declaringClass.name}#${method.name}"
-            ModernHookRegistry.installFast(
+            ModernHookRegistry.installFastMigrating(
                 key,
                 method,
+                0,
                 XposedInterface.Hooker { chain ->
                     val instance = chain.proceed()
-                    allDaySupport?.apply(instance, LspConfig.isAodAllDayUnlockEnabledXposed())
+                    allDaySupport.apply(instance, LspConfig.isAodAllDayUnlockEnabledXposed())
                     instance
                 },
             )
@@ -152,17 +197,19 @@ internal object SystemUiAodHooker {
 
         // getInstance precedes native initialization. Reapply after the native panel
         // capability calculation, and on subsequent lookups if the system resets it.
-        val panoramicInitMethods = smoothController?.declaredMethods.orEmpty().filter {
+        val panoramicInitMethods = smoothController.declaredMethods.filter {
             it.name == "initSmoothTransitionState" && it.parameterTypes.isEmpty() &&
                 it.returnType == java.lang.Void.TYPE
         }
         panoramicInitMethods.forEach { method ->
             runCatching {
-                ModernHookRegistry.installFast(
-                    "aod:panoramic-init:${method.declaringClass.name}#${method.name}", method,
+                ModernHookRegistry.installFastMigrating(
+                    "aod:panoramic-init:${method.declaringClass.name}#${method.name}", method, 0,
                     XposedInterface.Hooker { chain ->
+                        // Give each native capability recomputation the original inputs.
+                        allDaySupport.restoreStock(chain.thisObject)
                         val result = chain.proceed()
-                        allDaySupport?.apply(chain.thisObject, LspConfig.isAodAllDayUnlockEnabledXposed())
+                        allDaySupport.apply(chain.thisObject, LspConfig.isAodAllDayUnlockEnabledXposed())
                         result
                     },
                 )
@@ -173,10 +220,14 @@ internal object SystemUiAodHooker {
             HookLog.i(TAG, "AOD all-day initialization hook not matched; using controller lookup fallback")
         }
 
+        return installed
+    }
+
+    private fun installSingleTapBlock(classLoader: ClassLoader?): Int {
+        var installed = 0
         val singleClickCallbackClasses = singleClickCallbackClassNames.mapNotNull { className ->
             ModernReflect.findClassIfExists(className, classLoader)
         }
-        var singleClickMethods = 0
         singleClickCallbackClasses.forEach { callbackClass ->
             callbackClass.declaredMethods
                 .filter { method ->
@@ -187,9 +238,10 @@ internal object SystemUiAodHooker {
                 }
                 .forEach { method ->
                     val key = "aod:single-click-action:${method.declaringClass.name}#${method.name}"
-                    ModernHookRegistry.installFast(
+                    ModernHookRegistry.installFastMigrating(
                         key,
                         method,
+                        0,
                         XposedInterface.Hooker { chain ->
                             // Gesture 16 must remain supported: the native dispatcher combines
                             // two single-tap events into gesture 1 before dispatching double-tap.
@@ -198,7 +250,6 @@ internal object SystemUiAodHooker {
                         },
                     )
                     installed++
-                    singleClickMethods++
                 }
         }
 
@@ -213,9 +264,10 @@ internal object SystemUiAodHooker {
         }.distinct()
         doubleTapCompatibilityMethods.forEach { method ->
             val key = "aod:double-tap-compat:${method.declaringClass.name}#${method.name}"
-            ModernHookRegistry.installFast(
+            ModernHookRegistry.installFastMigrating(
                 key,
                 method,
+                0,
                 XposedInterface.Hooker { chain ->
                     if (
                         LspConfig.isAodSingleClickBlockEnabledXposed() &&
@@ -226,21 +278,39 @@ internal object SystemUiAodHooker {
             installed++
         }
 
-        val transitionMethods = hookSingleTapWakePaths(classLoader)
-        installed += transitionMethods
-        HookLog.i(
-            TAG,
-            if (installed > 0) {
-                "SystemUI AOD API102 hooks installed in $packageName: " +
-                    "init=${dozeServiceMethods.size}, running=${runningMethods.size}, " +
-                    "panoramic=${panoramicMethods.size}, panoramicInit=${panoramicInitMethods.size}, singleClick=$singleClickMethods, " +
-                    "doubleTapCompat=${doubleTapCompatibilityMethods.size}, transitionTap=$transitionMethods"
-            } else {
-                "SystemUI AOD hooks not matched in $packageName"
-            },
-        )
-        return installed
+        return installed + hookSingleTapWakePaths(classLoader)
     }
+
+    private fun report(packageName: String, group: String, count: Int) {
+        HookLog.i(TAG, "SystemUI AOD $group: $count compatible hooks in $packageName")
+    }
+
+    private fun legacyBrightnessTarget(target: Executable): Boolean =
+        target is Method && (
+            target.matches(DOZE_SERVICE, "setBrightnessBeforeDozing", Integer.TYPE) ||
+            target.matches(DISPLAY_UTIL, "setDozeScreenBrightness", target.returnType, java.lang.Float.TYPE, Integer.TYPE)
+        )
+
+    private fun legacyPanoramicTarget(target: Executable): Boolean =
+        target is Method && (
+            target.declaringClass.name == "$SMOOTH_CONTROLLER\$Companion" &&
+                target.name == "getInstance" && target.returnType.name == SMOOTH_CONTROLLER ||
+            target.matches(SMOOTH_CONTROLLER, "initSmoothTransitionState", Void.TYPE)
+        )
+
+    private fun legacySingleTapTarget(target: Executable): Boolean =
+        target is Method && (
+            target.declaringClass.name in singleClickCallbackClassNames && target.name == "onClick" &&
+                target.returnType == Void.TYPE && target.parameterTypes.singleOrNull()?.name == BLACK_SCREEN_GESTURE_EVENT ||
+            // The compatibility method can be inherited from the stock gesture callback base.
+            target.name == "isDoubleTapCompatible" && target.parameterCount == 0 && target.returnType == java.lang.Boolean.TYPE ||
+            target.matches("$DOUBLE_CLICK_SLEEP\$OnDoubleClickListener", "onSingleTapConfirmed", java.lang.Boolean.TYPE, MotionEvent::class.java) ||
+            target.matches(POWER_INTERACTOR, "wakeUpIfDozing", Void.TYPE, String::class.java, Integer.TYPE) ||
+            target.matches(DOZE_TRIGGERS, "gentleWakeUp", Void.TYPE, Integer.TYPE)
+        )
+
+    private fun Method.matches(owner: String, name: String, result: Class<*>, vararg arguments: Class<*>): Boolean =
+        declaringClass.name == owner && this.name == name && returnType == result && parameterTypes.contentEquals(arguments)
 
     private fun hookSingleTapWakePaths(loader: ClassLoader?): Int {
         var count = 0
@@ -249,12 +319,12 @@ internal object SystemUiAodHooker {
             val method = type.declaredMethods.firstOrNull {
                 it.name == name && it.returnType == result && it.parameterTypes.contentEquals(args)
             } ?: return
-            runCatching { ModernHookRegistry.installFast("aod:tap:$owner#$name", method, hook) }
+            runCatching { ModernHookRegistry.installFastMigrating("aod:tap:$owner#$name", method, 0, hook) }
                 .onSuccess { count++ }
                 .onFailure { HookLog.w(TAG, "Cannot hook $owner#$name", it) }
         }
 
-        val gesture = "com.oplus.systemui.keyguard.gesture.OplusDoubleClickSleep"
+        val gesture = DOUBLE_CLICK_SLEEP
         val noninteractive = ModernReflect.findClassIfExists(gesture, loader)?.declaredMethods?.firstOrNull {
             it.name == "isNoninteractive" && it.parameterCount == 0 && it.returnType == Boolean::class.javaPrimitiveType &&
                 java.lang.reflect.Modifier.isStatic(it.modifiers)
@@ -268,12 +338,12 @@ internal object SystemUiAodHooker {
                 ) true else chain.proceed()
             }
         }
-        install("com.android.systemui.power.domain.interactor.PowerInteractor", "wakeUpIfDozing", Void.TYPE,
+        install(POWER_INTERACTOR, "wakeUpIfDozing", Void.TYPE,
             String::class.java, Integer.TYPE) { chain ->
             if (chain.getArg(0) == "PULSING_SINGLE_TAP" && LspConfig.isAodSingleClickBlockEnabledXposed()) null
             else chain.proceed()
         }
-        install("com.android.systemui.doze.DozeTriggers", "gentleWakeUp", Void.TYPE, Integer.TYPE) { chain ->
+        install(DOZE_TRIGGERS, "gentleWakeUp", Void.TYPE, Integer.TYPE) { chain ->
             if (chain.getArg(0) == DOZE_SENSOR_SINGLE_TAP && LspConfig.isAodSingleClickBlockEnabledXposed()) null
             else chain.proceed()
         }

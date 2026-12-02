@@ -8,13 +8,19 @@ import io.github.libxposed.api.XposedInterface
 /** Follow the OEM connection state without changing Bluetooth or quick-settings behavior. */
 internal object DisconnectedBluetoothIconHooker {
     private const val TAG = "ONextBox-BluetoothIcon"
+    private const val POLICY = "com.oplus.systemui.statusbar.phone.OplusPhoneStatusBarPolicyExImpl"
+    private const val KEY = "systemui_hide_disconnected_bluetooth"
 
-    fun hook(loader: ClassLoader) {
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
+        TAG, setOf(KEY), LspConfig::isHideDisconnectedBluetoothEnabledXposed,
+        legacyTarget = { it.declaringClass.name == POLICY && it.parameterCount == 0 &&
+            (it.name == "updateBluetooth" || it.name.startsWith("updateBluetooth\$")) },
+    ) { install(loader) }
+
+    private fun install(loader: ClassLoader) {
         val key = "$TAG@${System.identityHashCode(loader)}:"
         runCatching {
-            val policy = ModernReflect.findClass(
-                "com.oplus.systemui.statusbar.phone.OplusPhoneStatusBarPolicyExImpl", loader,
-            )
+            val policy = ModernReflect.findClass(POLICY, loader)
             val updates = policy.declaredMethods.filter {
                 (it.name == "updateBluetooth" || it.name.startsWith("updateBluetooth\$")) &&
                     it.parameterCount == 0 && it.returnType == Void.TYPE
@@ -32,7 +38,7 @@ internal object DisconnectedBluetoothIconHooker {
 
             // Let the OEM recompute connection, battery, transfer, and accessibility state first.
             updates.forEach { update ->
-                ModernHookRegistry.installFast("$key${update.name}", update, XposedInterface.Hooker { chain ->
+                ModernHookRegistry.installFastMigrating("$key${update.name}", update, 0, XposedInterface.Hooker { chain ->
                     val result = chain.proceed()
                     if (!LspConfig.isHideDisconnectedBluetoothEnabledXposed()) return@Hooker result
                     val owner = chain.thisObject ?: return@Hooker result
@@ -57,8 +63,7 @@ internal object DisconnectedBluetoothIconHooker {
             }
             HookLog.i(TAG, "Disconnected Bluetooth icon hook installed")
         }.onFailure {
-            ModernHookRegistry.unhookPrefix(key)
             HookLog.w(TAG, "Bluetooth icon hooks unavailable; stock behavior retained", it)
-        }
+        }.getOrThrow()
     }
 }

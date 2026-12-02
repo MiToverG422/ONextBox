@@ -151,7 +151,7 @@ internal class FullScreenBannerCorners(val type: Class<*>) {
         val loader = type.classLoader
         val controller = Reflect.findClassIfExists("$pkg.FullScreenBannerAnimatorController", loader)
         controller?.declaredMethods?.filter { it.name == "createAnimatorState" && it.parameterCount == 0 && !it.isBridge }?.forEach { method ->
-            ModernHookRegistry.installCompat("appearance:fullscreen-banner-start:${method.toGenericString()}", method, object : ModernMethodHook() {
+            ModernHookRegistry.installCompatMigrating("appearance:fullscreen-banner-start:${method.toGenericString()}", method, 0, object : ModernMethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (banners.isEmpty() || param.throwable != null) return
                     val owner = param.thisObject ?: return
@@ -166,7 +166,7 @@ internal class FullScreenBannerCorners(val type: Class<*>) {
         }
         val runnable = Reflect.findClassIfExists("${pkg.substringBeforeLast('.')}.FullScreenBannerHelper\$2", loader)
         runnable?.declaredMethods?.firstOrNull { it.name == "run" && it.parameterCount == 0 }?.let { method ->
-            ModernHookRegistry.installCompat("appearance:fullscreen-banner-background-start", method, object : ModernMethodHook() {
+            ModernHookRegistry.installCompatMigrating("appearance:fullscreen-banner-background-start", method, 0, object : ModernMethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (banners.isEmpty() || param.throwable != null) return
                     val task = param.thisObject ?: return

@@ -30,7 +30,7 @@ internal object SideVolumePercentageHooker {
 
     fun hookColorOs16(loader: ClassLoader) = hook(loader, inheritedDraw = true)
 
-    private fun hook(loader: ClassLoader, inheritedDraw: Boolean) = SystemUiHookActivation.install(
+    private fun hook(loader: ClassLoader, inheritedDraw: Boolean) = SystemUiHookActivation.installReversible(
         "$VIEWS:views", setOf(SideVolumePercentageSettings.ENABLED), SideVolumePercentageSettings::enabledXposed,
     ) { late ->
         val name = if (inheritedDraw) "ColorOs16SystemUI.volume-percentage" else "SideVolumePercentageHooker.hook"
@@ -48,6 +48,10 @@ internal object SideVolumePercentageHooker {
             configurationToken = { SideVolumePercentageSettings.configurationTokenXposed() },
             settingsKeys = SideVolumePercentageSettings.keys,
         ) { it.invalidate(); true }
+        HotReloadLifecycle.register("$VIEWS:paint", detach = {
+            val views = synchronized(drawings) { drawings.keys.toList().also { drawings.clear() } }
+            views.forEach(View::invalidate)
+        })
         type.declaredConstructors.forEach { constructor ->
             ModernHookRegistry.installCompat("$TAG:observe:${constructor.toGenericString()}", constructor,
                 object : ModernMethodHook() {

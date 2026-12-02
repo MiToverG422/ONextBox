@@ -17,12 +17,12 @@ internal object ClockPeriodHooker {
     internal const val STAT_CLOCK = "com.oplus.systemui.statusbar.widget.StatClock"
     internal const val QS_CLOCK = "com.oplus.systemui.qs.widget.OplusQSClock"
     private const val PREFIX = "clock-period:"
-    private const val VIEWS = PREFIX + "views"
+    internal const val VIEWS = PREFIX + "views"
     private val hosts = WeakHashMap<TextView, ClockPeriodFormatter>()
     private val main = Handler(Looper.getMainLooper())
     private var restoring = false
 
-    fun hook(loader: ClassLoader) = SystemUiHookActivation.install(
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
         VIEWS, setOf(ClockPeriodSettings.ENABLED), ClockPeriodSettings::enabledXposed,
     ) { install(loader) }
 
@@ -39,7 +39,7 @@ internal object ClockPeriodHooker {
             val format = type.getDeclaredField("mClockFormat").apply { isAccessible = true }
             val update = type.getDeclaredMethod("updateClock").apply { isAccessible = true }
             fun refresh(view: TextView) { runCatching { update.invoke(view) } }
-            ModernHookRegistry.installCompat(PREFIX + "format", smallTime, object : ModernMethodHook() {
+            ModernHookRegistry.installCompatMigrating(PREFIX + "format", smallTime, 0, object : ModernMethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (param.throwable != null || restoring || HotReloadLifecycle.isRetiring || !active(param.thisObject)) return
                     val view = param.thisObject as TextView
@@ -53,7 +53,7 @@ internal object ClockPeriodHooker {
                     }.onFailure { HookLog.w("ONextBox-ClockPeriod", "Native clock retained after formatting failure", it) }
                 }
             })
-            ModernHookRegistry.installCompat(PREFIX + "accessibility", update, object : ModernMethodHook() {
+            ModernHookRegistry.installCompatMigrating(PREFIX + "accessibility", update, 0, object : ModernMethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (param.throwable == null && !restoring && !HotReloadLifecycle.isRetiring && active(param.thisObject)) {
                         (param.thisObject as TextView).let { it.contentDescription = it.text.toString() }
@@ -82,8 +82,7 @@ internal object ClockPeriodHooker {
             HotReloadLifecycle.afterCommit(::scheduleRefresh)
             HookLog.i("ONextBox-ClockPeriod", "Native clock day-period formatting installed")
         }.onFailure {
-            ModernHookRegistry.unhookPrefix(PREFIX)
             HookLog.w("ONextBox-ClockPeriod", "Clock format interface unavailable; native clock retained", it)
-        }
+        }.getOrThrow()
     }
 }

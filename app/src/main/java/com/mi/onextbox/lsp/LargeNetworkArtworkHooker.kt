@@ -14,6 +14,7 @@ import com.mi.onextbox.R
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
@@ -151,7 +152,7 @@ internal object LargeNetworkArtworkHooker {
         val binding = HostClassLookup.load("com.oplus.systemui.statusbar.pipeline.mobile.ui.view.OplusStatusBarMobileViewBinder\$Os17Binding", false, loader)
         val field = binding.getDeclaredField("mobileTypeText").apply { isAccessible = true }
         val bind = binding.declaredMethods.single { it.name == "bindNetworkTypeText" && it.parameterCount == 1 }
-        ModernHookRegistry.installFast("large-network-artwork:view", bind, XposedInterface.Hooker { chain ->
+        installRenderer("large-network-artwork:view", bind, sharesFiveGa = true, XposedInterface.Hooker { chain ->
             val result = chain.proceed()
             if (LargeNetworkTypeSettings.usesArtworkXposed()) runCatching {
                 val name = modelLabel(chain.getArg(0)) ?: return@runCatching
@@ -178,6 +179,17 @@ internal object LargeNetworkArtworkHooker {
             }.onFailure(::failure)
             result
         })
+    }
+
+    private fun installRenderer(key: String, method: Method, sharesFiveGa: Boolean, hooker: XposedInterface.Hooker) {
+        if (sharesFiveGa) {
+            // The old 5G-A adapter registered first. Validate the model before artwork can render
+            // or short-circuit it, including when 5G-A is enabled after artwork is installed.
+            val previousSlot = if (NativeFiveGaUiHooker.replacingLegacyUi()) 1 else 0
+            ModernHookRegistry.installOrderedFast(key, method, previousSlot, XposedInterface.PRIORITY_DEFAULT - 1, hooker)
+        } else {
+            ModernHookRegistry.installFast(key, method, hooker)
+        }
     }
 
     private class ArtworkSpan(private val icon: Drawable, private val sidePadding: Int) : ReplacementSpan() {
@@ -227,7 +239,7 @@ internal object LargeNetworkArtworkHooker {
         // Cache only immutable raster artwork, never views/activities or tinted shared drawables.
         val bitmaps = android.util.LruCache<String, Any>(24)
         val entered = AtomicBoolean()
-        ModernHookRegistry.installFast("large-network-artwork:compose:$ownerName", method, XposedInterface.Hooker { chain ->
+        installRenderer("large-network-artwork:compose:$ownerName", method, sharesFiveGa = !tigo, XposedInterface.Hooker { chain ->
             // A child restart scope may run with the previous text model after the
             // stacked (dual-SIM) parent has switched to the single-SIM View layout.
             // Keep the native empty composition so its previous nodes are removed.

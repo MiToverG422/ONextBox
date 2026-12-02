@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /** Scoped clock hooks: do not alter global power-save, user, or screen lifecycle behavior. */
 internal object PermanentClockSecondsHooker {
     private const val TAG = "ONextBox-ClockSeconds"
+    internal const val ENABLED = "systemui_permanent_clock_seconds"
     private const val CLOCK = "com.oplus.systemui.statusbar.clock"
     private const val SETTINGS = "com.oplus.settings.feature.notification.controller"
     private val pendingToggles = AtomicInteger()
@@ -19,6 +20,16 @@ internal object PermanentClockSecondsHooker {
     fun hookSystemUi(loader: ClassLoader) {
         ClockSecondsLockHooker.hook(loader)
         HotReloadLifecycle.register("clock-seconds:pending-toggle", canReload = { pendingToggles.get() == 0 })
+        SystemUiHookActivation.installReversible(
+            "clock-seconds:permanent", setOf(ENABLED), ::enabled,
+            legacyTarget = {
+                it.declaringClass.name == "$CLOCK.data.ClockSecondsRepository" && it.name == "getDeadline" &&
+                    it.parameterTypes.contentEquals(arrayOf(Integer.TYPE))
+            },
+        ) { installSystemUi(loader) }
+    }
+
+    private fun installSystemUi(loader: ClassLoader) {
         val key = "$TAG:SystemUI@${System.identityHashCode(loader)}:"
         runCatching {
             // Resolve all critical contracts before installing any clock-state hooks.
@@ -47,27 +58,27 @@ internal object PermanentClockSecondsHooker {
             val tip = Reflect.findClass("$CLOCK.ClockSecondsTipHelper", loader)
                 .getDeclaredMethod("maybeShowFirstTimeDialog", String::class.java)
 
-            ModernHookRegistry.installFast("${key}deadline", getDeadline, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("${key}deadline", getDeadline, 0, XposedInterface.Hooker { chain ->
                 val original = chain.proceed() as Long
                 PermanentClockSecondsRules.effectiveDeadline(enabled(), original)
             })
-            ModernHookRegistry.installFast("${key}schedule", schedule, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("${key}schedule", schedule, 0, XposedInterface.Hooker { chain ->
                 if (!enabled()) return@Hooker chain.proceed()
                 cancel.invoke(chain.thisObject)
                 null
             })
-            ModernHookRegistry.installFast("${key}mode", modeChanged, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("${key}mode", modeChanged, 0, XposedInterface.Hooker { chain ->
                 if (!enabled()) return@Hooker chain.proceed()
                 // The settings-observer Flow reads the persisted deadline directly, not getDeadline.
                 // Normalize that path too, including a user switch or SystemUI restart after expiry.
                 chain.proceed(arrayOf(chain.getArg(0), chain.getArg(1), 0L))
             })
-            ModernHookRegistry.installFast("${key}expiry", expiry, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("${key}expiry", expiry, 0, XposedInterface.Hooker { chain ->
                 if (!enabled()) return@Hooker chain.proceed()
                 cancel.invoke(chain.getArg(0))
                 null
             })
-            ModernHookRegistry.installFast("${key}show", combine, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("${key}show", combine, 0, XposedInterface.Hooker { chain ->
                 val original = chain.proceed()
                 if (!enabled() || original !is Boolean) return@Hooker original
                 runCatching {
@@ -78,7 +89,7 @@ internal object PermanentClockSecondsHooker {
                     original
                 }
             })
-            ModernHookRegistry.installFast("${key}longPress", longPress, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("${key}longPress", longPress, 0, XposedInterface.Hooker { chain ->
                 if (ClockPeriodSettings.secondsLockedXposed()) return@Hooker null
                 if (!enabled()) return@Hooker chain.proceed()
                 val target = chain.thisObject ?: return@Hooker chain.proceed()
@@ -101,20 +112,19 @@ internal object PermanentClockSecondsHooker {
                 }
                 null
             })
-            ModernHookRegistry.installFast("${key}fluidCloud", hideSeconds, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("${key}fluidCloud", hideSeconds, 0, XposedInterface.Hooker { chain ->
                 val requested = chain.getArg(0) as Boolean
                 val replacement = PermanentClockSecondsRules.hideSeconds(enabled(), requested)
                 if (replacement == requested) chain.proceed() else chain.proceed(arrayOf(replacement))
             })
-            ModernHookRegistry.installFast("${key}tip", tip, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("${key}tip", tip, 0, XposedInterface.Hooker { chain ->
                 // The stock first-use dialog explicitly promises a five-minute timeout.
                 if (enabled()) null else chain.proceed()
             })
             HookLog.i(TAG, "Permanent seconds, native toggle, and Fluid Cloud hooks installed")
         }.onFailure {
-            ModernHookRegistry.unhookPrefix(key)
             HookLog.w(TAG, "Permanent clock hooks unavailable; stock clock retained", it)
-        }
+        }.getOrThrow()
     }
 
     fun hookSettings(loader: ClassLoader) {

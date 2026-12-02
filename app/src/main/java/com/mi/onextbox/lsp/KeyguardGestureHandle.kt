@@ -3,98 +3,113 @@ package com.mi.onextbox.lsp
 import android.app.WallpaperColors
 import android.app.WallpaperManager
 import android.content.Context
-import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.os.Handler
-import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.widget.FrameLayout
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
+import io.github.libxposed.api.XposedInterface
 import java.lang.ref.WeakReference
+import java.lang.reflect.Method
 import kotlin.math.roundToInt
 
 internal object KeyguardGestureHandle {
     private const val OWNER = "keyguard-gesture-handle"
+    private const val HOST = "com.oplus.systemui.keyguard.ui.view.OplusKeyguardBottomAreaView"
+    private const val CONTROLLER = "com.android.systemui.statusbar.StatusBarStateControllerImpl"
+    private const val NAVIGATION = "com.android.systemui.navigationbar.views.NavigationBar"
     private val feature = LspConfig.KeyguardFeature.GestureHandle
-    private val main = Handler(Looper.getMainLooper())
     private var area = WeakReference<FrameLayout>(null)
     private var handle = WeakReference<Handle>(null)
     private var status = WeakReference<Any>(null)
     private var navigationHidden: Boolean? = null
-    private var prefs: SharedPreferences? = null
-    private val refresh = Runnable {
+    private fun enabled() = LspConfig.isKeyguardFeatureEnabledXposed(feature)
+
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
+        OWNER, setOf(feature.key), ::enabled,
+        legacyTarget = { target ->
+            target is Method && when (target.declaringClass.name) {
+                HOST -> target.name == "onAttachedToWindow" && target.parameterCount == 0
+                CONTROLLER -> target.name == "setIsDozing" && isStateTarget(target)
+                NAVIGATION -> target.name == "setWindowState" && target.parameterCount == 3
+                else -> false
+            }
+        },
+    ) {
+        install(loader)
+    }
+
+    private fun isStateTarget(method: Method) =
+        (method.name == "setState" && method.parameterCount == 2) ||
+            (method.name == "setIsDozing" && method.parameterCount == 1)
+
+    private fun install(loader: ClassLoader) {
+        val host = Reflect.findClassIfExists(HOST, loader) ?: return
+        val controller = Reflect.findClassIfExists(CONTROLLER, loader) ?: return
+        val nav = Reflect.findClassIfExists(NAVIGATION, loader)
+        fun after(method: Method, action: (XposedInterface.Chain) -> Unit) {
+            // Appearance and the lockscreen handle migrate their independent setState
+            // after-actions as a pair when both old slots are present.
+            ModernHookRegistry.installFastMigrating("$OWNER:${method.name}", method, 0) { chain ->
+                val result = chain.proceed()
+                if (enabled()) action(chain)
+                result
+            }
+        }
+        after(host.getDeclaredMethod("onAttachedToWindow")) { chain ->
+            val view = chain.thisObject as FrameLayout
+            if (view.display?.displayId == android.view.Display.DEFAULT_DISPLAY) {
+                area = WeakReference(view)
+                refresh()
+            }
+        }
+        controller.declaredMethods.filter(::isStateTarget).forEach { method ->
+            after(method) { chain ->
+                val owner = chain.thisObject ?: return@after
+                status = WeakReference(owner)
+                refresh()
+            }
+        }
+        nav?.declaredMethods?.firstOrNull { it.name == "setWindowState" && it.parameterCount == 3 }?.let { method ->
+            after(method) { chain ->
+                if (chain.getArg(0) == android.view.Display.DEFAULT_DISPLAY && chain.getArg(1) == 2) {
+                    navigationHidden = chain.getArg(2) == 2
+                    refresh()
+                }
+            }
+        }
+        fun restore(saved: Any?) {
+            val values = saved as? Array<*>
+            status = WeakReference(values?.getOrNull(0))
+            navigationHidden = values?.getOrNull(1) as? Boolean
+            area = WeakReference(values?.getOrNull(2) as? FrameLayout)
+            refresh()
+        }
+        HotReloadLifecycle.register(OWNER, capture = { arrayOf(status.get(), navigationHidden, area.get()) }, detach = {
+            removeHandle()
+            area.clear()
+            status.clear()
+            navigationHidden = null
+        }, restore = ::restore, resumeAfterRejection = ::refresh)
+        HotReloadLifecycle.afterCommit {
+            if (!HotReloadLifecycle.hasRestoredState(OWNER)) refresh()
+        }
+    }
+
+    private fun refresh() {
         if (!HotReloadLifecycle.isRetiring) runCatching { update() }.onFailure {
             removeHandle()
             HookLog.w(OWNER, "Could not update lock screen handle", it)
         }
     }
-    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key == feature.key) main.post(refresh)
-    }
-
-    fun hook(loader: ClassLoader) {
-        val host = Reflect.findClassIfExists("com.oplus.systemui.keyguard.ui.view.OplusKeyguardBottomAreaView", loader) ?: return
-        val controller = Reflect.findClassIfExists("com.android.systemui.statusbar.StatusBarStateControllerImpl", loader) ?: return
-        val nav = Reflect.findClassIfExists("com.android.systemui.navigationbar.views.NavigationBar", loader)
-        fun after(method: java.lang.reflect.Method, action: (ModernMethodHook.MethodHookParam) -> Unit) {
-            ModernHookRegistry.installCompat("$OWNER:${method.name}", method, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    if (param.throwable == null) action(param)
-                }
-            })
-        }
-        after(host.getDeclaredMethod("onAttachedToWindow")) { param ->
-            val view = param.thisObject as FrameLayout
-            if (view.display?.displayId == android.view.Display.DEFAULT_DISPLAY) {
-                area = WeakReference(view)
-                refresh.run()
-            }
-        }
-        for (method in controller.declaredMethods.filter { (it.name == "setState" && it.parameterCount == 2) ||
-                (it.name == "setIsDozing" && it.parameterCount == 1) }) {
-            after(method) { param ->
-                val owner = param.thisObject ?: return@after
-                status = WeakReference(owner)
-                refresh.run()
-            }
-        }
-        nav?.declaredMethods?.firstOrNull { it.name == "setWindowState" && it.parameterCount == 3 }?.let { method ->
-            after(method) { param ->
-                if (param.args[0] == android.view.Display.DEFAULT_DISPLAY && param.args[1] == 2) {
-                    navigationHidden = param.args[2] == 2
-                    refresh.run()
-                }
-            }
-        }
-        fun start(saved: Any?) {
-            val restored = saved as? Array<*>
-            status = WeakReference(restored?.getOrNull(0) ?: status.get())
-            navigationHidden = restored?.getOrNull(1) as? Boolean ?: navigationHidden
-            if (prefs == null) {
-                prefs = ModernHookRuntime.remotePreferences("lsp_features")
-                prefs?.registerOnSharedPreferenceChangeListener(listener)
-            }
-            refresh.run()
-        }
-        HotReloadLifecycle.register(OWNER, capture = { arrayOf(status.get(), navigationHidden) }, detach = {
-            main.removeCallbacks(refresh)
-            prefs?.unregisterOnSharedPreferenceChangeListener(listener)
-            prefs = null
-            removeHandle()
-        }, restore = ::start, resumeAfterRejection = { start(null) })
-        HotReloadLifecycle.afterCommit { start(HotReloadLifecycle.restoredState(OWNER)) }
-    }
 
     private fun update() {
-        if (!LspConfig.isKeyguardFeatureEnabledXposed(feature)) {
+        if (!enabled()) {
             if (handle.get() != null) removeHandle()
             return
         }

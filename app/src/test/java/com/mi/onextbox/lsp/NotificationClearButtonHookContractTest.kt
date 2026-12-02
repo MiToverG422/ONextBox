@@ -51,12 +51,7 @@ class NotificationClearButtonHookContractTest {
         assertTrue(config.contains("LspPreferenceStore.readBoolean(context, KEY_ROUND_NOTIFICATION_CLEAR_BUTTON, false)"))
         assertTrue(config.contains("setRoundNotificationClearButtonEnabled(context, false)"))
         assertTrue(config.contains("value = if (isRoundNotificationClearButtonEnabled(context)) \"1\" else \"0\""))
-        val entry = source("lsp/OosLspModuleEntry.kt")
-        val sharedDispatch = entry.indexOf("InstallerRedirectHooker.hookApp()")
-        assertTrue(sharedDispatch >= 0)
-        val call = entry.indexOf("NotificationClearButtonHooker.hook(classLoader)", sharedDispatch)
-        assertTrue(call > entry.indexOf("PACKAGE_SYSTEM_UI ->", sharedDispatch))
-        assertTrue(call < entry.indexOf("PACKAGE_SETTINGS ->", sharedDispatch))
+        assertSystemUiColorOs17Registration("NotificationClearButtonHooker")
         assertTrue(source("ui/screens/SystemUiFeaturesPage.kt").contains("NotificationClearButtonSettingsRow()"))
     }
 
