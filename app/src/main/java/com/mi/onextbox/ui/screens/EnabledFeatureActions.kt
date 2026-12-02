@@ -177,7 +177,6 @@ internal class EnabledFeatureActions {
         R.string.feature_settings_c15_about_layout_title to { context, enabled -> LspConfig.setSettingsC15AboutLayoutEnabled(context, enabled) },
         R.string.ota_art_hide to { context, enabled -> ModernXposedPreferenceSync.setBooleanAndSync(context, OtaArtwork.HIDE, enabled) },
         R.string.feature_settings_unlock_refresh_rate_title to { context, enabled -> LspConfig.setSettingsRefreshRateUnlocked(context, enabled) },
-        R.string.feature_settings_force_global_extreme_refresh_rate_title to { context, enabled -> LspConfig.setSettingsForceGlobalExtremeRefreshRateEnabled(context, enabled) },
         R.string.feature_settings_disable_adaptive_refresh_rate_title to { context, enabled -> LspConfig.setSettingsDisableAdaptiveRefreshRateEnabled(context, enabled) },
         R.string.display_enhancement_sr_thermal_title to { context, enabled -> DisplayEnhancementThermalSettings.set(context, DisplayEnhancementThermalSettings.SUPER_RESOLUTION, enabled) },
         R.string.display_enhancement_color_thermal_title to { context, enabled -> DisplayEnhancementThermalSettings.set(context, DisplayEnhancementThermalSettings.VIDEO_COLOR, enabled) },

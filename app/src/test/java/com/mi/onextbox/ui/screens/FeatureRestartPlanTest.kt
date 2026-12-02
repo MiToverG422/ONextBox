@@ -64,7 +64,7 @@ class FeatureRestartPlanTest {
             assertEquals(featureRestartPackages(FeaturePageMode.Desktop), featureRestartPackages(mode))
         }
         assertEquals(listOf("com.android.systemui"), featureRestartPackages(FeaturePageMode.SystemUiControlCenter))
-        assertEquals(listOf("com.android.launcher"),
+        assertEquals(listOf("com.android.launcher", "com.oplus.notificationmanager"),
             featureRestartPackages(FeaturePageMode.DesktopIcons))
         assertEquals(listOf("com.android.systemui", "com.coloros.colordirectservice", "com.oplus.metis"),
             featureRestartPackages(FeaturePageMode.SystemUiFluidCloud))

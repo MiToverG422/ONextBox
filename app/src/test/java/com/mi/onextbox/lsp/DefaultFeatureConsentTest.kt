@@ -72,8 +72,10 @@ class DefaultFeatureConsentTest {
         assertTrue(config.contains("setAodAllDayUnlockEnabled(context, DEFAULT_AOD_PANORAMIC_SUPPORT)"))
         assertTrue(config.contains("setAodSingleClickBlockEnabled(context, DEFAULT_AOD_SINGLE_CLICK_BLOCK)"))
         assertTrue(config.contains("InstallerFeature.entries.forEach { setInstallerFeatureEnabled(context, it, it.defaultValue) }"))
-        assertTrue(config.contains("getOrDefault(DEFAULT_NATIVE_NOTIFY_ICON)"))
-        assertTrue(config.contains("getOrDefault(DEFAULT_ASSISTANT_INTERNATIONAL_POWER_CHORD)"))
+        // The hook-side fallback chain reads preferences with the same off default it was given.
+        assertTrue(config.contains("readXposedToggle(KEY_NATIVE_NOTIFY_ICON, DEFAULT_NATIVE_NOTIFY_ICON,"))
+        assertTrue(config.contains("readXposedToggle(KEY_ASSISTANT_INTERNATIONAL_POWER_CHORD, DEFAULT_ASSISTANT_INTERNATIONAL_POWER_CHORD,"))
+        assertTrue(config.contains("xposedPreferences.getBoolean(key, defaultValue) }.getOrDefault(defaultValue)"))
         assertFalse(config.contains("KEY_NATIVE_NOTIFY_ICON, true"))
         assertFalse(config.contains("KEY_ASSISTANT_INTERNATIONAL_POWER_CHORD, true"))
     }

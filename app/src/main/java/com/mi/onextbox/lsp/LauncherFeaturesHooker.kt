@@ -84,6 +84,9 @@ internal object LauncherFeaturesHooker {
         val getButton = panel.getDeclaredMethod("getClearPressButton")
         val setSource = buttonClass.getDeclaredMethod("setSrcDrawable", Drawable::class.java)
         val icons = WeakHashMap<TextView, Drawable>()
+        // Launcher resource ids never change inside one process; remember them once found.
+        var clearIconId = 0
+        var clearSizeId = 0
         fun isClearButton(button: View?): Boolean = button != null && runCatching {
             button.resources.getResourceEntryName(button.id) == "btn_clear" &&
                 generateSequence(button.parent) { it.parent }.any(panel::isInstance)
@@ -98,9 +101,11 @@ internal object LauncherFeaturesHooker {
                 }
                 LauncherFeatureRules.ClearButton.Old -> {
                     val resources = button.resources
-                    val iconId = resources.getIdentifier("oplus_recent_clear_all", "drawable", "com.android.launcher")
-                    val sizeId = sequenceOf("oplus_recent_clear_all_btn_width", "clean_memory_button_height")
-                        .map { resources.getIdentifier(it, "dimen", "com.android.launcher") }.firstOrNull { it != 0 } ?: return
+                    if (clearIconId == 0) clearIconId = resources.getIdentifier("oplus_recent_clear_all", "drawable", "com.android.launcher")
+                    val iconId = clearIconId
+                    if (clearSizeId == 0) clearSizeId = sequenceOf("oplus_recent_clear_all_btn_width", "clean_memory_button_height")
+                        .map { resources.getIdentifier(it, "dimen", "com.android.launcher") }.firstOrNull { it != 0 } ?: 0
+                    val sizeId = clearSizeId.takeIf { it != 0 } ?: return
                     val size = resources.getDimensionPixelSize(sizeId)
                     val cached = icons[button]
                     val icon = cached ?: (if (iconId != 0) button.context.getDrawable(iconId)?.mutate()

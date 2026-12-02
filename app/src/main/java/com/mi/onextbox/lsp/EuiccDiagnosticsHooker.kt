@@ -527,14 +527,8 @@ internal object EuiccDiagnosticsHooker {
         )
     }
 
-    private fun findClass(className: String, classLoader: ClassLoader?): Class<*>? {
-        listOf(classLoader, null, ClassLoader.getSystemClassLoader())
-            .distinct()
-            .forEach { loader ->
-                ModernReflect.findClassIfExists(className, loader)?.let { return it }
-            }
-        return null
-    }
+    private fun findClass(className: String, classLoader: ClassLoader?): Class<*>? =
+        ModernReflect.findClassInAnyLoader(className, classLoader)
 }
 
 /** Keep an asynchronous request busy until its entire callback (or retirement fallback) has returned. */

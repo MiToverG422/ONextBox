@@ -70,10 +70,15 @@ object FrameworkHooker {
                         RefreshRateHooker.hook(classLoader = classLoader, packageName = packageName, colorOs16 = colorOs16)
                     }
                 }
+                if (featureState.idleDownshift && !colorOs16) {
+                    totalHooks += installHookGroup("165Hz idle") {
+                        RefreshRateIdleHooker.hook(classLoader = classLoader, packageName = packageName)
+                    }
+                }
                 log(
                     "Framework feature snapshot: nativeIcon=${featureState.nativeNotifyIcon}, " +
                         "bubbles=${featureState.nativeNotificationBubbles}, " +
-                        "165Hz=${featureState.extremeRefresh}"
+                        "165Hz=${featureState.extremeRefresh}, 165HzIdle=${featureState.idleDownshift}"
                 )
             }
 
@@ -114,6 +119,7 @@ object FrameworkHooker {
         val nativeNotifyIcon: Boolean,
         val nativeNotificationBubbles: Boolean,
         val extremeRefresh: Boolean,
+        val idleDownshift: Boolean,
     )
 
     private fun readFrameworkFeatureState(): FrameworkFeatureState {
@@ -126,6 +132,9 @@ object FrameworkHooker {
             }.getOrDefault(false),
             extremeRefresh = runCatching {
                 LspConfig.isExtremeRefresh165EnabledXposed()
+            }.getOrDefault(false),
+            idleDownshift = runCatching {
+                LspConfig.isSettingsRefreshRateUnlockedXposed()
             }.getOrDefault(false),
         )
     }
@@ -481,13 +490,8 @@ object FrameworkHooker {
         }
     }
 
-    private fun findClassAnyLoader(className: String, classLoader: ClassLoader?): Class<*>? {
-        candidateLoaders(classLoader).forEach { loader ->
-            val klass = XposedHelpers.findClassIfExists(className, loader)
-            if (klass != null) return klass
-        }
-        return null
-    }
+    private fun findClassAnyLoader(className: String, classLoader: ClassLoader?): Class<*>? =
+        XposedHelpers.findClassInAnyLoader(className, classLoader)
 
     private fun resolveRecentTaskDimenIds(resources: Resources): Set<Int> {
         val cached = cachedRecentTaskDimenIds
@@ -503,13 +507,7 @@ object FrameworkHooker {
         return ids
     }
 
-    private fun candidateLoaders(primary: ClassLoader?): List<ClassLoader?> {
-        val list = ArrayList<ClassLoader?>()
-        list.add(primary)
-        list.add(null)
-        list.add(ClassLoader.getSystemClassLoader())
-        return list.distinct()
-    }
+    private fun candidateLoaders(primary: ClassLoader?): List<ClassLoader?> = XposedHelpers.hostLoaders(primary)
 
     private fun defaultResult(returnType: Class<*>): Any? {
         return when (returnType) {

@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.ViewSidebar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -198,6 +199,7 @@ enum class FeaturePageMode(val isNestedPage: Boolean = false) {
     SettingsAboutDevice(true),
     SecurityPermission,
     TouchSampling,
+    NotiPanel,
     Wallpapers,
     Aod,
     Screenshot,
@@ -480,7 +482,7 @@ fun FeatureSubRoute(
                     onClick = { pushMonitorRefresh++ },
                 )
             }
-            if (pageMode != FeaturePageMode.GlobalLocalization && pageMode != FeaturePageMode.Tools && pageMode != FeaturePageMode.More && pageMode != FeaturePageMode.EsimDiagnostics && pageMode != FeaturePageMode.TouchSampling && pageMode != FeaturePageMode.SystemMessages) {
+            if (pageMode != FeaturePageMode.GlobalLocalization && pageMode != FeaturePageMode.Tools && pageMode != FeaturePageMode.More && pageMode != FeaturePageMode.EsimDiagnostics && pageMode != FeaturePageMode.TouchSampling && pageMode != FeaturePageMode.SystemMessages && pageMode != FeaturePageMode.NotiPanel) {
                 ColorOsRefreshIconButton(
                     contentDescription = stringResource(R.string.feature_restart_scope_confirm_action),
                     onClick = {
@@ -685,6 +687,7 @@ internal fun featurePageTitle(mode: FeaturePageMode): String = when (mode) {
     FeaturePageMode.SettingsAboutDevice -> stringResource(R.string.feature_group_about_device)
     FeaturePageMode.SecurityPermission -> stringResource(R.string.feature_permission_manager_title)
     FeaturePageMode.TouchSampling -> stringResource(R.string.feature_touch_rate_title)
+    FeaturePageMode.NotiPanel -> stringResource(R.string.np_app_name)
     FeaturePageMode.Wallpapers -> stringResource(R.string.feature_wallpapers_title)
     FeaturePageMode.Aod -> stringResource(R.string.feature_aod_enhance_title)
     FeaturePageMode.Screenshot -> stringResource(R.string.feature_screenshot_title)
@@ -718,11 +721,12 @@ internal fun featureRestartPackages(mode: FeaturePageMode): List<String> = when 
     FeaturePageMode.DesktopLayout,
     FeaturePageMode.DesktopRecent,
     FeaturePageMode.DesktopHiddenApps,
-    FeaturePageMode.DesktopIcons,
     FeaturePageMode.DesktopPages,
     FeaturePageMode.DesktopIosMotion -> listOf(
         "com.android.launcher",
     )
+    // All-apps number badges also hook the notification manager, which must restart to pick them up.
+    FeaturePageMode.DesktopIcons -> listOf("com.android.launcher", "com.oplus.notificationmanager")
     FeaturePageMode.SystemUiBackGesture -> listOf("com.android.systemui", "com.android.launcher")
     FeaturePageMode.SystemUiVolume -> listOf("system", "com.android.systemui")
     FeaturePageMode.SystemUi,
@@ -829,7 +833,8 @@ internal fun featureRestartPackages(mode: FeaturePageMode): List<String> = when 
     FeaturePageMode.SystemMessages,
     FeaturePageMode.AppErrors,
     FeaturePageMode.NotificationBatch,
-    FeaturePageMode.TouchSampling -> emptyList()
+    FeaturePageMode.TouchSampling,
+    FeaturePageMode.NotiPanel -> emptyList()
 }
 
 private fun allFeatureRestartPackages(): List<String> = FeaturePageMode.entries
@@ -1343,6 +1348,14 @@ private fun colorOs17FeatureMainEntries(): List<FeatureMainEntry> = buildList {
                 pageMode = FeaturePageMode.Athena,
             )
         )
+        add(
+            FeatureMainEntry(
+                titleRes = R.string.np_app_name,
+                iconPackages = emptyList(),
+                pageMode = FeaturePageMode.NotiPanel,
+                iconGlyph = Icons.Rounded.ViewSidebar,
+            )
+        )
 }
 
 private fun colorOs17ToolsMainEntries(): List<FeatureMainEntry> = listOf(
@@ -1829,6 +1842,7 @@ private fun FeatureSubPage(
             onExtremeRefresh165EnabledChange = onExtremeRefresh165EnabledChange,
         )
         FeaturePageMode.TouchSampling -> TouchSamplingPage()
+        FeaturePageMode.NotiPanel -> NotiPanelPage()
         FeaturePageMode.SecurityPermission -> SecurityPermissionFeaturesPage()
         FeaturePageMode.Wallpapers -> WallpapersFeaturesPage()
         FeaturePageMode.Aod -> AodFeaturesPage(

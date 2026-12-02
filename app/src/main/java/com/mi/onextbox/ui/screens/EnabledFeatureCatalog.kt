@@ -192,7 +192,6 @@ internal object EnabledFeatureCatalog {
         Entry(R.string.feature_settings_c15_about_layout_title, FeaturePageMode.SettingsAboutDevice) { context -> LspConfig.isSettingsC15AboutLayoutEnabled(context) },
         Entry(R.string.ota_art_hide, FeaturePageMode.SettingsAboutDevice) { LspPreferenceStore.readBoolean(it, OtaArtwork.HIDE, false) },
         Entry(R.string.feature_settings_unlock_refresh_rate_title, FeaturePageMode.SettingsAppearance) { context -> LspConfig.isSettingsRefreshRateUnlocked(context) },
-        Entry(R.string.feature_settings_force_global_extreme_refresh_rate_title, FeaturePageMode.SettingsAppearance) { context -> LspConfig.isSettingsForceGlobalExtremeRefreshRateEnabled(context) },
         Entry(R.string.feature_settings_disable_adaptive_refresh_rate_title, FeaturePageMode.SettingsAppearance) { context -> LspConfig.isSettingsDisableAdaptiveRefreshRateEnabled(context) },
         Entry(R.string.display_enhancement_sr_thermal_title, FeaturePageMode.SettingsAppearance) { context -> DisplayEnhancementThermalSettings.enabled(context, DisplayEnhancementThermalSettings.SUPER_RESOLUTION) },
         Entry(R.string.display_enhancement_color_thermal_title, FeaturePageMode.SettingsAppearance) { context -> DisplayEnhancementThermalSettings.enabled(context, DisplayEnhancementThermalSettings.VIDEO_COLOR) },
@@ -311,9 +310,16 @@ internal object EnabledFeatureCatalog {
         return selected.filter { it.read(context) }.mapTo(mutableSetOf()) { it.title }
     }
 
+    /** First entry per title wins, and the main catalog wins over the ColorOS 16 additions. */
+    private val entriesByTitle: Map<Int, Entry> by lazy {
+        val byTitle = HashMap<Int, Entry>()
+        for (entry in entries) byTitle.putIfAbsent(entry.title, entry)
+        for (entry in colorOs16AdditionalCatalogEntries) byTitle.putIfAbsent(entry.title, entry)
+        byTitle
+    }
+
     internal fun dependenciesActive(title: Int, configured: Set<Int>): Boolean {
-        val entry = entries.firstOrNull { it.title == title }
-            ?: colorOs16AdditionalCatalogEntries.firstOrNull { it.title == title } ?: return false
+        val entry = entriesByTitle[title] ?: return false
         return entry.excludes.none { it in configured } && entry.parents.all { isActive(it, configured) }
     }
 
