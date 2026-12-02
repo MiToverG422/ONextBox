@@ -70,15 +70,11 @@ object FrameworkHooker {
                         RefreshRateHooker.hook(classLoader = classLoader, packageName = packageName, colorOs16 = colorOs16)
                     }
                 }
-                if (featureState.idleDownshift && !colorOs16) {
-                    totalHooks += installHookGroup("165Hz idle") {
-                        RefreshRateIdleHooker.hook(classLoader = classLoader, packageName = packageName)
-                    }
-                }
+                if (!colorOs16) RefreshRateIdleHooker.observe(classLoader)
                 log(
                     "Framework feature snapshot: nativeIcon=${featureState.nativeNotifyIcon}, " +
                         "bubbles=${featureState.nativeNotificationBubbles}, " +
-                        "165Hz=${featureState.extremeRefresh}, 165HzIdle=${featureState.idleDownshift}"
+                        "165Hz=${featureState.extremeRefresh}"
                 )
             }
 
@@ -119,7 +115,6 @@ object FrameworkHooker {
         val nativeNotifyIcon: Boolean,
         val nativeNotificationBubbles: Boolean,
         val extremeRefresh: Boolean,
-        val idleDownshift: Boolean,
     )
 
     private fun readFrameworkFeatureState(): FrameworkFeatureState {
@@ -132,9 +127,6 @@ object FrameworkHooker {
             }.getOrDefault(false),
             extremeRefresh = runCatching {
                 LspConfig.isExtremeRefresh165EnabledXposed()
-            }.getOrDefault(false),
-            idleDownshift = runCatching {
-                LspConfig.isSettingsRefreshRateUnlockedXposed()
             }.getOrDefault(false),
         )
     }

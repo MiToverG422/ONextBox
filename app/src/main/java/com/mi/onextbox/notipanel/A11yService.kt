@@ -3,8 +3,12 @@ package com.mi.onextbox.notipanel
 import com.mi.onextbox.R
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 
 /**
  * 접근성 서비스
@@ -16,6 +20,12 @@ class A11yService : AccessibilityService() {
     companion object {
         var instance: A11yService? = null
             private set
+        private var bound: A11yService? = null
+        private val shotExecutor = Dispatchers.Default.asExecutor()
+
+        fun setPanelActive(active: Boolean) {
+            bound?.subscribe(active)
+        }
 
         /** 시스템 설정에 접근성이 켜져 있는지 (재부팅 직후 아직 연결 전이어도 true) */
         fun isEnabledInSettings(c: android.content.Context): Boolean {
@@ -83,24 +93,73 @@ class A11yService : AccessibilityService() {
     }
 
     private var homePkgs = setOf<String>()
+    @Volatile private var captureSession: Any? = null
 
     // 이 앱들이 앞에 와도 홈 상태를 바꾸지 않음 (알림창, 키보드, 우리 패널)
     private val ignore = setOf("com.android.systemui", "android")
 
     override fun onServiceConnected() {
-        instance = this
-        homePkgs = findHomePackages()
-        onConnectionChanged?.invoke()
+        bound = this
+        subscribe(OverlayService.instance != null)
+    }
+
+    private fun subscribe(active: Boolean) {
+        if (!active) {
+            mainHandler.removeCallbacksAndMessages(null)
+            forgetActiveConnection()
+        }
+        // Android keeps the user's enabled service bound. A zero mask and no interactive
+        // windows flag let the system stop delivering window/scroll events while inactive.
+        try {
+            setCacheEnabled(active)
+            val info = serviceInfo ?: return
+            val mask = if (active) AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                AccessibilityEvent.TYPE_WINDOWS_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED else 0
+            val windowFlag = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            val flags = if (active) info.flags or windowFlag else info.flags and windowFlag.inv()
+            if (info.eventTypes != mask || info.flags != flags) {
+                info.eventTypes = mask
+                info.flags = flags
+                serviceInfo = info
+            }
+        } catch (failure: RuntimeException) {
+            Log.w("ONextBox-NotiPanel", "Unable to update accessibility subscription", failure)
+            return
+        }
+        if (active) {
+            if (instance === this) return
+            captureSession = Any()
+            instance = this
+            homePkgs = findHomePackages()
+            onHome = homeVisibleNow()
+            shadeOpen = isShadeOpen()
+            onConnectionChanged?.invoke()
+        }
+    }
+
+    private fun forgetActiveConnection() {
+        captureSession = null
+        if (instance !== this) return
+        instance = null
+        onHome = true
+        shadeOpen = false
+        lastPkg = "-"
+        if (OverlayService.instance != null) onConnectionChanged?.invoke()
+    }
+
+    private fun disconnect() {
+        if (bound === this) bound = null
+        forgetActiveConnection()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        instance = null
-        onConnectionChanged?.invoke()
+        disconnect()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        instance = null
+        disconnect()
+        mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
@@ -111,7 +170,7 @@ class A11yService : AccessibilityService() {
         private set
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
-        e ?: return
+        if (instance !== this || e == null) return
         // 스크롤: 사이드바 명암 다시 재기용 신호만 보내고 끝 (가벼움)
         if (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) { scrollListener?.invoke(); return }
         if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
@@ -224,23 +283,28 @@ class A11yService : AccessibilityService() {
     }
 
     // 캡처 처리는 백그라운드에서 (화면 끊김 방지)
-    private val shotExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     /** 화면 전체 캡처 (패널 배경용). 실패하면 한 번 더 시도 후 null */
     fun captureScreen(cb: (android.graphics.Bitmap?) -> Unit, retry: Boolean = true) {
-        if (android.os.Build.VERSION.SDK_INT < 30) { cb(null); return }
+        val session = captureSession
+        if (session == null || android.os.Build.VERSION.SDK_INT < 30) { cb(null); return }
         runCatching {
             takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor,
                 object : TakeScreenshotCallback {
                     override fun onSuccess(r: ScreenshotResult) {
-                        val bmp = android.graphics.Bitmap.wrapHardwareBuffer(r.hardwareBuffer, r.colorSpace)
-                        r.hardwareBuffer.close()
+                        val bmp = r.hardwareBuffer.use { buffer ->
+                            if (captureSession !== session) return
+                            android.graphics.Bitmap.wrapHardwareBuffer(buffer, r.colorSpace)
+                        }
                         cb(bmp)
                     }
                     override fun onFailure(errorCode: Int) {
+                        if (captureSession !== session) return
                         // 너무 자주 찍으면 실패 → 잠깐 뒤 한 번 더
-                        if (retry) mainHandler.postDelayed({ captureScreen(cb, false) }, 350) else cb(null)
+                        if (retry) mainHandler.postDelayed({
+                            if (captureSession === session) captureScreen(cb, false)
+                        }, 350) else cb(null)
                     }
                 })
         }.onFailure { cb(null) }
@@ -248,15 +312,22 @@ class A11yService : AccessibilityService() {
 
     /** 화면 캡처 → 원하는 영역 평균 밝기(0~1). 실패하면 null */
     fun sampleLuminance(area: android.graphics.Rect, cb: (Float?) -> Unit) {
-        if (android.os.Build.VERSION.SDK_INT < 30) { cb(null); return }
+        val session = captureSession
+        if (session == null || android.os.Build.VERSION.SDK_INT < 30) { cb(null); return }
         runCatching {
             takeScreenshot(android.view.Display.DEFAULT_DISPLAY, shotExecutor,
                 object : TakeScreenshotCallback {
                     override fun onSuccess(r: ScreenshotResult) {
-                        val hw = android.graphics.Bitmap.wrapHardwareBuffer(r.hardwareBuffer, r.colorSpace)
-                        val bmp = hw?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
-                        hw?.recycle(); r.hardwareBuffer.close()
-                        if (bmp == null) { mainHandler.post { cb(null) }; return }
+                        val bmp = r.hardwareBuffer.use { buffer ->
+                            if (captureSession !== session) return
+                            val hw = android.graphics.Bitmap.wrapHardwareBuffer(buffer, r.colorSpace)
+                            try { hw?.copy(android.graphics.Bitmap.Config.ARGB_8888, false) }
+                            finally { hw?.recycle() }
+                        }
+                        if (bmp == null) {
+                            mainHandler.post { if (captureSession === session) cb(null) }
+                            return
+                        }
                         var sum = 0f; var n = 0
                         val step = 6
                         val x0 = area.left.coerceIn(0, bmp.width - 1)
@@ -278,9 +349,11 @@ class A11yService : AccessibilityService() {
                         }
                         bmp.recycle()
                         val res = if (n > 0) sum / n else null
-                        mainHandler.post { cb(res) }
+                        mainHandler.post { if (captureSession === session) cb(res) }
                     }
-                    override fun onFailure(errorCode: Int) { mainHandler.post { cb(null) } }
+                    override fun onFailure(errorCode: Int) {
+                        mainHandler.post { if (captureSession === session) cb(null) }
+                    }
                 })
         }.onFailure { cb(null) }
     }

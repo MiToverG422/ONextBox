@@ -1,7 +1,5 @@
 package com.mi.onextbox.ui.screens
 
-import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -49,7 +47,7 @@ internal fun NotiPanelPage() {
     val prefs = remember(context) { Prefs.get(context) }
 
     var overlayOk by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
-    var listenerOk by remember { mutableStateOf(listenerEnabled(context)) }
+    var listenerOk by remember { mutableStateOf(NotiListenerService.hasAccess(context)) }
     var a11yOk by remember { mutableStateOf(A11yService.isEnabledInSettings(context)) }
     var rooted by remember { mutableStateOf(false) }
     var enabled by remember { mutableStateOf(Prefs.enabled(context) && overlayOk) }
@@ -57,11 +55,11 @@ internal fun NotiPanelPage() {
 
     fun refresh() {
         overlayOk = Settings.canDrawOverlays(context)
-        listenerOk = listenerEnabled(context)
+        listenerOk = NotiListenerService.hasAccess(context)
         a11yOk = A11yService.isEnabledInSettings(context)
         homeInfo = A11yService.status(context)
         enabled = Prefs.enabled(context) && overlayOk
-        if (enabled) OverlayService.start(context)
+        if (enabled) OverlayService.start(context) else if (OverlayService.instance != null) OverlayService.stop(context)
         PermissionFixer.checkRoot { ok -> android.os.Handler(android.os.Looper.getMainLooper()).post { rooted = ok } }
     }
 
@@ -159,13 +157,6 @@ internal fun NotiPanelPage() {
             )
         }
     }
-    NotiPanelFooter(
-        when {
-            PermissionFixer.hasSecureSettings(context) -> stringResource(R.string.np_keep_secure)
-            rooted -> stringResource(R.string.np_keep_root)
-            else -> stringResource(R.string.np_keep_adb, context.packageName)
-        }
-    )
 
     // ── 모양 ──
     var buttonMode by remember { mutableStateOf(Prefs.buttonMode(context)) }
@@ -293,11 +284,6 @@ internal fun NotiPanelPage() {
         )
     }
     NotiPanelFooter(stringResource(R.string.np_footer_howto))
-}
-
-private fun listenerEnabled(c: Context): Boolean {
-    val cn = ComponentName(c, NotiListenerService::class.java).flattenToString()
-    return Settings.Secure.getString(c.contentResolver, "enabled_notification_listeners")?.contains(cn) == true
 }
 
 @Composable

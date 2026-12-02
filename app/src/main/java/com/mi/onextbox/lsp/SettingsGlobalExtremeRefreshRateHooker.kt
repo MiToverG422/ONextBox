@@ -25,7 +25,7 @@ internal object SettingsGlobalExtremeRefreshRateHooker {
     private const val PICK_DATA_CLASS =
         "com.android.server.wm.OplusRefreshRatePolicyImpl\$PickRefreshRateData"
     private const val RATE_UTILS_CLASS = "com.android.server.wm.OplusRefreshRateUtils"
-    private const val TOGGLE_KEY = "oost_settings_force_global_extreme_refresh_rate"
+    private const val TOGGLE_KEY = LspConfig.SETTINGS_KEY_SETTINGS_UNLOCK_REFRESH_RATE
     private const val PICK_MODE_KEY = "oplus_customize_screen_refresh_rate"
     private const val CHOICE_RATE_KEY = "choice_mode_rate"
     private const val RESOLUTION_KEY = "oplus_customize_screen_resolution_adjust"
@@ -41,7 +41,8 @@ internal object SettingsGlobalExtremeRefreshRateHooker {
     @Volatile private var target = Target()
     @Volatile private var extremeSettingIndex = 0
     @Volatile private var lastLoggedKeyguardRateId = 0
-    private var policy: Any? = null
+    @Volatile private var policy: Any? = null
+    fun primaryPolicy(): Any? = policy
     private var rateIdByRate: Method? = null
     private var rateById: Method? = null
     private var settingModeIndexMethod: Method? = null

@@ -48,6 +48,9 @@ object ConfigBackup {
         val systemStateReset: Boolean,
     )
 
+    internal fun includePreference(key: String): Boolean =
+        key != LauncherGridSettings.REQUEST && key != LspConfig.RETIRED_GLOBAL_EXTREME_REFRESH_KEY
+
     fun defaultFileName(): String {
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         return "onextbox_config_$timestamp.json"
@@ -106,7 +109,7 @@ object ConfigBackup {
         val groups = supportedPrefs.filter { prefsRoot.has(it) }.associateWith { name ->
             val values = decodePreferences(prefsRoot.getJSONObject(name))
             if (name == LSP_PREFS_NAME) {
-                values.filterKeys { it != LauncherGridSettings.REQUEST }.mapValues { (key, value) ->
+                values.filterKeys(::includePreference).mapValues { (key, value) ->
                     if (key == SideKeySettings.ENABLED && value is Boolean) {
                         SideKeyFeaturePolicy.enabled(value)
                     } else if (key == "launcher_taskbar_search_box" && value is Boolean) {
@@ -182,7 +185,7 @@ object ConfigBackup {
     private fun prefsToJson(prefs: SharedPreferences): JSONObject {
         val json = JSONObject()
         prefs.all.forEach { (key, value) ->
-            if (key == LauncherGridSettings.REQUEST) return@forEach
+            if (!includePreference(key)) return@forEach
             json.put(key, prefValueToJson(value))
         }
         return json

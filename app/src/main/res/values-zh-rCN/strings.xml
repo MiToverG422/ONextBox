@@ -110,7 +110,7 @@
     <string name="feature_settings_c15_about_layout_summary">将“关于本机”页面的卡片与信息改为 ColorOS 15 排版，保留 ColorOS 17 圆角</string>
     <string name="feature_group_screen_refresh_rate">屏幕刷新率</string>
     <string name="feature_settings_unlock_refresh_rate_title">解锁 165Hz</string>
-    <string name="feature_settings_unlock_refresh_rate_summary">在系统设置的刷新率菜单中加入 165Hz（屏幕支持时也加入 90Hz），选择 165Hz 后不仅限厂商指定的应用，所有普通应用都会使用。使用 165Hz 时，2 秒无触摸即切换到 120Hz 模式，使 LTPO 可降至 1Hz；触摸屏幕立即恢复 165Hz。1Hz 部分重启后生效</string>
+    <string name="feature_settings_unlock_refresh_rate_summary">在系统设置的刷新率菜单中加入 165Hz（屏幕支持时也加入 90Hz），选择 165Hz 后不仅限厂商指定的应用，所有普通应用都会使用。使用 165Hz 时，2 秒无触摸即切换到 120Hz 模式，使 LTPO 可降至 1Hz；触摸屏幕立即恢复 165Hz。</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_title">强制全局极速高刷</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_summary">将已选的官方极速高刷档位用于系统全局刷新率策略</string>
     <string name="feature_settings_international_title">启用国际版设置</string>
@@ -2608,7 +2608,4 @@
     <string name="np_need_allow">需要允许</string>
     <string name="np_state_on">已开启</string>
     <string name="np_state_off">已关闭</string>
-    <string name="np_keep_secure">重启后自动保持权限：已开启 ✓</string>
-    <string name="np_keep_root">每次重启后都会通过 Root 自动恢复权限</string>
-    <string name="np_keep_adb">如果重启后无障碍服务被关闭，请将手机连接电脑并执行一次以下命令。之后应用会自动重新开启。\n\nadb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS</string>
 </resources>

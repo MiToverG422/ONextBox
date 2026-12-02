@@ -94,8 +94,15 @@ internal object SystemUiHookActivation {
         if (!refreshPosted) refreshPosted = main.post(refresh)
     }
 
+    /** A host policy change can change eligibility without publishing new module preferences. */
+    fun recheck(stateKey: String) {
+        synchronized(waiting) {
+            if (waiting.force { it.stateKey == stateKey }) scheduleRefresh()
+        }
+    }
+
     private class Activation(
-        private val stateKey: String,
+        val stateKey: String,
         val keys: Set<String>,
         private val enabled: () -> Boolean,
         private val reversible: Boolean,

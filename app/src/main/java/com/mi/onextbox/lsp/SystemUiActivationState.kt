@@ -31,6 +31,8 @@ internal class SystemUiActivationChanges<T>(private val globalKeys: Set<String>,
         return true
     }
 
+    fun force(matches: (T) -> Boolean): Boolean = forced.addAll(observers.keys.filter(matches))
+
     fun drain(values: Map<String, Any?>): List<T> {
         val global = invalidateAll || published && globalKeys.any { baseline[it] != values[it] }
         val result = observers.filter { (observer, keys) ->

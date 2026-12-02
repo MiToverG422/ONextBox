@@ -128,7 +128,8 @@ class LauncherGridHookContractTest {
 
     @Test fun requestIsNeverExportedOrImportedByConfigurationBackup() {
         val text = source("ui/common/ConfigBackup.kt")
-        assertTrue(text.contains("values.filterKeys { it != LauncherGridSettings.REQUEST }"))
-        assertTrue(text.contains("if (key == LauncherGridSettings.REQUEST) return@forEach"))
+        assertFalse(com.mi.onextbox.ui.common.ConfigBackup.includePreference(LauncherGridSettings.REQUEST))
+        assertTrue(text.contains("values.filterKeys(::includePreference)"))
+        assertTrue(text.contains("if (!includePreference(key)) return@forEach"))
     }
 }

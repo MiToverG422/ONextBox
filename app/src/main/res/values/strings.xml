@@ -185,7 +185,7 @@
     <string name="feature_settings_c15_about_layout_summary">Use the ColorOS 15 card and information layout on About device, keeping ColorOS 17 rounded corners</string>
     <string name="feature_group_screen_refresh_rate">Screen refresh rate</string>
     <string name="feature_settings_unlock_refresh_rate_title">Unlock 165 Hz</string>
-    <string name="feature_settings_unlock_refresh_rate_summary">Adds 165 Hz to the refresh-rate menu in system Settings (plus 90 Hz if the display supports it) and, when 165 Hz is chosen, uses it for every ordinary app, not only the ones the manufacturer selected. While 165 Hz is in use, after 2 seconds without touching the screen it switches to the 120 Hz mode so LTPO can go down to 1 Hz, and touching the screen brings 165 Hz back right away. The 1 Hz part applies after a restart</string>
+    <string name="feature_settings_unlock_refresh_rate_summary">Adds 165 Hz to the refresh-rate menu in system Settings (plus 90 Hz if the display supports it) and, when 165 Hz is chosen, uses it for every ordinary app, not only the ones the manufacturer selected. While 165 Hz is in use, after 2 seconds without touching the screen it switches to the 120 Hz mode so LTPO can go down to 1 Hz, and touching the screen brings 165 Hz back right away.</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_title">Force global extreme refresh rate</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_summary">Apply the selected native extreme refresh rate to the system-wide refresh rate strategy</string>
     <string name="feature_settings_international_title">Enable global Settings</string>
@@ -2636,7 +2636,4 @@
     <string name="np_need_allow">Required</string>
     <string name="np_state_on">On</string>
     <string name="np_state_off">Off</string>
-    <string name="np_keep_secure">Keep permissions after reboot: On ✓</string>
-    <string name="np_keep_root">Permissions are restored with root after every reboot</string>
-    <string name="np_keep_adb">If accessibility gets turned off after a reboot, connect your phone to a PC and run the command below once. After that, the app will turn it back on by itself.\n\nadb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS</string>
 </resources>

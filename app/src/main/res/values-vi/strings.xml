@@ -157,7 +157,7 @@
     <string name="feature_settings_c15_about_layout_summary">Sử dụng thẻ ColorOS 15 và bố cục thông tin trên Giới thiệu về thiết bị, giữ cho các góc của ColorOS 17 được bo tròn</string>
     <string name="feature_group_screen_refresh_rate">Tốc độ làm mới màn hình</string>
     <string name="feature_settings_unlock_refresh_rate_title">Mở khóa 165Hz</string>
-    <string name="feature_settings_unlock_refresh_rate_summary">Thêm 165Hz vào menu tần số quét trong Cài đặt hệ thống (và 90Hz nếu màn hình hỗ trợ); khi chọn 165Hz sẽ áp dụng cho mọi ứng dụng thường, không chỉ các ứng dụng do nhà sản xuất chọn. Khi đang dùng 165Hz, sau 2 giây không chạm màn hình sẽ chuyển sang chế độ 120Hz để LTPO xuống tới 1Hz; chạm màn hình sẽ trở lại 165Hz ngay. Phần 1Hz áp dụng sau khi khởi động lại</string>
+    <string name="feature_settings_unlock_refresh_rate_summary">Thêm 165Hz vào menu tần số quét trong Cài đặt hệ thống (và 90Hz nếu màn hình hỗ trợ); khi chọn 165Hz sẽ áp dụng cho mọi ứng dụng thường, không chỉ các ứng dụng do nhà sản xuất chọn. Khi đang dùng 165Hz, sau 2 giây không chạm màn hình sẽ chuyển sang chế độ 120Hz để LTPO xuống tới 1Hz; chạm màn hình sẽ trở lại 165Hz ngay.</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_title">Buộc tốc độ làm mới toàn cầu cực cao</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_summary">Áp dụng tốc độ làm mới cực cao gốc đã chọn cho chiến lược tốc độ làm mới toàn hệ thống</string>
     <string name="feature_settings_international_title">Kích hoạt cài đặt chung</string>
@@ -2557,7 +2557,4 @@
     <string name="np_need_allow">Cần cho phép</string>
     <string name="np_state_on">Bật</string>
     <string name="np_state_off">Tắt</string>
-    <string name="np_keep_secure">Giữ quyền sau khi khởi động lại: Bật ✓</string>
-    <string name="np_keep_root">Quyền được khôi phục bằng root sau mỗi lần khởi động lại</string>
-    <string name="np_keep_adb">Nếu Hỗ trợ tiếp cận bị tắt sau khi khởi động lại, hãy kết nối điện thoại với PC và chạy lệnh dưới đây một lần. Sau đó ứng dụng sẽ tự bật lại.\n\nadb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS</string>
 </resources>

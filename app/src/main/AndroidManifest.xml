@@ -250,6 +250,9 @@
             android:exported="true"
             android:label="@string/np_app_name"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <meta-data
+                android:name="android.service.notification.default_autobind_listenerservice"
+                android:value="false" />
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>

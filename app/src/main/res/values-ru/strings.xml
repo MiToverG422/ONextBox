@@ -157,7 +157,7 @@
     <string name="feature_settings_c15_about_layout_summary">Используйте карту ColorOS 15 и макет информации в разделе «Об устройстве», сохраняя закругленные углы ColorOS 17</string>
     <string name="feature_group_screen_refresh_rate">Частота обновления экрана</string>
     <string name="feature_settings_unlock_refresh_rate_title">Разблокировать 165 Гц</string>
-    <string name="feature_settings_unlock_refresh_rate_summary">Добавляет 165 Гц в меню частоты обновления системных настроек (и 90 Гц при поддержке экрана), а при выборе 165 Гц применяет её ко всем обычным приложениям, а не только к выбранным производителем. При 165 Гц после 2 с без касаний экран переходит в режим 120 Гц, чтобы LTPO мог опуститься до 1 Гц; касание сразу возвращает 165 Гц. Режим 1 Гц применяется после перезагрузки</string>
+    <string name="feature_settings_unlock_refresh_rate_summary">Добавляет 165 Гц в меню частоты обновления системных настроек (и 90 Гц при поддержке экрана), а при выборе 165 Гц применяет её ко всем обычным приложениям, а не только к выбранным производителем. При 165 Гц после 2 с без касаний экран переходит в режим 120 Гц, чтобы LTPO мог опуститься до 1 Гц; касание сразу возвращает 165 Гц.</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_title">Force глобальная экстремальная частота обновления</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_summary">Применить выбранную собственную максимальную частоту обновления к общесистемной стратегии частоты обновления</string>
     <string name="feature_settings_international_title">Включить глобальные настройки</string>
@@ -2564,7 +2564,4 @@
     <string name="np_need_allow">Требуется</string>
     <string name="np_state_on">Вкл.</string>
     <string name="np_state_off">Выкл.</string>
-    <string name="np_keep_secure">Сохранять разрешения после перезагрузки: вкл. ✓</string>
-    <string name="np_keep_root">После каждой перезагрузки разрешения восстанавливаются через root</string>
-    <string name="np_keep_adb">Если после перезагрузки спец. возможности отключаются, подключите телефон к ПК и один раз выполните команду ниже. После этого приложение будет включать их само.\n\nadb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS</string>
 </resources>

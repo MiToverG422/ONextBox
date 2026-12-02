@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -52,6 +53,10 @@ class OverlayService : Service() {
         }
 
         fun stop(c: Context) {
+            // A pending foreground-service start must first acknowledge startForeground.
+            // Its onStartCommand will see the disabled preference and stop itself.
+            val running = instance ?: return
+            running.stopPanel()
             c.stopService(Intent(c, OverlayService::class.java))
         }
     }
@@ -75,7 +80,10 @@ class OverlayService : Service() {
     private var locked = false
     private val screenReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
+            if (instance !== this@OverlayService) return
             when (i.action) {
+                NotificationManager.ACTION_NOTIFICATION_POLICY_ACCESS_GRANTED_CHANGED ->
+                    NotiListenerService.bindIfGranted(this@OverlayService)
                 Intent.ACTION_SCREEN_OFF -> {
                     // 화면 꺼지면 패널은 애니메이션 없이 즉시 닫고, 사이드바도 즉시 숨김
                     locked = true
@@ -126,13 +134,18 @@ class OverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        instance = this
         wm = getSystemService(WindowManager::class.java)
         startAsForeground()
+    }
+
+    private fun startPanel() {
+        instance = this
+        A11yService.setPanelActive(true)
         Prefs.get(this).registerOnSharedPreferenceChangeListener(prefListener)
         NotificationStore.addListener(storeWatch)
         locked = isKeyguardLocked()
         registerReceiver(screenReceiver, android.content.IntentFilter().apply {
+            addAction(NotificationManager.ACTION_NOTIFICATION_POLICY_ACCESS_GRANTED_CHANGED)
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
@@ -145,12 +158,7 @@ class OverlayService : Service() {
         updateWatcher()
         rebuildBar()
         handler.postDelayed(sampler, 800)
-        RootShell.warmUp()
-        BadgeTool.disable(this)   // 런처가 채널 설정을 무시하고 붙이는 아이콘 뱃지 끄기 (루트)
         HeadsUp.restore(this)
-        if (A11yService.instance == null && !A11yService.isEnabledInSettings(this)) {
-            if (!PermissionFixer.restoreNoRoot(this)) PermissionFixer.restore(this)
-        }
         // 재부팅 직후엔 접근성 서비스가 늦게 연결되므로 바로 경고하지 않고 기다렸다가,
         // 설정에서도 꺼져 있을 때만 경고
         handler.postDelayed({
@@ -164,10 +172,23 @@ class OverlayService : Service() {
         // 매번 startForegroundService()로 다시 불릴 때마다 startForeground()를 다시 불러야 한다.
         // (이미 실행 중이어도 마찬가지 — 안 부르면 시스템이 ForegroundServiceDidNotStartInTime으로 앱을 죽인다)
         enterForeground()
+        if (!Prefs.enabled(this) || !Settings.canDrawOverlays(this)) {
+            stopPanel()
+            stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
+        if (instance !== this) startPanel()
+        NotiListenerService.bindIfGranted(this)
         return START_STICKY
     }
 
     override fun onDestroy() {
+        stopPanel()
+        super.onDestroy()
+    }
+
+    private fun stopPanel() {
+        if (instance !== this) return
         instance = null
         A11yService.removeListener(homeListener)
         runCatching { unregisterReceiver(screenReceiver) }
@@ -176,12 +197,14 @@ class OverlayService : Service() {
         A11yService.scrollListener = null
         NotificationStore.removeListener(storeWatch)
         rootWatcher?.stop()
+        rootWatcher = null
         handler.removeCallbacksAndMessages(null)
         Prefs.get(this).unregisterOnSharedPreferenceChangeListener(prefListener)
         panel?.dismissNow()
         HeadsUp.restore(this)
         removeBar()
-        super.onDestroy()
+        A11yService.setPanelActive(false)
+        NotificationStore.binding.stop()
     }
 
     // ───────── 상주 알림 ─────────

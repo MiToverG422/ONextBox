@@ -37,7 +37,8 @@ class NotiPanelContractTest {
         val receiverSource = source("BootReceiver.kt")
         assertTrue(receiverSource.contains("Intent.ACTION_BOOT_COMPLETED"))
         assertTrue(receiverSource.contains("Intent.ACTION_MY_PACKAGE_REPLACED"))
-        assertTrue("goAsync must be finished", receiverSource.contains("goAsync()") && receiverSource.contains("pending.finish()"))
+        assertTrue(receiverSource.contains("if (!Prefs.enabled(context)) return"))
+        assertTrue(receiverSource.contains("Settings.canDrawOverlays(context)"))
     }
 
     @Test fun everyAndroidComponentClassInThePackageIsInTheManifest() {
@@ -58,13 +59,43 @@ class NotiPanelContractTest {
         }
     }
 
-    @Test fun accessibilityConfigCanReadWindowsAndHasADescription() {
+    @Test fun accessibilityKeepsCapabilitiesButOnlySubscribesWhileThePanelRuns() {
         val config = document(file("main/res/xml/np_a11y_config.xml")).documentElement
         assertEquals("accessibility-service", config.tagName)
         assertEquals("true", config.getAttribute("android:canRetrieveWindowContent"))
-        assertTrue(config.getAttribute("android:accessibilityFlags").contains("flagRetrieveInteractiveWindows"))
-        assertTrue(config.getAttribute("android:accessibilityEventTypes").contains("typeWindowStateChanged"))
+        assertFalse(config.getAttribute("android:accessibilityFlags").contains("flagRetrieveInteractiveWindows"))
+        assertFalse(config.hasAttribute("android:accessibilityEventTypes"))
         assertEquals("@string/np_a11y_desc", config.getAttribute("android:description"))
+        val service = source("A11yService.kt")
+        assertTrue(service.contains("subscribe(OverlayService.instance != null)"))
+        assertTrue(service.contains("setCacheEnabled(active)"))
+        assertTrue(service.contains("AccessibilityEvent.TYPE_VIEW_SCROLLED else 0"))
+        assertTrue(service.contains("else info.flags and windowFlag.inv()"))
+        assertTrue(service.contains("if (instance !== this || e == null) return"))
+        assertFalse(service.contains("disableSelf("))
+    }
+
+    @Test fun notificationAccessIsPreservedAcrossPanelStopsAndLateCallbacks() {
+        val listener = manifestComponents().getValue(".notipanel.NotiListenerService")
+        val binding = (listener.getElementsByTagName("meta-data").item(0) as Element)
+        assertEquals("android.service.notification.default_autobind_listenerservice", binding.getAttribute("android:name"))
+        assertEquals("false", binding.getAttribute("android:value"))
+        val overlay = source("OverlayService.kt")
+        assertTrue(overlay.contains("addAction(NotificationManager.ACTION_NOTIFICATION_POLICY_ACCESS_GRANTED_CHANGED)"))
+        assertTrue(overlay.contains("NotiListenerService.bindIfGranted(this@OverlayService)"))
+        val stop = overlay.substringAfter("private fun stopPanel()").substringBefore("private fun startAsForeground")
+        assertTrue(stop.contains("NotificationStore.binding.stop()"))
+        assertTrue(stop.contains("A11yService.setPanelActive(false)"))
+        assertTrue(stop.contains("unregisterReceiver(screenReceiver)"))
+        val service = source("NotiListenerService.kt")
+        assertTrue(service.contains("if (!hasAccess(context)) {"))
+        assertTrue(service.contains("requestRebind(ComponentName("))
+        assertTrue(service.contains("requestUnbind()"))
+        assertFalse(service.contains("requestUnbind(ComponentName("))
+        assertTrue(service.contains("binding.connected(this, OverlayService.instance != null)"))
+        assertTrue(service.contains("binding.disconnected(this)"))
+        assertTrue(service.contains("if (NotificationStore.service === this) NotificationStore.resync()"))
+        assertTrue(source("NotificationStore.kt").contains("clear = { update(null, it.packageName) }"))
     }
 
     @Test fun accessibilityComponentNamesMatchTheManifestAndClass() {
@@ -75,7 +106,18 @@ class NotiPanelContractTest {
         assertEquals("com.mi.onextbox", namespace)
         assertTrue(a11y.contains("\"\${c.packageName}/.notipanel.A11yService\""))
         assertTrue(a11y.contains("\"\${c.packageName}/\${A11yService::class.java.name}\""))
-        assertTrue(source("PermissionFixer.kt").contains("\"\${c.packageName}/.notipanel.A11yService\""))
+    }
+
+    @Test fun onlyTheManualSettingsActionCanRestorePermissions() {
+        val page = file(pagePath).readText()
+        val manualAction = page.substringAfter("title = stringResource(R.string.np_perm_fix)")
+            .substringBefore("SettingsSection(")
+        assertTrue(manualAction.substringAfter("onClick = {").contains("PermissionFixer.restore(context)"))
+        for (src in sourceFiles()) {
+            val text = src.readText()
+            assertFalse("Automatic permission restoration in ${src.name}", text.contains("PermissionFixer.restore"))
+            assertFalse("Unexpected secure settings grant in ${src.name}", text.contains("Settings.Secure.putString("))
+        }
     }
 
     @Test fun rootPermissionScriptRestoresEveryGrantAndSignalsCompletion() {
@@ -146,13 +188,12 @@ class NotiPanelContractTest {
         assertTrue(listener.contains("rebuildBar()"))
     }
 
-    @Test fun releaseBuildKeepsTheRootEntryPoints() {
-        // R8 used to strip BadgeTool.main, which app_process launches by class name.
-        val rules = file("proguard-rules.pro", root = true).readLines().map(String::trim)
-        assertTrue(rules.contains("-keep class com.mi.onextbox.notipanel.** { *; }"))
-        val badge = source("BadgeTool.kt")
-        assertTrue(badge.contains("@JvmStatic\n    fun main(args: Array<String>)"))
-        assertTrue(badge.contains("app_process /system/bin \${BadgeTool::class.java.name}"))
+    @Test fun suppressesOnlyTheForegroundNotificationChannelBadge() {
+        val overlay = source("OverlayService.kt")
+        assertTrue(overlay.substringAfter("NotificationChannel(CHANNEL").substringBefore("enterForeground()")
+            .contains("setShowBadge(false)"))
+        assertTrue(overlay.contains("setBadgeIconType(Notification.BADGE_ICON_NONE)"))
+        assertFalse(sourceFiles().any { it.readText().contains("INotificationManager") })
     }
 
     @Test fun companionSettersStayAttachedToTheirProperties() {

@@ -8,7 +8,12 @@ object NotificationStore {
     var items: List<StatusBarNotification> = emptyList()
         private set
 
-    var service: NotiListenerService? = null
+    internal val binding = PanelNotificationBinding<NotiListenerService>(
+        refresh = ::resync,
+        clear = { update(null, it.packageName) },
+        unbind = NotiListenerService::unbindFromSystem,
+    )
+    val service: NotiListenerService? get() = binding.current
 
     private val listeners = mutableSetOf<() -> Unit>()
 
@@ -18,7 +23,7 @@ object NotificationStore {
     /** 시스템에 실제로 떠 있는 알림 전부 (묶음 요약 포함) */
     private var raw: List<StatusBarNotification> = emptyList()
 
-    fun update(all: Array<StatusBarNotification>?, ownPackage: String) {
+    private fun update(all: Array<StatusBarNotification>?, ownPackage: String) {
         raw = (all ?: emptyArray()).toList()
         items = raw
             .filter {

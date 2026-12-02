@@ -866,7 +866,7 @@ object LspConfig {
     }
 
     private const val KEY_NATIVE_NOTIFY_ICON = "native_notify_icon_enabled"
-    private const val KEY_EXTREME_REFRESH_165 = "extreme_refresh_165_enabled"
+    internal const val KEY_EXTREME_REFRESH_165 = "extreme_refresh_165_enabled"
     private const val KEY_RECENT_TASK_RADIUS = "recent_task_radius_enabled"
     private const val KEY_AOD_ENHANCE = "aod_enhance_enabled"
     private const val KEY_ASSISTANT_POWER_MODE = "assistant_power_mode"
@@ -913,9 +913,9 @@ object LspConfig {
     private const val KEY_SETTINGS_SKIP_SPECIAL_PERMISSION_RISK_CONFIRM = "settings_skip_special_permission_risk_confirm"
     private const val KEY_SETTINGS_RESTORE_APP_OPEN_BUTTON = "settings_restore_app_open_button"
     private const val KEY_WALLPAPERS_RED_ONE_ENTRY = "wallpapers_red_one_entry"
-    private const val KEY_SETTINGS_UNLOCK_REFRESH_RATE = "settings_unlock_refresh_rate"
+    internal const val KEY_SETTINGS_UNLOCK_REFRESH_RATE = "settings_unlock_refresh_rate"
     private const val KEY_SETTINGS_DISABLE_ADAPTIVE_REFRESH_RATE = "settings_disable_adaptive_refresh_rate"
-    private const val KEY_SETTINGS_FORCE_GLOBAL_EXTREME_REFRESH_RATE =
+    internal const val RETIRED_GLOBAL_EXTREME_REFRESH_KEY =
         "settings_force_global_extreme_refresh_rate"
     private const val KEY_GMS_REGION_RESTRICTION_BYPASS = "gms_region_restriction_bypass"
     private const val KEY_ESIM_REGION_RESTRICTION_BYPASS = "esim_region_restriction_bypass"
@@ -1212,7 +1212,7 @@ object LspConfig {
     private const val SETTINGS_KEY_SETTINGS_SKIP_SPECIAL_PERMISSION_RISK_CONFIRM = "oost_settings_skip_special_permission_risk_confirm"
     private const val SETTINGS_KEY_SETTINGS_RESTORE_APP_OPEN_BUTTON = "oost_settings_restore_app_open_button"
     private const val SETTINGS_KEY_WALLPAPERS_RED_ONE_ENTRY = "oost_wallpapers_red_one_entry"
-    private const val SETTINGS_KEY_SETTINGS_UNLOCK_REFRESH_RATE = "oost_settings_unlock_refresh_rate"
+    internal const val SETTINGS_KEY_SETTINGS_UNLOCK_REFRESH_RATE = "oost_settings_unlock_refresh_rate"
     private const val SETTINGS_KEY_SETTINGS_DISABLE_ADAPTIVE_REFRESH_RATE = SettingsFixedRefreshRateRules.TOGGLE_KEY
     private const val SETTINGS_KEY_SETTINGS_FORCE_GLOBAL_EXTREME_REFRESH_RATE =
         "oost_settings_force_global_extreme_refresh_rate"
@@ -1298,7 +1298,6 @@ object LspConfig {
     private const val DEFAULT_WALLPAPERS_RED_ONE_ENTRY = false
     private const val DEFAULT_SETTINGS_UNLOCK_REFRESH_RATE = false
     private const val DEFAULT_SETTINGS_DISABLE_ADAPTIVE_REFRESH_RATE = false
-    private const val DEFAULT_SETTINGS_FORCE_GLOBAL_EXTREME_REFRESH_RATE = false
     private const val DEFAULT_GMS_REGION_RESTRICTION_BYPASS = false
     private const val DEFAULT_ESIM_REGION_RESTRICTION_BYPASS = false
     private const val DEFAULT_ESIM_CONFIRMATION_CODE_PROMPT = false
@@ -2210,20 +2209,9 @@ object LspConfig {
                 return
             }
         } else null
-        setSyncedBooleanPreference(
-            context = context,
-            prefsKey = KEY_SETTINGS_UNLOCK_REFRESH_RATE,
-            enabled = enabled,
-            propertyKeys = listOf(
-                PERSIST_PROP_KEY_SETTINGS_UNLOCK_REFRESH_RATE,
-                PROP_KEY_SETTINGS_UNLOCK_REFRESH_RATE,
-            ),
-            settingsGlobalKey = SETTINGS_KEY_SETTINGS_UNLOCK_REFRESH_RATE,
-        )
-        // One switch: 165 Hz in the Settings menu also applies it to every ordinary app.
-        if (isSettingsForceGlobalExtremeRefreshRateEnabled(context) != enabled) {
-            setSettingsForceGlobalExtremeRefreshRateEnabled(context, enabled)
-        }
+        if (!prefs(context).edit().putBoolean(KEY_SETTINGS_UNLOCK_REFRESH_RATE, enabled).commitOrReport()) return
+        syncReadableState(context)
+        syncRefreshRateUnlockMirrors(enabled)
         // Do this only on an actual off -> on transition, never at boot synchronization or
         // while disabling. Later 90/120/extreme selections remain exclusively OEM menu actions.
         if (initialization != null && isSettingsRefreshRateUnlocked(context)) {
@@ -2237,15 +2225,16 @@ object LspConfig {
         }
     }
 
-    fun isSettingsForceGlobalExtremeRefreshRateEnabled(context: Context): Boolean {
-        return LspPreferenceStore.readBoolean(context, KEY_SETTINGS_FORCE_GLOBAL_EXTREME_REFRESH_RATE, DEFAULT_SETTINGS_FORCE_GLOBAL_EXTREME_REFRESH_RATE)
-    }
-
-    fun setSettingsForceGlobalExtremeRefreshRateEnabled(context: Context, enabled: Boolean) {
-        setSyncedBooleanPreference(
-            context = context,
-            prefsKey = KEY_SETTINGS_FORCE_GLOBAL_EXTREME_REFRESH_RATE,
-            enabled = enabled,
+    private fun syncRefreshRateUnlockMirrors(enabled: Boolean) {
+        val value = if (enabled) "1" else "0"
+        syncScalarState(
+            value = value,
+            propertyKeys = listOf(PERSIST_PROP_KEY_SETTINGS_UNLOCK_REFRESH_RATE, PROP_KEY_SETTINGS_UNLOCK_REFRESH_RATE),
+            settingsGlobalKey = SETTINGS_KEY_SETTINGS_UNLOCK_REFRESH_RATE,
+        )
+        // An older system_server may still observe this mirror until its hooks have reloaded.
+        syncScalarState(
+            value = value,
             propertyKeys = listOf(
                 PERSIST_PROP_KEY_SETTINGS_FORCE_GLOBAL_EXTREME_REFRESH_RATE,
                 PROP_KEY_SETTINGS_FORCE_GLOBAL_EXTREME_REFRESH_RATE,
@@ -2757,6 +2746,7 @@ object LspConfig {
         )
     }
 
+    @Synchronized
     fun resetToDefaults(context: Context): Boolean {
         com.mi.onextbox.boot.DisplayDensity.restore(context)
         require(prefs(context).edit().clear().commit()) {
@@ -2883,10 +2873,6 @@ object LspConfig {
             setWallpapersRedOneEntryEnabled(context, DEFAULT_WALLPAPERS_RED_ONE_ENTRY)
             setSettingsRefreshRateUnlocked(context, DEFAULT_SETTINGS_UNLOCK_REFRESH_RATE)
             setSettingsDisableAdaptiveRefreshRateEnabled(context, DEFAULT_SETTINGS_DISABLE_ADAPTIVE_REFRESH_RATE)
-            setSettingsForceGlobalExtremeRefreshRateEnabled(
-                context,
-                DEFAULT_SETTINGS_FORCE_GLOBAL_EXTREME_REFRESH_RATE,
-            )
             setSettingsRestoreSmartLockEnabled(context, DEFAULT_SETTINGS_RESTORE_SMART_LOCK)
             setSettingsForceGoogleEntryEnabled(context, DEFAULT_SETTINGS_FORCE_GOOGLE_ENTRY)
             setGmsRegionRestrictionBypassEnabled(context, DEFAULT_GMS_REGION_RESTRICTION_BYPASS)
@@ -2967,6 +2953,7 @@ object LspConfig {
         return executeSyncCommands("LSP reset", batchedCommands)
     }
 
+    @Synchronized
     fun syncTogglesForBoot(context: Context): Boolean {
         val nativeEnabled = isNativeNotifyIconEnabled(context)
         val extremeRefresh165Enabled = isExtremeRefresh165Enabled(context)
@@ -3015,8 +3002,6 @@ object LspConfig {
         val wallpapersRedOneEntry = isWallpapersRedOneEntryEnabled(context)
         val settingsUnlockRefreshRate = isSettingsRefreshRateUnlocked(context)
         val settingsDisableAdaptiveRefreshRate = isSettingsDisableAdaptiveRefreshRateEnabled(context)
-        val settingsForceGlobalExtremeRefreshRate =
-            isSettingsForceGlobalExtremeRefreshRateEnabled(context)
         val settingsRestoreSmartLock = isSettingsRestoreSmartLockEnabled(context)
         val settingsForceGoogleEntry = isSettingsForceGoogleEntryEnabled(context)
         val gmsRegionRestrictionBypass = isGmsRegionRestrictionBypassEnabled(context)
@@ -3506,27 +3491,12 @@ object LspConfig {
             ),
             settingsGlobalKey = SETTINGS_KEY_WALLPAPERS_RED_ONE_ENTRY,
         )
-        syncScalarState(
-            value = if (settingsUnlockRefreshRate) "1" else "0",
-            propertyKeys = listOf(
-                PERSIST_PROP_KEY_SETTINGS_UNLOCK_REFRESH_RATE,
-                PROP_KEY_SETTINGS_UNLOCK_REFRESH_RATE,
-            ),
-            settingsGlobalKey = SETTINGS_KEY_SETTINGS_UNLOCK_REFRESH_RATE,
-        )
+        syncRefreshRateUnlockMirrors(settingsUnlockRefreshRate)
         syncScalarState(
             value = if (settingsDisableAdaptiveRefreshRate) "1" else "0",
             propertyKeys = listOf(PERSIST_PROP_KEY_SETTINGS_DISABLE_ADAPTIVE_REFRESH_RATE,
                 PROP_KEY_SETTINGS_DISABLE_ADAPTIVE_REFRESH_RATE),
             settingsGlobalKey = SETTINGS_KEY_SETTINGS_DISABLE_ADAPTIVE_REFRESH_RATE,
-        )
-        syncScalarState(
-            value = if (settingsForceGlobalExtremeRefreshRate) "1" else "0",
-            propertyKeys = listOf(
-                PERSIST_PROP_KEY_SETTINGS_FORCE_GLOBAL_EXTREME_REFRESH_RATE,
-                PROP_KEY_SETTINGS_FORCE_GLOBAL_EXTREME_REFRESH_RATE,
-            ),
-            settingsGlobalKey = SETTINGS_KEY_SETTINGS_FORCE_GLOBAL_EXTREME_REFRESH_RATE,
         )
         syncScalarState(
             value = if (settingsRestoreSmartLock) "1" else "0",
@@ -4135,16 +4105,6 @@ object LspConfig {
             settingsKey = SETTINGS_KEY_SETTINGS_UNLOCK_REFRESH_RATE,
             prefsKey = KEY_SETTINGS_UNLOCK_REFRESH_RATE,
             defaultValue = DEFAULT_SETTINGS_UNLOCK_REFRESH_RATE,
-        )
-    }
-
-    fun isSettingsForceGlobalExtremeRefreshRateEnabledXposed(): Boolean {
-        return readXposedBooleanWithFallback(
-            persistPropertyKey = PERSIST_PROP_KEY_SETTINGS_FORCE_GLOBAL_EXTREME_REFRESH_RATE,
-            propertyKey = PROP_KEY_SETTINGS_FORCE_GLOBAL_EXTREME_REFRESH_RATE,
-            settingsKey = SETTINGS_KEY_SETTINGS_FORCE_GLOBAL_EXTREME_REFRESH_RATE,
-            prefsKey = KEY_SETTINGS_FORCE_GLOBAL_EXTREME_REFRESH_RATE,
-            defaultValue = DEFAULT_SETTINGS_FORCE_GLOBAL_EXTREME_REFRESH_RATE,
         )
     }
 

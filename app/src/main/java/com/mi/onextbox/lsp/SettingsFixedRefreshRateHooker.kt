@@ -169,13 +169,16 @@ internal object SettingsFixedRefreshRateHooker {
             State(policy, checkNotNull(fields.coreInstance.get(policy)), checkNotNull(fields.lock.get(policy)), rate, rates)
         }.onFailure { HookLog.w(TAG, "Could not resolve selected physical refresh rate", it) }.getOrNull()
         SettingsFixedRefreshIdleBridge.ensureBound()
+        if ((previous == null) != (state == null)) RefreshRateIdleHooker.fixedSelectionChanged()
         if (state == null) SettingsFixedRefreshIdleBridge.setRequested(false)
         if (state != previous) HookLog.i(TAG, "Fixed refresh target: ${state?.selected ?: 0f} Hz")
         return state != previous
     }
 
     fun clear() {
+        val wasFixed = hasFixedSelection()
         state = null
+        if (wasFixed) RefreshRateIdleHooker.fixedSelectionChanged()
         SettingsFixedRefreshIdleBridge.setRequested(false)
     }
 

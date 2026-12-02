@@ -157,7 +157,7 @@
     <string name="feature_settings_c15_about_layout_summary">ColorOS 15 カードとデバイス情報の情報レイアウトを使用し、ColorOS 17 の角を丸く保ちます</string>
     <string name="feature_group_screen_refresh_rate">画面のリフレッシュ レート</string>
     <string name="feature_settings_unlock_refresh_rate_title">165Hz のロックを解除</string>
-    <string name="feature_settings_unlock_refresh_rate_summary">システム設定のリフレッシュレートメニューに 165Hz を追加し（画面が対応していれば 90Hz も）、165Hz を選ぶとメーカー指定のアプリだけでなくすべての一般アプリに適用します。165Hz 使用中に 2 秒間画面に触れないと 120Hz モードに切り替えて LTPO が 1Hz まで下がり、画面に触れるとすぐ 165Hz に戻ります。1Hz の動作は再起動後に反映されます</string>
+    <string name="feature_settings_unlock_refresh_rate_summary">システム設定のリフレッシュレートメニューに 165Hz を追加し（画面が対応していれば 90Hz も）、165Hz を選ぶとメーカー指定のアプリだけでなくすべての一般アプリに適用します。165Hz 使用中に 2 秒間画面に触れないと 120Hz モードに切り替えて LTPO が 1Hz まで下がり、画面に触れるとすぐ 165Hz に戻ります。</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_title">グローバルな極端なリフレッシュ レートを強制する</string>
     <string name="feature_settings_force_global_extreme_refresh_rate_summary">選択したネイティブの極端なリフレッシュ レートをシステム全体のリフレッシュ レート戦略に適用します</string>
     <string name="feature_settings_international_title">グローバル設定を有効にする</string>
@@ -2559,7 +2559,4 @@
     <string name="np_need_allow">許可が必要</string>
     <string name="np_state_on">オン</string>
     <string name="np_state_off">オフ</string>
-    <string name="np_keep_secure">再起動後も権限を自動維持：オン ✓</string>
-    <string name="np_keep_root">再起動のたびに root で権限を自動復元します</string>
-    <string name="np_keep_adb">再起動後にユーザー補助が解除される場合は、スマホをPCに接続して以下のコマンドを一度だけ実行してください。それ以降はアプリが自動で再びオンにします。\n\nadb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS</string>
 </resources>

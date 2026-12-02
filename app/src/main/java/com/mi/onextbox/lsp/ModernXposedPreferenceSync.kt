@@ -197,6 +197,9 @@ object ModernXposedPreferenceSync : XposedServiceHelper.OnServiceListener {
                         SideKeySettings.enforceDisabled(it)
                         AospUiSettings.enforcePaused(it)
                         GoogleMessagesConfig.removeRetiredPreferences(it)
+                        if (it.contains(LspConfig.RETIRED_GLOBAL_EXTREME_REFRESH_KEY)) {
+                            check(it.edit().remove(LspConfig.RETIRED_GLOBAL_EXTREME_REFRESH_KEY).commit())
+                        }
                         if (it.contains("mcs_push_monitor_enabled")) {
                             check(it.edit().remove("mcs_push_monitor_enabled").commit())
                         }
