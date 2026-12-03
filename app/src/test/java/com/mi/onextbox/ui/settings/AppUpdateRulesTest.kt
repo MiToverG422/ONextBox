@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AppUpdateRulesTest {
+    @Test fun finalEditionIsAStableUpdateFromOlderReleasesAndCi() {
+        val version = "17.0.3.180 Final Edition"
+        val tag = "V17.0.3.180-Final-Edition"
+        val asset = "onextbox-17.0.3.180-Final-Edition-EX01-release.apk"
+        assertTrue(AppUpdateRules.acceptsRelease(tag, false, false, UpdateChannel.Release))
+        assertFalse(AppUpdateRules.acceptsRelease(tag, false, false, UpdateChannel.Ci))
+        assertEquals(version, AppUpdateRules.releaseVersionName(tag, "", asset))
+        assertEquals(version, AppUpdateRules.releaseVersionName("", "", asset))
+        assertTrue(AppUpdateRules.isNewerVersion(version, "17.0.3.179"))
+        assertTrue(AppUpdateRules.isNewerInstallableVersion(version, "17.0.3.180-CI-abcdef12", 10180, 10180))
+        assertTrue(AppUpdateRules.isNewerVersion(version, "17.0.3.180"))
+        assertFalse(AppUpdateRules.isNewerVersion(tag, version))
+        assertFalse(AppUpdateRules.isNewerVersion(version, "17.0.3.181"))
+    }
+
     @Test fun newVersionSeriesUpgradesBothLegacyReleaseAndLegacyBeta() {
         assertTrue(AppUpdateRules.isNewerVersion("17.0.3.94", "17.0.2.310"))
         assertTrue(AppUpdateRules.isNewerVersion("17.0.3.94", "17.0.2.310_Beta10"))

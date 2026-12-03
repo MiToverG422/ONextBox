@@ -165,22 +165,23 @@ jobs:
               entry, = json.loads((directory / "output-metadata.json").read_text())["elements"]
               entries[variant] = entry
           version = entries["release"]["versionName"]
+          version_slug = version.replace(" ", "-")
           code = entries["release"]["versionCode"]
           debug = entries["debug"]
           if (debug["versionName"], debug["versionCode"]) != (version, code):
               raise SystemExit("Debug and Release APK version metadata differ.")
           if os.environ["GITHUB_REF_TYPE"] == "tag":
-              if os.environ["GITHUB_REF_NAME"][1:] != version:
-                  raise SystemExit(f"Expected tag V{version} for this commit.")
+              if os.environ["GITHUB_REF_NAME"][1:] != version_slug:
+                  raise SystemExit(f"Expected tag V{version_slug} for this commit.")
               (dist / "apk-metadata.json").write_text(
                   json.dumps({"versionName": version, "versionCode": code}) + "\n",
                   encoding="utf-8",
               )
           for variant, entry in entries.items():
               source = Path("app/build/outputs/apk") / variant / entry["outputFile"]
-              shutil.copy2(source, dist / f"onextbox-{version}-EX01-{variant}.apk")
+              shutil.copy2(source, dist / f"onextbox-{version_slug}-EX01-{variant}.apk")
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              print(f"version_name={version}", f"version_code={code}", sep="\n", file=output)
+              print(f"version_name={version}", f"version_slug={version_slug}", f"version_code={code}", sep="\n", file=output)
           PY
 
       - name: Verify APK signatures and checksums
@@ -199,14 +200,14 @@ jobs:
         id: release_apk
         uses: actions/upload-artifact@v7
         with:
-          path: dist/onextbox-${{ steps.apks.outputs.version_name }}-EX01-release.apk
+          path: dist/onextbox-${{ steps.apks.outputs.version_slug }}-EX01-release.apk
           archive: false
           if-no-files-found: error
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v7
         with:
-          path: dist/onextbox-${{ steps.apks.outputs.version_name }}-EX01-debug.apk
+          path: dist/onextbox-${{ steps.apks.outputs.version_slug }}-EX01-debug.apk
           archive: false
           if-no-files-found: error
 
@@ -267,5 +268,6 @@ jobs:
           TG_RELEASE_THREAD_ID: ${{ secrets.TELEGRAM_RELEASE_THREAD_ID }}
           BUILD_CHANNEL: ${{ steps.channel.outputs.name }}
           VERSION_NAME: ${{ steps.apks.outputs.version_name }}
+          VERSION_SLUG: ${{ steps.apks.outputs.version_slug }}
           VERSION_CODE: ${{ steps.apks.outputs.version_code }}
         run: bash .github/scripts/send-telegram-apks.sh

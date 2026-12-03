@@ -30,6 +30,17 @@ class ReleaseNotesLookupTest {
         assertFalse(entry.copy(name = "ONextBox CI 17.0.3.95-CI-abcdef12").matches(version))
     }
 
+    @Test fun finalEditionResolvesItsExactTagFromTheInstalledDisplayName() {
+        val version = "17.0.3.180 Final Edition"
+        val entry = release("V17.0.3.180-Final-Edition")
+        val found = ReleaseNotesLookup.find(version, { _, tag ->
+            assertEquals(entry.tag, tag)
+            entry
+        }, { _, _ -> error("Expected the exact Final Edition tag") })
+        assertEquals(entry, found)
+        assertFalse(entry.matches("17.0.3.180"))
+    }
+
     @Test fun missingExactStableTagFallsBackToTitleOrAsset() {
         val version = "17.0.3.94"
         for (entry in listOf(release("release-build", "ONextBox $version"),

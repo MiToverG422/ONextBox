@@ -74,7 +74,7 @@ val buildChannel = providers.gradleProperty("ONEXTBOX_BUILD_CHANNEL").orElse("re
 require(buildChannel == "ci" || buildChannel == "release") { "ONEXTBOX_BUILD_CHANNEL must be ci or release." }
 val baseVersionName = "$versionBase.$commitCount"
 val onextBoxVersionName = if (buildChannel == "ci") "$baseVersionName-CI-${gitOutput("rev-parse", "--short=8", "HEAD")}"
-    else baseVersionName
+    else "$baseVersionName Final Edition"
 val androidVersionCode = 10_000 + commitCount
 val appVersionCodeLabel = "EX01"
 

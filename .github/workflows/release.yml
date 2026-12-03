@@ -43,16 +43,17 @@ jobs:
           set -euo pipefail
           version_name=$(jq -er '.versionName' dist/apk-metadata.json)
           version_code=$(jq -er '.versionCode' dist/apk-metadata.json)
-          if [[ "$version_name" != "${GITHUB_REF_NAME:1}" || ! "$version_code" =~ ^[0-9]+$ ]]; then
+          version_slug=${version_name// /-}
+          if [[ "$version_slug" != "${GITHUB_REF_NAME:1}" || ! "$version_code" =~ ^[0-9]+$ ]]; then
             echo "::error::The APK metadata does not match the release tag."
             exit 1
           fi
-          printf 'version_name=%s\nversion_code=%s\n' "$version_name" "$version_code" >> "$GITHUB_OUTPUT"
+          printf 'version_name=%s\nversion_slug=%s\nversion_code=%s\n' "$version_name" "$version_slug" "$version_code" >> "$GITHUB_OUTPUT"
 
       - name: Download verified APKs
         uses: actions/download-artifact@v8
         with:
-          pattern: onextbox-${{ steps.apks.outputs.version_name }}-EX01-*.apk
+          pattern: onextbox-${{ steps.apks.outputs.version_slug }}-EX01-*.apk
           path: dist
           merge-multiple: true
           skip-decompress: true
@@ -61,12 +62,12 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION_NAME: ${{ steps.apks.outputs.version_name }}
+          VERSION_SLUG: ${{ steps.apks.outputs.version_slug }}
         run: |
           set -euo pipefail
           apks=(
-            "dist/onextbox-$VERSION_NAME-EX01-release.apk"
-            "dist/onextbox-$VERSION_NAME-EX01-debug.apk"
+            "dist/onextbox-$VERSION_SLUG-EX01-release.apk"
+            "dist/onextbox-$VERSION_SLUG-EX01-debug.apk"
           )
           for apk in "${apks[@]}"; do
             test -s "$apk"
@@ -96,5 +97,6 @@ jobs:
           TG_RELEASE_THREAD_ID: ${{ secrets.TELEGRAM_RELEASE_THREAD_ID }}
           BUILD_CHANNEL: release
           VERSION_NAME: ${{ steps.apks.outputs.version_name }}
+          VERSION_SLUG: ${{ steps.apks.outputs.version_slug }}
           VERSION_CODE: ${{ steps.apks.outputs.version_code }}
         run: bash .github/scripts/send-telegram-apks.sh

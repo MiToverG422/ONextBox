@@ -31,8 +31,8 @@ if [[ "$channel" == Release ]]; then
 
     if [[ "$GITHUB_REF_TYPE" == tag ]]; then
         read_release "$GITHUB_REF_NAME" >"$release_json"
-    elif ! read_release "V$VERSION_NAME" >"$release_json" 2>/dev/null &&
-        ! read_release "v$VERSION_NAME" >"$release_json" 2>/dev/null; then
+    elif ! read_release "V$VERSION_SLUG" >"$release_json" 2>/dev/null &&
+        ! read_release "v$VERSION_SLUG" >"$release_json" 2>/dev/null; then
         printf '{}\n' >"$release_json"
     fi
 fi
@@ -196,7 +196,7 @@ sys.stdout.buffer.write(caption.encode("utf-8"))
 PY
 )
 
-apk="dist/onextbox-$VERSION_NAME-EX01-release.apk"
+apk="dist/onextbox-$VERSION_SLUG-EX01-release.apk"
 response=$(curl --silent --show-error --max-time 240 \
     "${destination[@]}" \
     --form-string "caption=$caption" \
