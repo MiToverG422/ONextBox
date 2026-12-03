@@ -14,26 +14,26 @@ import android.widget.Checkable
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernReflect
 import io.github.libxposed.api.XposedInterface
+import java.lang.reflect.Executable
+import java.lang.reflect.Method
 import java.util.WeakHashMap
 
 /** Identifies the control's state before deciding whether its original fill should be kept. */
-internal class SoftLightSelection(private val enabled: () -> Boolean) {
+internal class SoftLightSelection(val enabled: () -> Boolean) {
     private val drawing = ThreadLocal<Int>()
-    private val applied = WeakHashMap<RuntimeShader, Int>()
+    private val applied = GlassSelectionUniform<RuntimeShader> { shader, value ->
+        shader.setFloatUniform("onbSelectionState", value.toFloat())
+    }
     private val controlBackgrounds = WeakHashMap<Drawable, Boolean>()
     private var activeAttr = 0
 
-    fun currentControlState() = drawing.get() ?: 0
-    fun copyState(from: RuntimeShader, to: RuntimeShader) {
-        synchronized(applied) {
-            val value = applied[from] ?: return
-            to.setFloatUniform("onbSelectionState", value.toFloat())
-            applied[to] = value
-        }
-    }
+    fun initialize(shader: RuntimeShader) = applied.update(shader, drawing.get() ?: 0)
+    fun copyState(from: RuntimeShader, to: RuntimeShader) = applied.copy(from, to)
     private inline fun withControlState(white: Boolean, active: Boolean = white, draw: () -> Any?): Any? {
         val previous = drawing.get()
-        drawing.set(if (white) 3 else if (active) -1 else 0)
+        val next = if (white) 3 else if (active) -1 else 0
+        if (previous == next) return draw()
+        drawing.set(next)
         return try { draw() } finally { if (previous == null) drawing.remove() else drawing.set(previous) }
     }
 
@@ -42,6 +42,18 @@ internal class SoftLightSelection(private val enabled: () -> Boolean) {
     }
 
     companion object {
+        private const val TILE = "com.oplus.systemui.qs.base.res.drawable.MixColorTileDrawable"
+        private const val DEVICE = "com.oplus.systemui.plugins.drawable.MixColorPluginDrawable"
+
+        fun ownsLegacyDraw(member: Executable) = member is Method && member.name == "draw" &&
+            (member.declaringClass.name == TILE || member.declaringClass.name == DEVICE) &&
+            member.returnType == Void.TYPE && member.parameterTypes.contentEquals(arrayOf(Canvas::class.java))
+
+        fun isControlView(view: View): Boolean {
+            val background = view.background?.javaClass?.name
+            return background == TILE || background == DEVICE || QsDeviceCardCorners.isDeviceView(view)
+        }
+
         fun white(color: Int) = Color.alpha(color) >= 160 &&
             minOf(Color.red(color), Color.green(color), Color.blue(color)) >= 180 &&
             maxOf(Color.red(color), Color.green(color), Color.blue(color)) -
@@ -78,7 +90,7 @@ internal class SoftLightSelection(private val enabled: () -> Boolean) {
     }
 
     fun installDeviceCards(loader: ClassLoader, preserve: () -> Boolean, report: (String) -> Unit) {
-        val plugin = ModernReflect.findClassIfExists("com.oplus.systemui.plugins.drawable.MixColorPluginDrawable", loader) ?: return
+        val plugin = ModernReflect.findClassIfExists(DEVICE, loader) ?: return
         val recipes = WhiteRecipes(loader)
         val config = plugin.getDeclaredField("config").apply { isAccessible = true }
         val recipe = config.type.getMethod("getBlurMixConfig")
@@ -93,13 +105,12 @@ internal class SoftLightSelection(private val enabled: () -> Boolean) {
         val shapes = QsSliderProgressShape()
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val draw = plugin.getDeclaredMethod("draw", Canvas::class.java)
-        ModernHookRegistry.installFast("soft-light:device-background", draw, XposedInterface.Hooker { chain ->
+        ModernHookRegistry.installFastMigrating("soft-light:device-background", draw, 0, XposedInterface.Hooker { chain ->
             if (!enabled()) return@Hooker chain.proceed()
             val owner = chain.thisObject as DrawableWrapper
             if (!recipes.active(owner, recipe.invoke(config.get(owner)))) return@Hooker chain.proceed()
             val view = owner.callback as? View ?: return@Hooker chain.proceed()
-            val card = generateSequence(view as View?) { it.parent as? View }.take(4)
-                .firstOrNull { QsDeviceCardCorners.isDeviceView(it) } ?: return@Hooker chain.proceed()
+            val card = deviceCard(view) ?: return@Hooker chain.proceed()
             synchronized(controlBackgrounds) { controlBackgrounds[owner] = true }
             if (!preserve()) return@Hooker withControlState(true) { chain.proceed() }
             val drawn = runCatching {
@@ -121,10 +132,19 @@ internal class SoftLightSelection(private val enabled: () -> Boolean) {
         })
     }
 
+    private fun deviceCard(view: View): View? {
+        var candidate = view
+        repeat(4) {
+            if (QsDeviceCardCorners.isDeviceView(candidate)) return candidate
+            candidate = candidate.parent as? View ?: return null
+        }
+        return null
+    }
+
     fun installTiles(loader: ClassLoader, preserveControlWhite: () -> Boolean, report: (String) -> Unit) {
         val flag = ModernReflect.findClassIfExists("com.oplus.systemui.qs.base.res.model.TileViewFlag", loader) ?: return
         activeAttr = flag.getMethod("getAttr").invoke(flag.getField("Active").get(null)) as Int
-        val tile = ModernReflect.findClassIfExists("com.oplus.systemui.qs.base.res.drawable.MixColorTileDrawable", loader) ?: return
+        val tile = ModernReflect.findClassIfExists(TILE, loader) ?: return
         val mask = tile.getDeclaredField("maskColor").apply { isAccessible = true }
         val path = tile.getMethod("getPath")
         val config = tile.getDeclaredField("currentConfig").apply { isAccessible = true }
@@ -134,17 +154,19 @@ internal class SoftLightSelection(private val enabled: () -> Boolean) {
         val recipes = WhiteRecipes(loader)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val draw = tile.getDeclaredMethod("draw", Canvas::class.java)
-        ModernHookRegistry.installFast("soft-light:tile-selection", draw, XposedInterface.Hooker { chain ->
+        ModernHookRegistry.installFastMigrating("soft-light:tile-selection", draw, 0, XposedInterface.Hooker { chain ->
             if (!enabled()) return@Hooker chain.proceed()
             val owner = chain.thisObject as Drawable
             val color = mask.getInt(owner)
-            val whiteRecipe = recipes.active(owner, first.invoke(config.get(owner)))
             val active = selected(owner.state)
-            val isWhite = whiteRecipe || (active && white(color))
+            // An already-white active mask is opaque enough to preserve on its own. Only a
+            // transparent mask can use the flat recipe path below.
+            val whiteMask = active && white(color)
+            val isWhite = whiteMask || recipes.active(owner, first.invoke(config.get(owner)))
             if (isWhite) synchronized(controlBackgrounds) { controlBackgrounds[owner] = true }
             // The native drawable composites the animated mask and deformation. Only replace
             // a settled, maskless white blur recipe; an opaque native mask already draws itself.
-            if (isWhite && whiteRecipe && Color.alpha(color) == 0 && preserveControlWhite() &&
+            if (isWhite && Color.alpha(color) == 0 && preserveControlWhite() &&
                 !(animator.get(owner) as ValueAnimator).isRunning && deforming.invoke(owner) != true) {
                 val shape = path.invoke(owner) as Path
                 if (!shape.isEmpty) {
@@ -188,25 +210,28 @@ internal class SoftLightSelection(private val enabled: () -> Boolean) {
         return if (marked) 1 else 0
     }
 
-    fun adapter(type: Class<*>, owns: (RuntimeShader) -> Boolean, changed: (RuntimeShader) -> Unit): ((Drawable) -> Unit)? {
-        val shaderField = type.declaredFields.singleOrNull { it.type.name == "com.oplus.posteffect.agsl.DrawableShader" } ?: return null
-        val programField = shaderField.type.declaredFields.singleOrNull { it.type == RuntimeShader::class.java } ?: return null
-        shaderField.isAccessible = true
-        programField.isAccessible = true
-        return update@{ drawable ->
-            if (!enabled()) return@update
-            val material = shaderField.get(drawable) ?: return@update
-            val shader = programField.get(material) as? RuntimeShader ?: return@update
-            if (!owns(shader)) return@update
-            val value = state(drawable)
-            val dirty = synchronized(applied) {
-                if (applied[shader] == value) false else {
-                    shader.setFloatUniform("onbSelectionState", value.toFloat())
-                    applied[shader] = value
-                    true
-                }
-            }
-            if (dirty) changed(shader)
-        }
+    fun apply(drawable: Drawable, shader: RuntimeShader) = applied.update(shader, state(drawable))
+}
+
+/** Tracks actual uniform writes, including initialization, so an identical first draw keeps the host snapshot. */
+internal class GlassSelectionUniform<S : Any>(private val write: (S, Int) -> Unit) {
+    private val applied = WeakHashMap<S, Int>()
+
+    @Synchronized fun update(shader: S, value: Int): Boolean {
+        if (applied[shader] == value) return false
+        write(shader, value)
+        applied[shader] = value
+        return true
     }
+
+    @Synchronized fun copy(from: S, to: S) {
+        applied[from]?.let { update(to, it) }
+    }
+}
+
+/** Both uniforms must be current before a RenderEffect snapshots them for a node. */
+internal inline fun refreshGlassDraw(panel: () -> Boolean, selection: () -> Boolean, rebind: () -> Unit) {
+    val panelChanged = panel()
+    val selectionChanged = selection()
+    if (panelChanged || selectionChanged) rebind()
 }

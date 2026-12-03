@@ -8,12 +8,23 @@ import com.mi.onextbox.lsp.compat.ModernReflect
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Method
 import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 /** COUI controls that expose native blur and tint parameters but no readable texture. */
 internal class SoftLightCouiPass(private val active: () -> Boolean, private val profile: () -> SoftLightGlassSettings.Profile, private val used: () -> Unit) {
-    private class Binding(val owner: Any?, val setter: Method, val original: Array<Any?>)
+    internal class Binding(val owner: Any?, val setter: Method, val original: Array<Any?>) {
+        companion object {
+            fun forCall(previous: Binding?, owner: Any?, setter: Method, args: List<Any?>): Binding {
+                // Do not retain the view or the framework-owned argument list in the weak map.
+                if (previous != null && previous.owner === owner && previous.setter === setter &&
+                    previous.original.indices.all { previous.original[it] == args[it + 1] }) return previous
+                return Binding(owner, setter, Array(args.size - 1) { args[it + 1] })
+            }
+        }
+    }
     private val materials = WeakHashMap<View, Binding>()
+    private val reported = AtomicBoolean()
 
     companion object {
         fun findSetter(loader: ClassLoader): Method? {
@@ -36,39 +47,48 @@ internal class SoftLightCouiPass(private val active: () -> Boolean, private val 
                 synchronized(materials) { materials.remove(view) }
                 return@Hooker chain.proceed()
             }
-            val args = chain.args.toTypedArray()
-            synchronized(materials) { materials[view] = Binding(chain.thisObject, setter, args.copyOfRange(1, args.size)) }
+            val args = chain.args
+            synchronized(materials) {
+                val previous = materials[view]
+                val binding = Binding.forCall(previous, chain.thisObject, setter, args)
+                if (binding !== previous) materials[view] = binding
+            }
             if (!active()) return@Hooker chain.proceed()
             val p = profile()
-            if (p.keepWhite && SoftLightSelection.selected(view) &&
-                (SoftLightSelection.white(args[2] as Int) || SoftLightSelection.white(args[4] as Int))) return@Hooker chain.proceed()
             val strength = p[SoftLightGlassSettings.Parameter.STRENGTH]
             if (strength == 0f) return@Hooker chain.proceed()
+            if (p.keepWhite && SoftLightSelection.selected(view) &&
+                (SoftLightSelection.white(args[2] as Int) || SoftLightSelection.white(args[4] as Int))) return@Hooker chain.proceed()
             val density = view.resources.displayMetrics.density
             val baseRadius = if (p.liquid) minOf(radius, 8f * density) else radius*.86f
             val targetRadius = p.plugin?.let { it.blur(p.fallbackSurface) * density }
                 ?: (radius + strength*(baseRadius*p[SoftLightGlassSettings.Parameter.BLUR]-radius))
-            args[1] = p.blurRadius(targetRadius, density)
-            for (index in listOf(2,4)) {
-                val color = args[index] as Int
+            val blurRadius = p.blurRadius(targetRadius, density)
+            val attenuation = if (p.liquid) .60f else .28f
+            fun attenuate(color: Int): Int {
                 val alpha = Color.alpha(color)
-                val attenuation = if (p.liquid) .60f else .28f
-                if (alpha in 1..254) args[index] = (color and 0x00ffffff) or ((alpha*(1f-attenuation*strength)).roundToInt() shl 24)
+                return if (alpha in 1..254) (color and 0x00ffffff) or ((alpha*(1f-attenuation*strength)).roundToInt() shl 24) else color
             }
+            val firstColor = args[2] as Int
+            val secondColor = args[4] as Int
+            var first = attenuate(firstColor)
+            var second = attenuate(secondColor)
             if (p.plugin != null || p.dimmingOverlay != 0f) {
-                val index = when (BlendMode.SRC_OVER) {
-                    args[5] -> 4
-                    args[3] -> 2
-                    else -> null
-                }
-                if (index != null) {
+                val useSecond = args[5] == BlendMode.SRC_OVER
+                if (useSecond || args[3] == BlendMode.SRC_OVER) {
                     val config = android.content.res.Configuration.UI_MODE_NIGHT_MASK
                     val dark = view.resources.configuration.uiMode and config == android.content.res.Configuration.UI_MODE_NIGHT_YES
-                    args[index] = p.plugin?.nativeTint(p.fallbackSurface, dark) ?: p.adjustMixColor(args[index] as Int)
+                    val tint = p.plugin?.nativeTint(p.fallbackSurface, dark) ?: p.adjustMixColor(if (useSecond) second else first)
+                    if (useSecond) second = tint else first = tint
                 }
             }
-            used()
-            chain.proceed(args)
+            if (!reported.get() && reported.compareAndSet(false, true)) used()
+            if (blurRadius == radius && first == firstColor && second == secondColor) return@Hooker chain.proceed()
+            val adjusted = args.toTypedArray()
+            adjusted[1] = blurRadius
+            adjusted[2] = first
+            adjusted[4] = second
+            chain.proceed(adjusted)
         })
         // A native clear must also clear the saved binding, including the OEM's "no material" transition.
         type.declaredMethods.filter {

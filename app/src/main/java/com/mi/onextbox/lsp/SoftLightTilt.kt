@@ -58,7 +58,7 @@ internal class SoftLightTilt(
 
     fun stop() {
         main.removeCallbacks(check)
-        manager?.unregisterListener(this)
+        if (listening) manager?.unregisterListener(this)
         listening = false
         lastSample = 0L
         smoothX = 0f

@@ -25,6 +25,19 @@ internal object SoftLightGlassShader {
 
     fun isMaterial(source: CharSequence) = source.startsWith(DECLARATION)
 
+    /** One description per source, including older material programs retained during hot reload. */
+    class Layout(source: String) {
+        val panelMode = PanelProgram.inSource(source)
+        val customizable = "uniform float onbKeepWhite;" in source
+        val style = STYLE_DECLARATION in source
+        val plugin = LiquidGlassShader.DECLARATION in source
+        val dimmable = "uniform float onbDimming;" in source
+        val directional = "uniform float2 onbLampOffset;" in source
+        val aod = "uniform float onbAodScene;" in source
+        val panelSurface = "uniform float2 onbPanelSurface;" in source
+        val lockscreen = "const bool onbLockscreenPlugin = true;" in source
+    }
+
     fun extend(source: String, launcher: Boolean, systemUi: Boolean, lockscreen: Boolean = false, panel: PanelProgram? = null): String? {
         if (isMaterial(source)) return source
         val main = source.indexOf(MAIN)

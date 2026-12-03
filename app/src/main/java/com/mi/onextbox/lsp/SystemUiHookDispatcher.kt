@@ -28,6 +28,7 @@ internal object SystemUiHookDispatcher {
                 ThemeNightResourcesHook.installForSystemUi(classLoader)
                 installAppRouting()
                 SystemUiRetiredOptimizations.retirePreviousHooks()
+                DeviceSpaceInflationPreparation.install(classLoader)
                 installColorOs17(classLoader)
             }
         }

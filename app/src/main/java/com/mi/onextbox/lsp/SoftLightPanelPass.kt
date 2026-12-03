@@ -8,7 +8,6 @@ import android.graphics.Paint
 import android.graphics.RuntimeShader
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.view.View
@@ -18,6 +17,7 @@ import com.mi.onextbox.lsp.compat.ModernHotReloadSession
 import com.mi.onextbox.lsp.compat.ModernReflect
 import io.github.libxposed.api.XposedInterface
 import java.lang.ref.WeakReference
+import java.lang.reflect.Method
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -31,8 +31,7 @@ internal class SoftLightPanelPass(
     private val report: (String) -> Unit,
 ) {
     private class Surface(val view: WeakReference<View>, val role: Int, val locked: Boolean)
-    private data class Tint(val role: Int, val dark: Boolean, val owner: Int)
-    private val programs = WeakHashMap<RuntimeShader, Tint>()
+    private val programs = WeakHashMap<RuntimeShader, PanelTint>()
     private val keyguardPrograms = WeakHashMap<RuntimeShader, Boolean>()
     private val aodPrograms = WeakHashMap<RuntimeShader, Boolean>()
     private val surfaces = WeakHashMap<Drawable, Surface>()
@@ -49,6 +48,14 @@ internal class SoftLightPanelPass(
     private var lockedAt = -500L
     private var locked = false
     private var dozing = false
+    private val pathOwners = PanelPathOwner(QS) {
+        Thread.currentThread().stackTrace.firstNotNullOfOrNull { frame ->
+            role(frame.className).takeIf { it != UNSPECIFIED }
+        } ?: UNSPECIFIED
+    }
+    private val viewRoles = object : ClassValue<Int>() {
+        override fun computeValue(type: Class<*>) = role(type.name)
+    }
 
     private fun role(name: String): Int {
         val s = name.lowercase(java.util.Locale.ROOT)
@@ -69,14 +76,13 @@ internal class SoftLightPanelPass(
             if (lockscreenPlugin) keyguardPrograms[shader] = true
             if (supportsAod) aodPrograms[shader] = true
         }
-        val owner = drawing.get() ?: if (lockscreenPlugin) LOCK else if (baseRole != UNSPECIFIED) baseRole else
-            Thread.currentThread().stackTrace.firstNotNullOfOrNull { frame -> role(frame.className).takeIf { it != UNSPECIFIED } } ?: UNSPECIFIED
+        val owner = drawing.get() ?: if (lockscreenPlugin) LOCK else if (baseRole != UNSPECIFIED) baseRole else pathOwners.resolve()
         configure(shader, owner, context)
     }
 
-    private fun configure(shader: RuntimeShader, owner: Int, context: Context) {
+    private fun configure(shader: RuntimeShader, owner: Int, context: Context): Boolean {
         val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        updateLockState(context)
+        if (owner == NOTIFICATION || owner == LOCK) updateLockState(context)
         val surface: Int
         synchronized(programs) {
             surface = when {
@@ -89,9 +95,10 @@ internal class SoftLightPanelPass(
                 owner == LOCK && dozing && aodPrograms[shader] == true -> AOD
                 else -> owner
             }
-            if (programs[shader]?.let { it.role == surface && it.dark == dark && it.owner == owner } == true) return
-            shader.setFloatUniform("onbPanelSurface", surface.toFloat(), if (dark) .30f else .63f)
-            programs[shader] = Tint(surface, dark, owner)
+            val changed = programs.updatePanelTint(shader, surface, dark, owner) {
+                shader.setFloatUniform("onbPanelSurface", surface.toFloat(), if (dark) .30f else .63f)
+            }
+            if (!changed) return false
         }
         when (surface) {
             QS -> report("control center diffusion")
@@ -103,6 +110,7 @@ internal class SoftLightPanelPass(
             GLOBAL_SEARCH -> report("global search material")
             FOREGROUND -> report("native progress fill preserved")
         }
+        return true
     }
 
     fun copyRole(from: RuntimeShader, to: RuntimeShader, context: Context) {
@@ -120,8 +128,22 @@ internal class SoftLightPanelPass(
 
     private inline fun withRole(owner: Int, block: () -> Any?): Any? {
         val previous = drawing.get()
+        if (previous == owner) return block()
         drawing.set(owner)
         return try { block() } finally { if (previous == null) drawing.remove() else drawing.set(previous) }
+    }
+
+    fun installMaterialOwners(loader: ClassLoader) {
+        for ((name, tile) in listOf(
+            "com.oplus.systemui.qs.base.res.drawable.MixColorTileDrawable" to true,
+            "com.oplus.systemui.plugins.drawable.MixColorPluginDrawable" to false,
+        )) {
+            val type = ModernReflect.findClassIfExists(name, loader) ?: continue
+            val method = runCatching { type.getDeclaredMethod("invalidatePath") }.getOrNull() ?: continue
+            if (method.returnType != Void.TYPE || java.lang.reflect.Modifier.isStatic(method.modifiers)) continue
+            ModernHookRegistry.installFast("soft-light:path-owner:$name:${System.identityHashCode(type)}", method,
+                XposedInterface.Hooker { chain -> pathOwners.duringUpdate(tile) { chain.proceed() } })
+        }
     }
 
     fun installSources(loader: ClassLoader, lockscreen: Boolean) {
@@ -204,26 +226,28 @@ internal class SoftLightPanelPass(
             })
         }
         wrapper?.getDeclaredMethod("draw", Canvas::class.java)?.let { method ->
+            val viewProxy = PanelProgressGetter("getViewBlurProxy")
+            val blurConfig = PanelProgressGetter("getBlurConfig")
+            val cornerRadius = PanelProgressGetter("getCornerRadius")
+            val radiusWeight = PanelProgressGetter("getRadiusWeight")
             ModernHookRegistry.installFast("soft-light:surface-draw", method, XposedInterface.Hooker { chain ->
                 if (!active()) return@Hooker chain.proceed()
                 val drawable = chain.thisObject as Drawable
                 val selected = kinds[drawable] ?: if (progressRadii.containsKey(drawable)) VOLUME_PROGRESS else return@Hooker chain.proceed()
                 if (selected == FOREGROUND && skipWhiteControl()) {
-                    val proxy = ModernReflect.callMethod(drawable, "getViewBlurProxy")
-                    val config = proxy?.let { ModernReflect.callMethod(it, "getBlurConfig") }
-                    val radius = config?.let { ModernReflect.callMethod(it, "getCornerRadius") as? Float }
-                    if (radius != null) {
-                        val path = runCatching {
-                            val weight = ModernReflect.callMethod(config, "getRadiusWeight") as? Float
-                            qsProgressShape.path(drawable, radius, weight)
-                        }.onFailure { report("native control progress shape unavailable: ${it.javaClass.simpleName}") }.getOrNull()
-                        if (path != null) {
-                            progressPaint.color = android.graphics.Color.WHITE
-                            progressPaint.alpha = drawable.alpha
-                            (chain.getArg(0) as Canvas).drawPath(path, progressPaint)
-                            report("solid white control progress")
-                            return@Hooker null
-                        }
+                    val path = runCatching {
+                        val proxy = viewProxy.get(drawable.javaClass)?.invoke(drawable) ?: return@runCatching null
+                        val config = blurConfig.get(proxy.javaClass)?.invoke(proxy) ?: return@runCatching null
+                        val radius = cornerRadius.get(config.javaClass)?.invoke(config) as? Float ?: return@runCatching null
+                        val weight = radiusWeight.get(config.javaClass) ?: return@runCatching null
+                        qsProgressShape.path(drawable, radius, weight.invoke(config) as? Float)
+                    }.onFailure { report("native control progress shape unavailable: ${it.javaClass.simpleName}") }.getOrNull()
+                    if (path != null) {
+                        progressPaint.color = android.graphics.Color.WHITE
+                        progressPaint.alpha = drawable.alpha
+                        (chain.getArg(0) as Canvas).drawPath(path, progressPaint)
+                        report("solid white control progress")
+                        return@Hooker null
                     }
                 }
                 if (selected == VOLUME_PROGRESS && skipWhiteVolume() && placeholder != null) {
@@ -245,39 +269,28 @@ internal class SoftLightPanelPass(
         }
     }
 
-    fun drawableAdapter(type: Class<*>, owns: (RuntimeShader) -> Boolean, app: () -> Context?): ((Drawable) -> Unit)? {
-        val field = type.declaredFields.singleOrNull { it.type.name == "com.oplus.posteffect.agsl.DrawableShader" } ?: return null
-        val current = field.type.declaredFields.singleOrNull { it.type == RuntimeShader::class.java } ?: return null
-        field.isAccessible = true
-        current.isAccessible = true
-        return update@{ drawable ->
-            if (Looper.myLooper() != Looper.getMainLooper()) return@update
-            val material = field.get(drawable) ?: return@update
-            val shader = current.get(material) as? RuntimeShader ?: return@update
-            if (!owns(shader)) return@update
-            var selected = drawing.get() ?: kinds[drawable]
-            var callback = drawable.callback
-            var depth = 0
-            while (callback is Drawable && depth++ < 12) {
-                if (selected == null) selected = kinds[callback]
-                callback = callback.callback
-            }
-            val view = callback as? View
-            val context = view?.context ?: app() ?: return@update
-            if (selected == null && synchronized(programs) { keyguardPrograms[shader] == true }) selected = LOCK
-            if (selected != null || baseRole != UNSPECIFIED) {
-                configure(shader, selected ?: baseRole, context)
-                return@update
-            }
-            if (view == null || !view.isAttachedToWindow) return@update
-            updateLockState(context)
-            val previous = surfaces[drawable]
-            val surface = if (previous?.view?.get() === view && previous.locked == locked) previous else {
-                Surface(WeakReference(view), ownerRole(view), locked).also { surfaces[drawable] = it }
-            }
-            if (surface.role != UNSPECIFIED || previous != null && previous !== surface && previous.role != UNSPECIFIED)
-                configure(shader, surface.role, view.context)
+    fun tag(drawable: Drawable, shader: RuntimeShader, app: () -> Context?): Boolean {
+        var selected = drawing.get() ?: kinds[drawable]
+        var callback = drawable.callback
+        var depth = 0
+        while (callback is Drawable && depth++ < 12) {
+            if (selected == null) selected = kinds[callback]
+            callback = callback.callback
         }
+        val view = callback as? View
+        val context = view?.context ?: app() ?: return false
+        if (selected == null && synchronized(programs) { keyguardPrograms[shader] == true }) selected = LOCK
+        if (selected != null || baseRole != UNSPECIFIED) {
+            return configure(shader, selected ?: baseRole, context)
+        }
+        if (view == null || !view.isAttachedToWindow) return false
+        updateLockState(context)
+        val previous = surfaces[drawable]
+        val surface = if (previous?.view?.get() === view && previous.locked == locked) previous else {
+            Surface(WeakReference(view), ownerRole(view), locked).also { surfaces[drawable] = it }
+        }
+        return if (surface.role != UNSPECIFIED || previous != null && previous !== surface && previous.role != UNSPECIFIED)
+            configure(shader, surface.role, view.context) else false
     }
 
     private fun isVolumeMore(view: View?): Boolean = view != null && view.id > 0 &&
@@ -289,12 +302,14 @@ internal class SoftLightPanelPass(
         var current: View? = view
         while (current != null) {
             val v = current
-            val name = v.javaClass.name
-            val kind = role(name)
+            val kind = viewRoles.get(v.javaClass)
             if (kind != UNSPECIFIED) return kind
             if (v.id > 0) {
                 val id = runCatching { v.resources.getResourceEntryName(v.id) }.getOrNull()
-                if (id != null && role(id) != UNSPECIFIED) return role(id)
+                if (id != null) {
+                    val idRole = role(id)
+                    if (idRole != UNSPECIFIED) return idRole
+                }
             }
             current = v.parent as? View
         }
@@ -316,7 +331,7 @@ internal class SoftLightPanelPass(
             (state.getOrNull(3) as? Array<*>)?.filterIsInstance<RuntimeShader>()?.forEach { aodPrograms[it] = true }
             (state[1] as? Array<*>)?.filterIsInstance<Array<*>>()?.forEach {
                 val role = it[1] as Int
-                programs[it[0] as RuntimeShader] = Tint(role, it[2] as Boolean, it.getOrNull(3) as? Int ?: role)
+                programs[it[0] as RuntimeShader] = PanelTint(role, it[2] as Boolean, it.getOrNull(3) as? Int ?: role)
             }
         }
     }
@@ -337,4 +352,47 @@ internal class SoftLightPanelPass(
         const val LOCK_NOTIFICATION = 10
         const val AOD_NOTIFICATION = 11
     }
+}
+
+/** The vendor rebuilds several shaders synchronously for the same path. No ownership survives the call. */
+internal class PanelPathOwner(tile: Int, private val findOwner: () -> Int) {
+    private class Update(var owner: Int?)
+    private val tileUpdate = Update(tile)
+    private val current = ThreadLocal<Update>()
+
+    fun <T> duringUpdate(tile: Boolean, action: () -> T): T {
+        val previous = current.get()
+        if (tile && previous === tileUpdate) return action()
+        current.set(if (tile) tileUpdate else Update(null))
+        return try { action() } finally {
+            if (previous == null) current.remove() else current.set(previous)
+        }
+    }
+
+    fun resolve(): Int {
+        val update = current.get() ?: return findOwner()
+        return update.owner ?: findOwner().also { update.owner = it }
+    }
+}
+
+internal class PanelTint(val role: Int, val dark: Boolean, var owner: Int)
+
+internal inline fun <S> MutableMap<S, PanelTint>.updatePanelTint(
+    shader: S, role: Int, dark: Boolean, owner: Int, write: () -> Unit,
+): Boolean {
+    val previous = get(shader)
+    if (previous != null && previous.role == role && previous.dark == dark) {
+        previous.owner = owner
+        return false
+    }
+    write()
+    put(shader, PanelTint(role, dark, owner))
+    return true
+}
+
+/** Resolve against the runtime type for OEM variants, but always read the live animated value. */
+internal class PanelProgressGetter(private val name: String) : ClassValue<Method?>() {
+    override fun computeValue(type: Class<*>): Method? =
+        runCatching { ModernReflect.findMethodExact(type, name, emptyArray()) }.getOrNull()
+            ?: runCatching { type.getMethod(name).apply { isAccessible = true } }.getOrNull()
 }

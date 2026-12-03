@@ -12,6 +12,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import com.mi.onextbox.lsp.SoftLightGlassSettings.Parameter
+import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHotReloadSession
 import com.mi.onextbox.lsp.compat.ModernReflect
@@ -28,6 +29,8 @@ internal class SoftLightShelfPass(
 ) : View.OnAttachStateChangeListener {
     companion object {
         const val PACKAGE = "com.coloros.assistantscreen"
+        fun drawsCards(p: SoftLightGlassSettings.Profile) =
+            p.selected(SoftLightGlassSettings.Scene.ASSISTANT) && p[Parameter.STRENGTH] > 0f
     }
 
     private class BlurApi {
@@ -41,6 +44,7 @@ internal class SoftLightShelfPass(
         var blur: Drawable? = null
         var blurRadius = -1
         var cornerRadius = -1f
+        var blurAlpha = -1
         var reported = false
     }
 
@@ -50,8 +54,13 @@ internal class SoftLightShelfPass(
     private val tint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val api by lazy { runCatching { BlurApi() }.onFailure { report("shelf regional blur unavailable", it) }.getOrNull() }
     private var regionFailed = false
+    // The profile is immutable. A density change can switch the device's physical blur radius
+    // without a preference event, including when the shelf moves to a different display.
+    private var radiusProfile: SoftLightGlassSettings.Profile? = null
+    private var radiusDensity = Float.NaN
+    private var radiusPixels = 0
 
-    fun install(loader: ClassLoader) {
+    fun install(loader: ClassLoader, late: Boolean) {
         retireWindowHooks()
         val delegate = ModernReflect.findClassIfExists("com.coloros.common.ui.HighlightDelegate", loader) ?: return
         val fill = delegate.declaredMethods.singleOrNull { it.returnType == Void.TYPE &&
@@ -71,7 +80,7 @@ internal class SoftLightShelfPass(
             val radius = host.methods.firstOrNull { it.name == "getHighlightRadius" && it.parameterCount == 0 &&
                 it.returnType == Float::class.javaPrimitiveType } ?: continue
             val method = host.getDeclaredMethod("onDraw", Canvas::class.java)
-            ModernHookRegistry.installFast("soft-light:shelf:${host.name}", method, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("soft-light:shelf:${host.name}", method, 0, XposedInterface.Hooker { chain ->
                 val view = chain.thisObject as View
                 if (Looper.myLooper() != Looper.getMainLooper()) return@Hooker chain.proceed()
                 if (!owners.containsKey(view)) {
@@ -80,10 +89,10 @@ internal class SoftLightShelfPass(
                 }
                 val previous = drawing.get()
                 drawing.set(view)
-                try { chain.proceed() } finally { if (previous == null) drawing.remove() else drawing.set(previous) }
+                try { chain.proceed() } finally { drawing.set(previous) }
             })
         }
-        ModernHookRegistry.installFast("soft-light:shelf:fill", fill, XposedInterface.Hooker { chain ->
+        ModernHookRegistry.installFastMigrating("soft-light:shelf:fill", fill, 0, XposedInterface.Hooker { chain ->
             val view = drawing.get() ?: return@Hooker chain.proceed()
             val p = profile()
             if (!enabled(p)) return@Hooker chain.proceed()
@@ -104,9 +113,9 @@ internal class SoftLightShelfPass(
                 card.reported = true
                 report("shelf component ${view.javaClass.simpleName} ${view.width}x${view.height} regionalBlur=${card.blur != null}", null)
             }
-            val dark = view.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
             val plugin = p.plugin
             if (plugin != null) {
+                val dark = view.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
                 val color = plugin.nativeTint(p.fallbackSurface, dark)
                 tint.color = color
                 tint.alpha = (Color.alpha(color) * fraction).roundToInt()
@@ -126,22 +135,31 @@ internal class SoftLightShelfPass(
         delegate.declaredMethods.singleOrNull { it.returnType == Void.TYPE && it.parameterCount == 3 &&
             it.parameterTypes[0] == Canvas::class.java && it.parameterTypes[1] == Path::class.java &&
             it.parameterTypes[2].isInterface }?.let { stroke ->
-            ModernHookRegistry.installFast("soft-light:shelf:stroke", stroke, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("soft-light:shelf:stroke", stroke, 0, XposedInterface.Hooker { chain ->
                 val p = profile()
                 if (p[Parameter.SHINE] == 0f && enabled(p) && Looper.myLooper() == Looper.getMainLooper() &&
                     (drawing.get() != null || fillPaths.containsKey(chain.getArg(1) as Path))) null else chain.proceed()
             })
         }
+        // Enabling on a stationary shelf must cause the host to record the cards' display lists.
+        // Future attachments take the normal onDraw path.
+        if (late) HotReloadLifecycle.afterCommit {
+            SystemUiWindowViews.find(loader) { view -> hosts.any { it.isInstance(view) } }.forEach(View::invalidate)
+        }
     }
 
-    private fun enabled(p: SoftLightGlassSettings.Profile) = active() &&
-        p.selected(SoftLightGlassSettings.Scene.ASSISTANT) && p[Parameter.STRENGTH] > 0f
+    private fun enabled(p: SoftLightGlassSettings.Profile) = active() && drawsCards(p)
 
     private fun drawBlur(view: View, card: Card, canvas: Canvas, path: Path, fraction: Float, p: SoftLightGlassSettings.Profile) {
         val blurApi = api ?: return
         val density = view.resources.displayMetrics.density
-        val spread = p.plugin?.blur(p.fallbackSurface) ?: (if (p.liquid) 8f else 26f) * p[Parameter.BLUR] * p[Parameter.STRENGTH]
-        val radius = p.blurRadius(density * spread, density).roundToInt()
+        if (p !== radiusProfile || density != radiusDensity) {
+            val spread = p.plugin?.blur(p.fallbackSurface) ?: (if (p.liquid) 8f else 26f) * p[Parameter.BLUR] * p[Parameter.STRENGTH]
+            radiusPixels = p.blurRadius(density * spread, density).roundToInt()
+            radiusProfile = p
+            radiusDensity = density
+        }
+        val radius = radiusPixels
         if (radius <= 0 || !view.context.getSystemService(WindowManager::class.java).isCrossWindowBlurEnabled) {
             release(card)
             return
@@ -161,7 +179,11 @@ internal class SoftLightShelfPass(
         }
         if (drawable.bounds.width() != view.width || drawable.bounds.height() != view.height)
             drawable.setBounds(0, 0, view.width, view.height)
-        drawable.alpha = (255f * fraction).roundToInt()
+        val alpha = (255f * fraction).roundToInt()
+        if (alpha != card.blurAlpha) {
+            drawable.alpha = alpha
+            card.blurAlpha = alpha
+        }
         val save = canvas.save()
         try {
             canvas.clipPath(path)
@@ -185,6 +207,7 @@ internal class SoftLightShelfPass(
         card.blur = null
         card.blurRadius = -1
         card.cornerRadius = -1f
+        card.blurAlpha = -1
     }
 
     override fun onViewAttachedToWindow(view: View) = Unit

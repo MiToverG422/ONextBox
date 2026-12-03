@@ -26,17 +26,15 @@ internal class SoftLightNativeBlurPass(
     private var setRadius: Method? = null
     private val keyguardTransition = ThreadLocal<Boolean>()
 
-    private fun enabled(): Boolean {
-        val p = profile()
+    private fun enabled(p: SoftLightGlassSettings.Profile, lockscreen: Boolean): Boolean {
         if (!active() || p[SoftLightGlassSettings.Parameter.STRENGTH] == 0f) return false
-        return if (keyguardTransition.get() == true) p.selected(SoftLightGlassSettings.Scene.LOCK) else p.wholeProcess
+        return if (lockscreen) p.selected(SoftLightGlassSettings.Scene.LOCK) else p.wholeProcess
     }
 
-    private fun spread(value: Float, density: Float): Float {
+    private fun spread(value: Float, density: Float, p: SoftLightGlassSettings.Profile, lockscreen: Boolean): Float {
         if (value <= 0f) return value
-        val p = profile()
         p.plugin?.let {
-            val surface = if (keyguardTransition.get() == true) LiquidGlassTuning.Surface.LOCK else p.fallbackSurface
+            val surface = if (lockscreen) LiquidGlassTuning.Surface.LOCK else p.fallbackSurface
             return p.blurRadius(it.blur(surface) * density, density)
         }
         val base = if (p.liquid) min(value,8f*density) else value + min(value*.16f,12f*density)
@@ -52,6 +50,7 @@ internal class SoftLightNativeBlurPass(
                 it.returnType == SurfaceControl.Transaction::class.java && it.parameterTypes.contains(SurfaceControl::class.java) }
             if (method != null) ModernHookRegistry.installFast("soft-light:keyguard-transition", method, XposedInterface.Hooker { chain ->
                 val previous = keyguardTransition.get()
+                if (previous == true) return@Hooker chain.proceed()
                 keyguardTransition.set(true)
                 try { chain.proceed() } finally {
                     if (previous == null) keyguardTransition.remove() else keyguardTransition.set(previous)
@@ -62,27 +61,33 @@ internal class SoftLightNativeBlurPass(
         helper?.declaredMethods?.singleOrNull { it.name == "createGradientBlurEffect" && it.parameterCount == 8 &&
             it.parameterTypes.last() == RenderEffect::class.java }?.let { method ->
             ModernHookRegistry.installFast("soft-light:gradient-blur", method, XposedInterface.Hooker { chain ->
-                if (!enabled()) return@Hooker chain.proceed()
+                val p = profile()
+                val lockscreen = keyguardTransition.get() == true
+                if (!enabled(p, lockscreen)) return@Hooker chain.proceed()
                 // SystemUI also creates these gradients for panel transitions with animated tint and radius.
-                if (systemUi && profile().plugin != null && keyguardTransition.get() != true) return@Hooker chain.proceed()
-                val context = app() ?: return@Hooker chain.proceed()
+                if (systemUi && p.plugin != null && !lockscreen) return@Hooker chain.proceed()
                 val first = chain.getArg(0) as Float
                 val last = chain.getArg(1) as Float
                 if (first <= 0f && last <= 0f) return@Hooker chain.proceed()
-                val args = chain.args.toTypedArray()
+                val context = app() ?: return@Hooker chain.proceed()
                 val density = context.resources.displayMetrics.density
-                args[0] = spread(first,density)
-                args[1] = spread(last,density)
-                val mix = args[6] as? Int
-                if (mix != null) {
-                    val p = profile()
-                    val base = if (p.liquid && Color.alpha(mix) in 1..254) {
-                        val alpha = Color.alpha(mix) * (1f - .60f * p[SoftLightGlassSettings.Parameter.STRENGTH])
-                        (mix and 0xffffff) or (alpha.roundToInt() shl 24)
-                    } else mix
+                val start = spread(first, density, p, lockscreen)
+                val end = spread(last, density, p, lockscreen)
+                val mix = chain.getArg(6) as? Int
+                val tint = mix?.let { original ->
+                    val base = if (p.liquid && Color.alpha(original) in 1..254) {
+                        val alpha = Color.alpha(original) * (1f - .60f * p[SoftLightGlassSettings.Parameter.STRENGTH])
+                        (original and 0xffffff) or (alpha.roundToInt() shl 24)
+                    } else original
                     val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-                    args[6] = p.plugin?.nativeTint(p.fallbackSurface, dark) ?: p.adjustMixColor(base)
+                    p.plugin?.nativeTint(p.fallbackSurface, dark) ?: p.adjustMixColor(base)
                 }
+                if (start.toRawBits() == first.toRawBits() && end.toRawBits() == last.toRawBits() && tint == mix)
+                    return@Hooker chain.proceed()
+                val args = chain.args.toTypedArray()
+                args[0] = start
+                args[1] = end
+                if (tint != null) args[6] = tint
                 report("native gradient background")
                 chain.proceed(args)
             })
@@ -93,14 +98,19 @@ internal class SoftLightNativeBlurPass(
         window?.getDeclaredMethod("setBlurRadius",Integer.TYPE)?.let { setter ->
             setRadius = setter
             ModernHookRegistry.installFast("soft-light:window-radius",setter,XposedInterface.Hooker { chain ->
-                if (systemUi && keyguardTransition.get() != true) return@Hooker chain.proceed()
+                val lockscreen = keyguardTransition.get() == true
+                if (systemUi && !lockscreen) return@Hooker chain.proceed()
                 val drawable = chain.thisObject as Drawable
                 val radius = chain.getArg(0) as Int
                 synchronized(radii) { if (radius > 0) radii[drawable] = radius else radii.remove(drawable) }
-                if (radius <= 0 || !enabled()) return@Hooker chain.proceed()
+                if (radius <= 0) return@Hooker chain.proceed()
+                val p = profile()
+                if (!enabled(p, lockscreen)) return@Hooker chain.proceed()
                 val density = app()?.resources?.displayMetrics?.density ?: return@Hooker chain.proceed()
+                val next = spread(radius.toFloat(), density, p, lockscreen).roundToInt()
+                if (next == radius) return@Hooker chain.proceed()
                 report("native window blur")
-                chain.proceed(arrayOf(spread(radius.toFloat(),density).roundToInt()))
+                chain.proceed(arrayOf(next))
             })
         }
 
@@ -113,15 +123,17 @@ internal class SoftLightNativeBlurPass(
         val constructor = param.getDeclaredConstructor()
         val launcher = packageName == "com.android.launcher"
         ModernHookRegistry.installFast("soft-light:surface-radius",method,XposedInterface.Hooker { chain ->
-            if (systemUi && keyguardTransition.get() != true) return@Hooker chain.proceed()
+            val lockscreen = keyguardTransition.get() == true
+            if (systemUi && !lockscreen) return@Hooker chain.proceed()
             val radius = chain.getArg(2) as Int
-            if (!enabled() || radius <= 0) return@Hooker chain.proceed()
+            if (radius <= 0) return@Hooker chain.proceed()
+            val p = profile()
+            if (!enabled(p, lockscreen)) return@Hooker chain.proceed()
             val original = chain.getArg(3) ?: return@Hooker chain.proceed()
             val context = app() ?: return@Hooker chain.proceed()
             val args = runCatching {
                 val data = read.invoke(original) as FloatArray
                 if (data.size != 18) return@runCatching null
-                val p = profile()
                 // The launcher animates blur and tint together on its mirrored transition surfaces.
                 if (launcher && p.plugin != null && data[1] == BLUR_TILE_MODE_MIRROR) return@runCatching null
                 if (data[0] == 2f) data[0] = 3f
@@ -135,7 +147,7 @@ internal class SoftLightNativeBlurPass(
                 }
                 if (data[3] == 1f && (p.plugin != null || p.dimmingOverlay != 0f) && (8..11).all { data[it] in 0f..1f }) {
                     val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-                    val tint = p.plugin?.nativeTint(if (keyguardTransition.get() == true) LiquidGlassTuning.Surface.LOCK else p.fallbackSurface, dark)
+                    val tint = p.plugin?.nativeTint(if (lockscreen) LiquidGlassTuning.Surface.LOCK else p.fallbackSurface, dark)
                         ?: p.adjustMixColor(Color.argb(data[11], data[8], data[9], data[10]))
                     data[8] = Color.red(tint) / 255f
                     data[9] = Color.green(tint) / 255f
@@ -145,7 +157,7 @@ internal class SoftLightNativeBlurPass(
                 val next = constructor.newInstance()
                 write.invoke(next,data)
                 chain.args.toTypedArray().also {
-                    it[2] = spread(radius.toFloat(),context.resources.displayMetrics.density).roundToInt()
+                    it[2] = spread(radius.toFloat(),context.resources.displayMetrics.density, p, lockscreen).roundToInt()
                     it[3] = next
                 }
             }.getOrNull() ?: return@Hooker chain.proceed()

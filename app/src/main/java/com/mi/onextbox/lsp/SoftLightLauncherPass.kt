@@ -12,6 +12,7 @@ import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Field
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Identifies workspace backgrounds before the launcher snapshots their shader uniforms. */
 internal class SoftLightLauncherPass(
@@ -33,7 +34,10 @@ internal class SoftLightLauncherPass(
             .firstOrNull(test)?.apply { isAccessible = true }
 
     private fun mark(program: RuntimeShader?, kind: Int): Boolean {
-        if (program == null || !owns(program)) return false
+        if (program == null) return false
+        // An entry is created only for an owned program. Both weak maps live for this session.
+        if (synchronized(role) { role[program] == kind }) return true
+        if (!owns(program)) return false
         synchronized(role) {
             if (role[program] != kind) {
                 if (runCatching {
@@ -69,15 +73,19 @@ internal class SoftLightLauncherPass(
                     4 -> DOCK
                     else -> OTHER
                 }
+            val reported = AtomicInteger()
             fun reportKind(kind: Int) {
-                if (!active()) return
-                when (kind) {
-                    FOLDER -> report("closed folder preview / $name")
-                    CARD -> report("workspace card material / $name")
-                    WIDGET -> report("workspace widget material / $name")
-                    WORKSPACE_BAR -> report("workspace bar material / $name")
-                    DOCK -> report("hotseat dock material / $name")
-                }
+                val bit = 1 shl kind
+                if (kind == OTHER || reported.get() and bit != 0 || !active()) return
+                if (reported.getAndUpdate { it or bit } and bit != 0) return
+                report(when (kind) {
+                    FOLDER -> "closed folder preview / $name"
+                    CARD -> "workspace card material / $name"
+                    WIDGET -> "workspace widget material / $name"
+                    WORKSPACE_BAR -> "workspace bar material / $name"
+                    DOCK -> "hotseat dock material / $name"
+                    else -> "workspace material rebound"
+                })
             }
             fun program(source: Any?): RuntimeShader? = source?.let(shader::get)?.let(runtime::get) as? RuntimeShader
             val prefix = "soft-light:folder:$name:${System.identityHashCode(type)}"
@@ -145,25 +153,32 @@ internal class SoftLightLauncherPass(
                     val source = material.get(owner) ?: continue
                     val selected = kind(owner)
                     sources[source] = selected
+                    if (selected == OTHER) continue
                     val effect = current.get(owner) as? RenderEffect ?: continue
                     val before = program(source) ?: continue
                     // Drag previews may borrow a different owner's snapshot and transform.
                     val recorded = snapshotProgram(effect)
-                    val hostView = view?.get(owner) as? View
-                    val attachedDock = newGeneration && selected == DOCK && dockBackground != null &&
-                        hostView?.parent?.let { dockBackground.declaringClass.isInstance(it) && dockBackground.get(it) === owner } == true
-                    val attachedBackground = newGeneration && recorded == null && hostView?.background === owner
-                    if (selected == OTHER || (recorded !== before && !attachedBackground && !attachedDock) ||
-                        (!owns(before) && !attachedDock)) continue
-                    if (newGeneration && rebuild != null) rebuild.invoke(shader.get(source), true)
-                    val live = program(source) ?: continue
+                    val live = if (newGeneration) {
+                        val hostView = view?.get(owner) as? View
+                        val attachedDock = selected == DOCK && dockBackground != null &&
+                            hostView?.parent?.let { dockBackground.declaringClass.isInstance(it) && dockBackground.get(it) === owner } == true
+                        val attachedBackground = recorded == null && hostView?.background === owner
+                        if ((recorded !== before && !attachedBackground && !attachedDock) || (!owns(before) && !attachedDock)) continue
+                        if (rebuild != null) {
+                            rebuild.invoke(shader.get(source), true)
+                            program(source) ?: continue
+                        } else before
+                    } else {
+                        if (recorded !== before) continue
+                        before
+                    }
                     if (!mark(live, selected)) continue
                     val fresh = factory.invoke(source) as? RenderEffect ?: continue
                     rememberSnapshot(fresh, live)
                     set.invoke(owner, fresh, mode.getInt(owner))
                     owner.invalidateSelf()
                     reportKind(selected)
-                    if (active()) report("workspace material rebound")
+                    reportKind(REBOUND)
                 }
             }
             installed += type
@@ -180,5 +195,6 @@ internal class SoftLightLauncherPass(
         const val WIDGET = 3
         const val WORKSPACE_BAR = 4
         const val DOCK = 5
+        const val REBOUND = 6
     }
 }

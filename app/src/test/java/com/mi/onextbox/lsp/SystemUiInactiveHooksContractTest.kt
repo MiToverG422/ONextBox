@@ -103,6 +103,16 @@ class SystemUiInactiveHooksContractTest {
         assertTrue(source("QsTileCornerHooker").contains("onRefresh = { hierarchy?.refresh() }"))
     }
 
+    @Test fun panelUpgradeGetterReleasesTheRenderThreadAfterMigration() {
+        val glass = source("SoftLightGlassHooker")
+        val getters = glass.substringAfter("fun installGetter(getter: Method)").substringBefore("if (panel) synchronized(lock)")
+        assertTrue(getters.contains("SystemUiHookActivation.installReversible(state"))
+        assertTrue(getters.contains("active() && (hasLegacyPrograms || adoptExistingShaders)"))
+        assertTrue(getters.contains("legacyTarget = { it in getters }"))
+        assertTrue(getters.contains("installFastMigrating(\"\$STATE:\$id\", getter, 0, callback)"))
+        assertTrue(glass.contains("panelGetterStates.forEach(SystemUiHookActivation::recheck)"))
+    }
+
     @Test fun networkSpeedSchedulesExistingViewRefreshAfterHookReplacement() {
         val hook = source("NetworkSpeedHooker")
         assertTrue(hook.contains("installRefreshInterval(loader)"))

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Color
 import com.mi.onextbox.R
 import com.mi.onextbox.lsp.compat.HookConfigSnapshot
+import com.mi.onextbox.lsp.compat.SafeModeRuntime
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -76,6 +77,12 @@ internal object SoftLightGlassSettings {
         return selection and (INDEPENDENT_SEARCH or INDEPENDENT_LOCK or INDEPENDENT_DOCK).inv()
     }
 
+    private fun selectedScenesXposed() = if (HookConfigSnapshot.int(CUSTOM, 0) == 1)
+        selectionMask(HookConfigSnapshot.int(SELECTION, 0) ?: 0) else -1
+
+    fun controlGlassEnabledXposed() = !SafeModeRuntime.blocked && enabledXposed() &&
+        selectedScenesXposed() and Scene.CONTROL.bit != 0
+
     fun save(context: Context, key: String, value: Int) = ModernXposedPreferenceSync.setIntAndSync(
         context, key, if (key == SELECTION) value or INDEPENDENT_SEARCH or INDEPENDENT_LOCK or INDEPENDENT_DOCK else value
     )
@@ -93,11 +100,21 @@ internal object SoftLightGlassSettings {
         val panelProgram = SoftLightGlassShader.PanelProgram.forStyle(materialStyle, lowPower)
         val needsCurrentShader = liquid || lowPower
         val gyro = !lowPower && plugin == null && HookConfigSnapshot.int(GYRO, 0) == 1
-        private val selection = if (HookConfigSnapshot.int(CUSTOM, 0) == 1) selectionMask(HookConfigSnapshot.int(SELECTION, 0) ?: 0) else -1
+        private val selection = selectedScenesXposed()
         private val optics = Parameter.entries.map { p ->
             (if (plugin == null) HookConfigSnapshot.int(p.key, p.default) ?: p.default else p.default).coerceIn(p.min, p.max) / 100f
         }
         operator fun get(parameter: Parameter) = if (parameter == Parameter.SHINE && !rimLight) 0f else optics[parameter.ordinal]
+        // The fixed lamp angle changes with the profile, not with a rotation-vector sample.
+        val lampX: Float
+        val lampY: Float
+        init {
+            val angle = Math.toRadians(this[Parameter.ANGLE].toDouble() * 100.0)
+            val c = kotlin.math.cos(angle).toFloat()
+            val s = kotlin.math.sin(angle).toFloat()
+            lampX = .4f * (1f - c) + .6f * s
+            lampY = .6f * (1f - c) - .4f * s
+        }
         fun blurRadius(pixels: Float, density: Float) = if (lowPower) minOf(pixels * .5f, 6f * density) else pixels
         // Native tint-only backdrops can express the same adjustment by compositing it into their mix color.
         val dimmingOverlay: Float get() {
