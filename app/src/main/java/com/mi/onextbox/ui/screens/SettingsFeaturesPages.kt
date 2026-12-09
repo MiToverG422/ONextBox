@@ -179,7 +179,7 @@ internal fun SettingsFeaturesPage(
         }
     }
 
-    if (oxygen15) return
+    if (oxygen15 && mode == FeaturePageMode.SettingsAppearance) return
 
     if (mode == FeaturePageMode.SettingsApps) {
         SettingsSection(title = stringResource(R.string.feature_group_app_management))
@@ -194,25 +194,29 @@ internal fun SettingsFeaturesPage(
                         withContext(Dispatchers.IO) { LspConfig.setSettingsAppInfoCardEnabled(context, enabled) }
                     }
                 },
-                hasDividerBelow = true,
+                hasDividerBelow = !oxygen15,
             )
-            SettingsDivider()
-            SettingsToggleRow(
-                title = stringResource(R.string.feature_settings_restore_app_open_button_title),
-                summary = stringResource(R.string.feature_settings_restore_app_open_button_summary),
-                checked = settingsRestoreAppOpenButtonEnabled,
-                onCheckedChange = { enabled ->
-                    settingsRestoreAppOpenButtonEnabled = enabled
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            LspConfig.setSettingsRestoreAppOpenButtonEnabled(context, enabled)
+            if (!oxygen15) {
+                SettingsDivider()
+                SettingsToggleRow(
+                    title = stringResource(R.string.feature_settings_restore_app_open_button_title),
+                    summary = stringResource(R.string.feature_settings_restore_app_open_button_summary),
+                    checked = settingsRestoreAppOpenButtonEnabled,
+                    onCheckedChange = { enabled ->
+                        settingsRestoreAppOpenButtonEnabled = enabled
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                LspConfig.setSettingsRestoreAppOpenButtonEnabled(context, enabled)
+                            }
                         }
-                    }
-                },
-                hasDividerAbove = true,
-            )
+                    },
+                    hasDividerAbove = true,
+                )
+            }
         }
     }
+
+    if (oxygen15 && mode == FeaturePageMode.SettingsApps) return
 
     if (mode == FeaturePageMode.SettingsPermissions) {
         SettingsSection(title = stringResource(R.string.feature_group_special_permissions))
@@ -235,6 +239,7 @@ internal fun SettingsFeaturesPage(
 
     if (mode == FeaturePageMode.SettingsAboutDevice) {
         OtaArtworkSettings()
+        if (oxygen15) return
         SettingsSection(title = stringResource(R.string.feature_group_about_device))
         SettingsGroup {
             SettingsToggleRow(

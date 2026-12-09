@@ -17,6 +17,9 @@ internal enum class SoftwareUpdateFeature(val key: String) {
 }
 
 internal object SoftwareUpdateSettings {
+    val oxygen15Features = setOf(SoftwareUpdateFeature.ShowLocalInstall, SoftwareUpdateFeature.BlockSystemUpdate,
+        SoftwareUpdateFeature.BlockSystemFiles, SoftwareUpdateFeature.DisableAutoDownload, SoftwareUpdateFeature.DisableNightInstall,
+        SoftwareUpdateFeature.HideRecommendations, SoftwareUpdateFeature.HideUpdatePopup, SoftwareUpdateFeature.PackageDetails)
     const val PACKAGE_NAME = "com.oplus.ota"
     const val SYSTEM_FILES_PACKAGE_NAME = "com.oplus.sau"
 

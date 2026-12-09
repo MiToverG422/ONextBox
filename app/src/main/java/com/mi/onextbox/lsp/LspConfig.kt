@@ -65,7 +65,7 @@ object LspConfig {
         SETTINGS_TITLE_COLLAPSED, KEY_SETTINGS_TITLE_COLLAPSED, false,
     )
 
-    private const val KEY_SETTINGS_APP_INFO_CARD = "settings_app_info_card"
+    internal const val KEY_SETTINGS_APP_INFO_CARD = "settings_app_info_card"
     private const val PROP_SETTINGS_APP_INFO_CARD = "oost.$KEY_SETTINGS_APP_INFO_CARD"
     private const val PERSIST_PROP_SETTINGS_APP_INFO_CARD = "persist.sys.$PROP_SETTINGS_APP_INFO_CARD"
     private const val SETTINGS_APP_INFO_CARD = "oost_$KEY_SETTINGS_APP_INFO_CARD"

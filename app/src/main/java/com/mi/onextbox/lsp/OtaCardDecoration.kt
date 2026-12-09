@@ -137,6 +137,29 @@ internal object OtaCardDecoration {
         container.removeView(layer)
     }
 
+    fun bindOxygenCard(background: ImageView) {
+        val container = background.parent as? ViewGroup ?: return
+        clear(container)
+        val artwork = OtaArtwork.parse(HookConfigSnapshot.string(OtaArtwork.KEY, null))
+        val hide = HookConfigSnapshot.boolean(OtaArtwork.HIDE, false) == true
+        if (artwork == null && !hide) return
+        val layer = Layer(container.context, artwork)
+        if (hide) for (i in 0 until container.childCount) {
+            container.getChildAt(i).takeUnless { it === background }?.let(layer::hide)
+        }
+        val radiusId = container.resources.getIdentifier("coui_round_corner_l", "dimen", "com.android.settings")
+        if (radiusId != 0) {
+            val radius = container.resources.getDimension(radiusId)
+            layer.outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, radius)
+                }
+            }
+            layer.clipToOutline = true
+        }
+        container.addView(layer, container.indexOfChild(background) + 1, ViewGroup.LayoutParams(-1, -1))
+    }
+
     fun bind(root: ViewGroup, card: ViewGroup, classicContent: ViewGroup?) {
         val container = classicContent ?: card
         clear(container)

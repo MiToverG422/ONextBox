@@ -151,13 +151,19 @@ internal object SoftwareUpdateHooker {
             }
         }.onFailure { HookLog.w(TAG, "Automatic download job gate unavailable", it) }
 
+        installMenu(loader, prefix, targets["downloadAttestation"]?.singleOrNull(), ::install)
+    }
+
+    internal fun installMenu(loader: ClassLoader, prefix: String, attestation: Method?,
+        install: (String, Method, (XposedInterface.Chain) -> Any?) -> Unit, cachedLinksOnly: Boolean = false) {
+        fun enabled(feature: SoftwareUpdateFeature) = SoftwareUpdateSettings.enabledXposed(feature)
         runCatching {
             val entry = loader.loadClass("com.oplus.otaui.activity.EntryActivity")
             check(android.app.Activity::class.java.isAssignableFrom(entry))
             val create = entry.getDeclaredMethod("onCreateOptionsMenu", Menu::class.java)
             check(create.returnType == Boolean::class.javaPrimitiveType && !Modifier.isStatic(create.modifiers))
             val menuScope = SoftwareUpdateMenuScope()
-            val controller = SoftwareUpdateMenuController("$prefix:menu", targets["downloadAttestation"]?.singleOrNull())
+            val controller = SoftwareUpdateMenuController("$prefix:menu", attestation, cachedLinksOnly)
             val read = Settings.Global::class.java.getDeclaredMethod("getInt", ContentResolver::class.java,
                 String::class.java, Int::class.javaPrimitiveType)
             install("developerMenuRead", read) { chain ->

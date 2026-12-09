@@ -241,6 +241,12 @@ class OosLspModuleEntry : XposedModule() {
                 SettingsHomeCleanupHooker.hook(classLoader)
                 SettingsAccountCardSizeHooker.hook(classLoader)
                 DisplayEnhancementThermalHooker.hookSettings(classLoader)
+                SettingsAppInfoCardHooker.hook(classLoader, nativePreferenceRows = true)
+                C15AboutOtaHooker.hook(classLoader)
+                SettingsProcessManager.hook(classLoader)
+                SettingsRealmeFeatures.hook(classLoader, oxygen15RealmeFeatures)
+            } else if (packageName == SoftwareUpdateSettings.PACKAGE_NAME || packageName == SoftwareUpdateSettings.SYSTEM_FILES_PACKAGE_NAME) {
+                Oxygen15SoftwareUpdateHooker.hook(packageName, classLoader, target.sourceDir)
             }
             return
         }

@@ -76,12 +76,16 @@ internal fun SoftwareUpdateFeaturesPage() {
         }
     }
 
+    val oxygen15 = com.mi.onextbox.ui.common.rememberSystemAdaptationVersion() == com.mi.onextbox.lsp.SystemAdaptationVersion.OxygenOs15
     listOf(
         R.string.ota_checks_group to SoftwareUpdateFeatureItems.checks,
         R.string.ota_blocking_group to SoftwareUpdateFeatureItems.blocking,
         R.string.ota_automatic_group to SoftwareUpdateFeatureItems.automatic,
         R.string.ota_information_group to SoftwareUpdateFeatureItems.information,
-    ).forEach { (heading, items) ->
+    ).forEach { (heading, group) ->
+        val items = if (oxygen15)
+            group.filter { it.feature in SoftwareUpdateSettings.oxygen15Features } else group
+        if (items.isEmpty()) return@forEach
         SettingsSection(title = stringResource(heading))
         SettingsGroup {
             items.forEachIndexed { index, item ->

@@ -64,7 +64,7 @@ internal object SettingsAppInfoCardHooker {
         var panel: SettingsNativeAppInfoPanel? = null
     }
 
-    fun hook(loader: ClassLoader) {
+    fun hook(loader: ClassLoader, nativePreferenceRows: Boolean = false) {
         HotReloadLifecycle.register("settings:app-info", capture = {
             fragments.entries.map { (fragment, loader) ->
                 val screen = call(fragment, "getPreferenceScreen")
@@ -85,7 +85,7 @@ internal object SettingsAppInfoCardHooker {
                 val pair = item as? Array<*> ?: return@forEach
                 val fragment = pair.getOrNull(0) ?: return@forEach
                 val hostLoader = pair.getOrNull(1) as? ClassLoader ?: return@forEach
-                update(fragment, hostLoader)
+                update(fragment, hostLoader, nativePreferenceRows)
                 if (pair.getOrNull(2) == true) {
                     val context = call(fragment, "getContext") as? Context ?: return@forEach
                     val screen = call(fragment, "getPreferenceScreen") ?: return@forEach
@@ -102,7 +102,7 @@ internal object SettingsAppInfoCardHooker {
             ModernReflect.findClass(ROW_CLASS, loader)
             ModernReflect.findClass("com.oplus.settings.widget.preference.SettingsPreferenceCategory", loader)
             val preference = ModernReflect.findClass("androidx.preference.Preference", loader)
-            SettingsNativeAppInfoPanel.hookDividers(loader, prefix + "panel-divider:")
+            if (!nativePreferenceRows) SettingsNativeAppInfoPanel.hookDividers(loader, prefix + "panel-divider:")
             val bind = preference.declaredMethods.single { it.name == "onBindViewHolder" && it.parameterCount == 1 }
             ModernHookRegistry.installFast(prefix + "recycle", bind, XposedInterface.Hooker { chain ->
                 runCatching {
@@ -118,7 +118,7 @@ internal object SettingsAppInfoCardHooker {
             ).forEach { target ->
                 ModernHookRegistry.installFast(prefix + target.name, target, XposedInterface.Hooker { chain ->
                     val result = chain.proceed()
-                    runCatching { chain.thisObject?.let { update(it, loader) } }
+                    runCatching { chain.thisObject?.let { update(it, loader, nativePreferenceRows) } }
                         .onFailure { HookLog.w(TAG, "App information update failed; stock page retained", it) }
                     result
                 })
@@ -130,7 +130,7 @@ internal object SettingsAppInfoCardHooker {
         }
     }
 
-    private fun update(fragment: Any, loader: ClassLoader) {
+    private fun update(fragment: Any, loader: ClassLoader, nativePreferenceRows: Boolean) {
         if (HotReloadLifecycle.isRetiring) return
         fragments[fragment] = loader
         val screen = call(fragment, "getPreferenceScreen") ?: return
@@ -147,7 +147,7 @@ internal object SettingsAppInfoCardHooker {
             app.minSdkVersion, app.targetSdkVersion, info.firstInstallTime, info.lastUpdateTime, app.uid,
             runCatching { app.loadLabel(context.packageManager).toString().takeIf { it.isNotBlank() } }
                 .getOrNull() ?: info.packageName)
-        val card = existing ?: insert(context, screen, snapshot, loader) ?: return
+        val card = existing ?: insert(context, screen, snapshot, loader, nativePreferenceRows) ?: return
         val changedPackage = card.snapshot.packageName != snapshot.packageName || card.snapshot.uid != snapshot.uid
         card.snapshot = snapshot
         if (changedPackage) {
@@ -158,7 +158,7 @@ internal object SettingsAppInfoCardHooker {
         readInstaller(card, context.applicationContext, loader)
     }
 
-    private fun insert(context: Context, screen: Any, snapshot: Snapshot, loader: ClassLoader): Card? {
+    private fun insert(context: Context, screen: Any, snapshot: Snapshot, loader: ClassLoader, nativePreferenceRows: Boolean): Card? {
         val notification = call(screen, "findPreference", "key_notification_manager")
             ?: call(screen, "findPreference", "notification_settings") ?: return null
         var anchor = notification
@@ -184,7 +184,7 @@ internal object SettingsAppInfoCardHooker {
         val header = preference(context, rowClass, HEADER_KEY,
             text(context, "settings_app_info_card_title"), headerLayout, 0)
         // Keep the models attached for native preference binding, but render only the single panel.
-        call(header, "setVisible", false)
+        call(header, "setVisible", nativePreferenceRows)
         val unknown = text(context, "settings_app_info_unknown")
         val rows = Field.entries.associateWith { field ->
             val label = text(context, label(field))
@@ -230,17 +230,24 @@ internal object SettingsAppInfoCardHooker {
             // The host assigns a PreferenceManager when the group is attached to the screen.
             check(call(group, "addPreference", header) == true)
             rows.values.forEach { check(call(group, "addPreference", it.preference) == true) }
-            val panel = SettingsNativeAppInfoPanel(context, loader, header, rows.values.map { it.preference },
-                canToggle = { LspConfig.isSettingsAppInfoCardEnabledXposed() },
-                onStateChanged = { expanded, animate -> updateHeader(card, expanded, context, animate) })
-            card.panel = panel
-            rows.values.forEach { row -> row.refresh = { panel.refreshRow(row.preference) } }
-            val layout = ModernReflect.newInstance(ModernReflect.findClass("com.android.settingslib.widget.LayoutPreference", loader), context, panel.view)
-            call(layout, "setKey", "onextbox_app_info_panel")
-            call(layout, "setOrder", -1)
-            call(layout, "setPersistent", false)
-            call(layout, "setSelectable", false)
-            check(call(group, "addPreference", layout) == true)
+            if (nativePreferenceRows) {
+                clickCallback(header, loader) {
+                    if (LspConfig.isSettingsAppInfoCardEnabledXposed()) setExpanded(card, !card.expanded, context, true)
+                    true
+                }
+            } else {
+                val panel = SettingsNativeAppInfoPanel(context, loader, header, rows.values.map { it.preference },
+                    canToggle = { LspConfig.isSettingsAppInfoCardEnabledXposed() },
+                    onStateChanged = { expanded, animate -> updateHeader(card, expanded, context, animate) })
+                card.panel = panel
+                rows.values.forEach { row -> row.refresh = { panel.refreshRow(row.preference) } }
+                val layout = ModernReflect.newInstance(ModernReflect.findClass("com.android.settingslib.widget.LayoutPreference", loader), context, panel.view)
+                call(layout, "setKey", "onextbox_app_info_panel")
+                call(layout, "setOrder", -1)
+                call(layout, "setPersistent", false)
+                call(layout, "setSelectable", false)
+                check(call(group, "addPreference", layout) == true)
+            }
         } catch (error: Throwable) {
             remove(card)
             throw error
@@ -261,7 +268,11 @@ internal object SettingsAppInfoCardHooker {
         }
 
     private fun setExpanded(card: Card, expanded: Boolean, context: Context, animate: Boolean = false) {
-        card.panel?.setExpanded(expanded, animate)
+        if (card.panel == null) {
+            card.rows.values.forEach { call(it.preference, "setVisible", expanded) }
+        } else {
+            card.panel?.setExpanded(expanded, animate)
+        }
         if (card.expanded != expanded) updateHeader(card, expanded, context, animate)
     }
 

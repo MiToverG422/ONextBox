@@ -5,6 +5,12 @@ import com.mi.onextbox.lsp.LspConfig
 import com.mi.onextbox.lsp.StatusBarLayoutSettings
 import com.mi.onextbox.R
 
+internal val oxygen15SettingsPages = setOf(FeaturePageMode.SettingsAppearance, FeaturePageMode.SettingsApps,
+    FeaturePageMode.SettingsAboutDevice, FeaturePageMode.SettingsRealme)
+
+internal val oxygen15RealmeTitles = realmeFeatureTitles.filter { it.first in com.mi.onextbox.lsp.oxygen15RealmeFeatures }
+    .map { it.second }.toSet()
+
 internal object ColorOs16FeaturePolicy {
     private val candidateCategories = linkedMapOf(
         FeaturePageMode.Desktop to listOf(FeaturePageMode.DesktopLayout, FeaturePageMode.DesktopIcons,
@@ -87,8 +93,12 @@ internal object ColorOs16FeaturePolicy {
 
     fun isFeatureAvailable(version: SystemAdaptationVersion, page: FeaturePageMode, title: Int): Boolean =
         if (version == SystemAdaptationVersion.OxygenOs15) when (page) {
+            FeaturePageMode.SoftwareUpdate -> SoftwareUpdateFeatureItems.all.any { it.title == title && it.feature in com.mi.onextbox.lsp.SoftwareUpdateSettings.oxygen15Features }
             FeaturePageMode.Battery -> title in batteryInformationTitles
             FeaturePageMode.SettingsAppearance -> title in oxygen15AppearanceTitles
+            FeaturePageMode.SettingsApps -> title == R.string.feature_settings_app_info_card_title
+            FeaturePageMode.SettingsAboutDevice -> title in setOf(R.string.ota_art_choose, R.string.ota_art_hide)
+            FeaturePageMode.SettingsRealme -> title in oxygen15RealmeTitles || title == R.string.settings_realme_title
             else -> false
         }
         else if (version == SystemAdaptationVersion.ColorOs17) title !in c16Exclusive
@@ -146,8 +156,9 @@ internal fun colorOs16PageHasAll(page: FeaturePageMode, titles: Set<Int>) =
 
 internal fun featureRestartPackages(mode: FeaturePageMode, version: SystemAdaptationVersion): List<String> {
     if (version == SystemAdaptationVersion.OxygenOs15) return when (mode) {
+        FeaturePageMode.SoftwareUpdate -> featureRestartPackages(mode)
         FeaturePageMode.Battery -> listOf("com.oplus.battery")
-        FeaturePageMode.Settings, FeaturePageMode.SettingsAppearance -> listOf("com.android.settings")
+        FeaturePageMode.Settings, in oxygen15SettingsPages -> listOf("com.android.settings")
         else -> emptyList()
     }
     if (version != SystemAdaptationVersion.ColorOs16) return featureRestartPackages(mode)

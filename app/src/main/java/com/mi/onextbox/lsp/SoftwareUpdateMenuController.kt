@@ -20,7 +20,8 @@ import java.lang.reflect.Method
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 
-internal class SoftwareUpdateMenuController(resourceKey: String, private val attestation: Method? = null) {
+internal class SoftwareUpdateMenuController(resourceKey: String, private val attestation: Method? = null,
+    private val cachedLinksOnly: Boolean = false) {
     private val menus = WeakHashMap<Activity, Menu>()
     private val localEntryStates = WeakHashMap<Activity, Boolean>()
     private val dialogs = WeakHashMap<Activity, AlertDialog>()
@@ -139,7 +140,9 @@ internal class SoftwareUpdateMenuController(resourceKey: String, private val att
             Thread({
                 val result = runCatching {
                     val packages = SoftwareUpdatePackageReader.read(context, cancellation)
-                    SoftwareUpdateLinkClient(context, cancellation, attestation).resolve(packages)
+                    if (cachedLinksOnly) packages.map { item ->
+                        item.copy(downloadLinks = item.links.filterNot(SoftwareUpdateDownloadLinks::isCheckUrl))
+                    } else SoftwareUpdateLinkClient(context, cancellation, attestation).resolve(packages)
                 }
                 val delivered = main.post {
                     tasks.remove(cancellation)

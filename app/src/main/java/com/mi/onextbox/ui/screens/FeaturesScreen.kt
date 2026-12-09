@@ -395,7 +395,7 @@ fun FeatureSubRoute(
 ) {
     val adaptationVersion = rememberSystemAdaptationVersion()
     if (adaptationVersion == null || adaptationVersion == SystemAdaptationVersion.OxygenOs15 &&
-        pageMode !in setOf(FeaturePageMode.Settings, FeaturePageMode.SettingsAppearance, FeaturePageMode.Battery, FeaturePageMode.Updates, FeaturePageMode.EnabledFeatures) || adaptationVersion == SystemAdaptationVersion.ColorOs16 &&
+        pageMode !in oxygen15SettingsPages && pageMode !in setOf(FeaturePageMode.SoftwareUpdate, FeaturePageMode.Settings, FeaturePageMode.Battery, FeaturePageMode.Updates, FeaturePageMode.EnabledFeatures) || adaptationVersion == SystemAdaptationVersion.ColorOs16 &&
         !isColorOs16FeaturePageAvailable(pageMode)
     ) {
         AdaptationEmptyPage(
@@ -977,7 +977,7 @@ private fun FeatureMainPage(
 ) {
     val entries = remember(version) {
         val main = colorOs17FeatureMainEntries()
-        if (version == SystemAdaptationVersion.OxygenOs15) main.filter { it.pageMode == FeaturePageMode.Battery || it.pageMode == FeaturePageMode.Settings }
+        if (version == SystemAdaptationVersion.OxygenOs15) main.filter { it.pageMode in setOf(FeaturePageMode.Battery, FeaturePageMode.Settings, FeaturePageMode.SoftwareUpdate) }
         else if (version == SystemAdaptationVersion.ColorOs16) {
             val allowed = ColorOs16FeaturePolicy.categories[FeaturePageMode.Main].orEmpty()
             (main + colorOs17ToolsMainEntries()).filter { it.pageMode in allowed }
@@ -1807,7 +1807,9 @@ private fun FeatureSubPage(
         FeaturePageMode.AppErrors -> Unit
         FeaturePageMode.NotificationBatch -> Unit
         FeaturePageMode.Athena -> AthenaFeaturesPage()
-        FeaturePageMode.SettingsRealme -> SettingsRealmePage()
+        FeaturePageMode.SettingsRealme -> SettingsRealmePage(
+            availableTitles = if (rememberSystemAdaptationVersion() == SystemAdaptationVersion.OxygenOs15) oxygen15RealmeTitles else null,
+        )
         FeaturePageMode.Settings,
         FeaturePageMode.SettingsAppearance,
         FeaturePageMode.SettingsApps,

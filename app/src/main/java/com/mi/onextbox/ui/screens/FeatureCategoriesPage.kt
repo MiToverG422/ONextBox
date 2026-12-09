@@ -109,7 +109,7 @@ internal fun StatusBarCategoriesPage(onOpen: (FeaturePageMode) -> Unit) {
 }
 
 @Composable
-internal fun SettingsCategoriesPage(appearanceOnly: Boolean, onOpen: (FeaturePageMode) -> Unit) {
+internal fun SettingsCategoriesPage(oxygen15: Boolean, onOpen: (FeaturePageMode) -> Unit) {
     FeatureCategoryLinks(
         entries = listOf(
             FeatureCategoryLink(
@@ -142,7 +142,7 @@ internal fun SettingsCategoriesPage(appearanceOnly: Boolean, onOpen: (FeaturePag
                 R.string.settings_realme_title,
                 R.string.settings_realme_entry_summary,
             ),
-        ).filter { !appearanceOnly || it.page == FeaturePageMode.SettingsAppearance },
+        ).filter { !oxygen15 || it.page in oxygen15SettingsPages },
         onOpen = onOpen,
     )
 }

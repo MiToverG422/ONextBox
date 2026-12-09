@@ -35,10 +35,16 @@ class ColorOs16FeaturePolicyTest {
         val search = featureSearchEntries(oos)
         assertFalse(search.any { it.title == R.string.settings_home_hide_guide_title })
         assertFalse(enabledFeatureEntries(oos).any { it.title == R.string.settings_home_hide_guide_title })
+        assertEquals(8, search.count { it.page == FeaturePageMode.SoftwareUpdate })
         val battery = search.filter { it.page == FeaturePageMode.Battery }
         assertEquals(6, battery.size)
         assertTrue(search.any { it.page == FeaturePageMode.SettingsAppearance })
-        assertTrue(search.all { it.page == FeaturePageMode.Battery || it.page == FeaturePageMode.SettingsAppearance })
+        assertTrue(search.all { it.page == FeaturePageMode.Battery || it.page == FeaturePageMode.SoftwareUpdate || it.page in oxygen15SettingsPages })
+        assertEquals(setOf(R.string.feature_settings_app_info_card_title), search.filter { it.page == FeaturePageMode.SettingsApps }.map { it.title }.toSet())
+        assertEquals(setOf(R.string.ota_art_choose, R.string.ota_art_hide), search.filter { it.page == FeaturePageMode.SettingsAboutDevice }.map { it.title }.toSet())
+        assertFalse(search.any { it.title in setOf(R.string.settings_realme_heart_rate, R.string.settings_realme_multiple_faces,
+            R.string.settings_realme_directional_sound, R.string.settings_realme_sleep_capsule) })
+        assertTrue(search.any { it.title == R.string.settings_realme_dc_dimming })
         assertEquals(battery.map { it.title }.toSet(), enabledFeatureEntries(oos).filter { it.page == FeaturePageMode.Battery }.map { it.title }.toSet())
         assertEquals(listOf("com.oplus.battery"), featureRestartPackages(FeaturePageMode.Battery, oos))
         assertEquals(SystemAdaptationVersion.ColorOs16, versions.resolve(16, 17).adaptation)
