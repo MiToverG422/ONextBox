@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun CorePatchPage() {
     val app = LocalContext.current.applicationContext
-    val adaptation = rememberSystemAdaptationVersion()
+    val adaptation = rememberSystemAdaptationVersion() ?: return
     val scope = rememberCoroutineScope()
     var revision by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }

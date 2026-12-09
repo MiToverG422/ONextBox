@@ -24,11 +24,6 @@ internal fun isColorOs16FeaturePageAvailable(mode: FeaturePageMode): Boolean =
     ColorOs16FeaturePolicy.isPageAvailable(mode)
 
 @Composable
-internal fun ColorOs16FeatureEntry(onOpen: (FeaturePageMode) -> Unit) {
-    ColorOs16FeatureCategories(FeaturePageMode.Main, onOpen)
-}
-
-@Composable
 internal fun ColorOs16DesktopFeatures(mode: FeaturePageMode, onOpen: (FeaturePageMode) -> Unit) {
     if (mode == FeaturePageMode.Desktop) {
         SettingsGroup {

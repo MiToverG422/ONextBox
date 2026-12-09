@@ -435,7 +435,8 @@
     <string name="setting_software_update">Software update</string>
 
 
-<string name="settings_section_display">Display</string>
+<string name="settings_section_general">General</string>
+    <string name="settings_section_display">Display</string>
 
 
     <string name="update_build_type_title">Build type</string>
@@ -1465,6 +1466,7 @@
     <string name="feature_settings_disable_adaptive_refresh_rate_summary">Keep the refresh rate selected in system settings while the screen is on. Enabling this may increase power consumption.</string>
     <string name="display_enhancement_group">Picture enhancement</string>
     <string name="display_enhancement_sr_thermal_title">Remove Ultra-clear enhancement thermal limit</string>
+    <string name="display_enhancement_oos15_summary">Keep this option available in Settings at high temperatures. The system still controls the video effect during playback.</string>
     <string name="display_enhancement_sr_thermal_summary">Remove the thermal limit specific to Ultra-clear enhancement</string>
     <string name="display_enhancement_color_thermal_title">Remove video color enhancement thermal limit</string>
     <string name="display_enhancement_color_thermal_summary">Remove the thermal limit specific to video color enhancement</string>
@@ -1868,7 +1870,7 @@
     <string name="notification_batch_silent">Silent notifications</string>
     <string name="notification_batch_live_activity">Live Activities</string>
     <string name="home_support_notice_title">System Support Policy Update</string>
-    <string name="home_support_notice_summary">Effective immediately, ONextBox supports ColorOS 17 exclusively. Support for ColorOS 16 has ended; no further adaptations or compatibility fixes will be provided</string>
+    <string name="home_support_notice_summary">The feature list follows the version selected in About → Settings. OxygenOS 15 currently has no listed features.</string>
     <string name="home_support_notice_dismiss">Dismiss and do not show again</string>
     <string name="game_assistant_temperature_title">Performance panel temperature</string>
     <string name="game_assistant_temperature_summary">Replace the battery level at the top of the performance panel with the native temperature reading</string>
@@ -2636,4 +2638,5 @@
     <string name="np_need_allow">Required</string>
     <string name="np_state_on">On</string>
     <string name="np_state_off">Off</string>
+    <string name="setting_feature_catalog_version">Select version</string>
 </resources>

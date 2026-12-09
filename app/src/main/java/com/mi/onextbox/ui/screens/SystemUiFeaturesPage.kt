@@ -68,15 +68,6 @@ internal fun SystemUiFeaturesPage(
                     hasDividerBelow = true,
                 )
                 SettingsDivider()
-                SettingsToggleRow(
-                    title = stringResource(R.string.feature_native_notification_bubbles_title),
-                    summary = stringResource(R.string.feature_native_notification_bubbles_summary),
-                    checked = nativeNotificationBubblesEnabled,
-                    onCheckedChange = onNativeNotificationBubblesEnabledChange,
-                    hasDividerAbove = true,
-                    hasDividerBelow = true,
-                )
-                SettingsDivider()
                 NativePowerMenuSettingsRow()
                 SettingsDivider()
                 AospVolumeSettingsRow()

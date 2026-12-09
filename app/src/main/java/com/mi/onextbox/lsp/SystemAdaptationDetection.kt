@@ -6,10 +6,14 @@ internal object SystemAdaptationDetection {
         "ro.build.version.oplusrom",
     )
     val displayProperties = listOf("ro.build.display.id.show", "ro.build.display.id")
-    private val romVersion = Regex("^(?:ColorOS\\s*|V)?(\\d+)(?:\\.|$)", RegexOption.IGNORE_CASE)
+    private val romVersion = Regex("^(?:(?:ColorOS|OxygenOS)\\s*|V)?(\\d+)(?:\\.|$)", RegexOption.IGNORE_CASE)
     private val firmwareVersion = Regex("^[A-Za-z0-9]+_(\\d+)\\.\\d+\\.")
 
     fun detect(property: (String) -> String?, buildDisplay: String? = null): SystemAdaptationVersion? {
+        return detectMajor(property, buildDisplay, accepted = { fromMajor(it) != null })?.let(::fromMajor)
+    }
+
+    fun detectMajor(property: (String) -> String?, buildDisplay: String?, accepted: (Int) -> Boolean = { it in 15..17 }): Int? {
         fun read(key: String) = runCatching { property(key)?.trim() }.getOrNull()
         val confidential = listOf("ro.version.confidential", "persist.version.confidential")
             .any { read(it).equals("true", ignoreCase = true) }
@@ -17,11 +21,11 @@ internal object SystemAdaptationDetection {
         else romProperties
         for (key in keys) {
             val major = romVersion.find(read(key).orEmpty())?.groupValues?.get(1)?.toIntOrNull() ?: continue
-            fromMajor(major)?.let { return it }
+            if (accepted(major)) return major
         }
         for (value in displayProperties.map(::read) + buildDisplay) {
             val major = firmwareVersion.find(value.orEmpty().trim())?.groupValues?.get(1)?.toIntOrNull() ?: continue
-            fromMajor(major)?.let { return it }
+            if (accepted(major)) return major
         }
         return null
     }
@@ -38,6 +42,7 @@ internal object SystemAdaptationDetection {
     }
 
     private fun fromMajor(major: Int) = when (major) {
+        15 -> SystemAdaptationVersion.OxygenOs15
         16 -> SystemAdaptationVersion.ColorOs16
         17 -> SystemAdaptationVersion.ColorOs17
         else -> null

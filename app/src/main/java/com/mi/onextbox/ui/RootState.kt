@@ -72,6 +72,7 @@ internal data class RootUiState(
     val selectedIndex: Int,
     val bottomNavigationHeight: Dp,
     val blurBackdrop: LayerBackdrop?,
+    val featureBlurBackdrop: LayerBackdrop?,
     val liquidBackdrop: LiquidLayerBackdrop?,
     val softwareUpdateState: SoftwareUpdateUiState,
 )

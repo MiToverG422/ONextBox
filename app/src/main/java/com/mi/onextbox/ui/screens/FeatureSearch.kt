@@ -1,5 +1,6 @@
 package com.mi.onextbox.ui.screens
 
+import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.graphics.graphicsLayer
@@ -179,7 +180,9 @@ internal fun FeatureSearchBar(
                     Modifier.width(cancelWidth.coerceAtMost(152.dp)).height(40.dp).graphicsLayer {
                         val progress = transition.value
                         translationX = direction * 20f * (1f - progress)
-                        scaleX = .5f + .5f * progress
+                        scaleX = if (Build.VERSION.SDK_INT == Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                            progress.coerceAtLeast(0f)
+                        } else .5f + .5f * progress
                         scaleY = scaleX
                     },
                     background, focused = false, revealProgress = { transition.value },
@@ -223,7 +226,7 @@ internal fun rememberFeatureSearchResults(query: String): List<FeatureSearchInde
     val version = rememberSystemAdaptationVersion()
     val documents = remember(configuration, resources, version) {
         lazy(LazyThreadSafetyMode.NONE) {
-            visibleFeatureSearchEntries(version).map { entry ->
+            version?.let(::featureSearchEntries).orEmpty().map { entry ->
                 FeatureSearchDocument(entry, resources.getString(entry.title),
                     if (entry.description == 0) "" else resources.getString(entry.description))
             }
@@ -238,7 +241,6 @@ internal fun rememberFeatureSearchResults(query: String): List<FeatureSearchInde
 internal fun FeatureSearchResults(query: String, onOpen: (FeaturePageMode) -> Unit) {
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val version = rememberSystemAdaptationVersion()
     val results = rememberFeatureSearchResults(query)
     SettingsSection(stringResource(R.string.feature_search_results, results.size))
     if (results.isEmpty()) {
@@ -250,12 +252,9 @@ internal fun FeatureSearchResults(query: String, onOpen: (FeaturePageMode) -> Un
         }
     } else {
         SettingsListGroup(results, key = { it.title }) { index, entry ->
-            val available = ColorOs16FeaturePolicy.isFeatureAvailable(version, entry.page, entry.title)
-            run {SettingsCardRow(
+            SettingsCardRow(
                     title = stringResource(entry.title),
-                    summary = if (available) featurePageTitle(entry.page) else
-                        "${featurePageTitle(entry.page)} · ${stringResource(R.string.feature_unsupported_coloros16)}",
-                    enabled = available,
+                    summary = featurePageTitle(entry.page),
                     showArrow = true,
                     onClick = {
                         focus.clearFocus()
@@ -264,7 +263,7 @@ internal fun FeatureSearchResults(query: String, onOpen: (FeaturePageMode) -> Un
                     },
                     hasDividerAbove = index > 0,
                     hasDividerBelow = index < results.lastIndex,
-                )}
+                )
         }
     }
 }

@@ -7,30 +7,43 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ColorOs16FeaturePolicyTest {
-    @Test fun unsupportedFeaturesStayVisibleWithoutBecomingAvailable() {
+    @Test fun unsupportedFeaturesAreAbsentFromEveryCatalog() {
         val c16 = SystemAdaptationVersion.ColorOs16
-        val visible = visibleFeatureSearchEntries(c16)
-        val supported = featureSearchEntries(c16)
-        val inventory = enabledFeatureEntries(c16)
         val title = R.string.keyguard_swipe_pin_title
-        assertTrue(visible.any { it.title == title })
-        assertFalse(supported.any { it.title == title })
-        assertFalse(inventory.any { it.title == title })
-        val disabled = ColorOs16FeaturePolicy.unsupportedFeatures(FeaturePageMode.SystemUiLockScreen)
-        assertTrue(disabled.any { it.title == title })
-        assertEquals(disabled.size, disabled.distinctBy { it.title }.size)
-        disabled.forEach { assertFalse(ColorOs16FeaturePolicy.isFeatureAvailable(c16, it.page, it.title)) }
-        assertTrue(disabled.none { it.title in ColorOs16FeatureRegistry.titlesForPage(it.page) })
+        assertFalse(featureSearchEntries(c16).any { it.title == title })
+        assertFalse(enabledFeatureEntries(c16).any { it.title == title })
+        assertFalse(FeaturePageMode.SystemUiBackGesture in ColorOs16FeaturePolicy.categories.getValue(FeaturePageMode.SystemUi))
+        val c17 = featureSearchEntries(SystemAdaptationVersion.ColorOs17)
+        assertTrue(c17.isNotEmpty())
+        for (exclusive in listOf(R.string.feature_extreme_refresh_165_title, R.string.feature_native_notification_bubbles_title)) {
+            assertTrue(featureSearchEntries(c16).any { it.title == exclusive })
+            assertFalse(c17.any { it.title == exclusive })
+            assertFalse(enabledFeatureEntries(SystemAdaptationVersion.ColorOs17).any { it.title == exclusive })
+        }
     }
 
-    @Test fun visibleCategoriesIncludeUnsupportedAppsAndSubpagesWithoutGrantingScopes() {
-        val visible = ColorOs16FeaturePolicy.visibleCategories
-        assertTrue(visible.getValue(FeaturePageMode.Main).containsAll(colorOs17FeatureMainPageModes()))
-        assertTrue(visible.getValue(FeaturePageMode.SystemUi).contains(FeaturePageMode.SystemUiBackGesture))
-        assertFalse(ColorOs16FeaturePolicy.isPageAvailable(FeaturePageMode.SystemUiBackGesture))
-        assertTrue(featureRestartPackages(FeaturePageMode.SystemUiBackGesture, SystemAdaptationVersion.ColorOs16).isEmpty())
-        visible.values.forEach { assertEquals(it.size, it.distinct().size) }
-        assertEquals(FeatureSearchIndex.entries, visibleFeatureSearchEntries(SystemAdaptationVersion.ColorOs17))
+    @Test fun catalogSelectionOverridesDetectionAndOxygen15OffersOnlyBatteryInformation() {
+        val versions = com.mi.onextbox.ui.common.FeatureCatalogVersion
+        val oxygen = com.mi.onextbox.lsp.SystemAdaptationDetection.detectMajor(
+            { if (it == "ro.build.version.oplusrom.display") "OxygenOS 15.0" else null }, null)
+        assertEquals(15, oxygen)
+        assertEquals("OxygenOS 15", versions.resolve(0, oxygen).label)
+        assertEquals("OxygenOS 15", versions.resolve(15, 17).label)
+        assertEquals(SystemAdaptationVersion.OxygenOs15, versions.resolve(15, 17).adaptation)
+        val oos = SystemAdaptationVersion.OxygenOs15
+        assertEquals(oos, versions.resolve(0, 15).adaptation)
+        val search = featureSearchEntries(oos)
+        assertFalse(search.any { it.title == R.string.settings_home_hide_guide_title })
+        assertFalse(enabledFeatureEntries(oos).any { it.title == R.string.settings_home_hide_guide_title })
+        val battery = search.filter { it.page == FeaturePageMode.Battery }
+        assertEquals(6, battery.size)
+        assertTrue(search.any { it.page == FeaturePageMode.SettingsAppearance })
+        assertTrue(search.all { it.page == FeaturePageMode.Battery || it.page == FeaturePageMode.SettingsAppearance })
+        assertEquals(battery.map { it.title }.toSet(), enabledFeatureEntries(oos).filter { it.page == FeaturePageMode.Battery }.map { it.title }.toSet())
+        assertEquals(listOf("com.oplus.battery"), featureRestartPackages(FeaturePageMode.Battery, oos))
+        assertEquals(SystemAdaptationVersion.ColorOs16, versions.resolve(16, 17).adaptation)
+        assertEquals(SystemAdaptationVersion.ColorOs17, versions.resolve(17, 16).adaptation)
+        assertEquals(SystemAdaptationVersion.ColorOs16, versions.resolve(42, 16).adaptation)
     }
 
     @Test fun availabilityComesFromTheAuditedRegistryAndAllCategoriesHaveChildren() {
@@ -67,9 +80,11 @@ class ColorOs16FeaturePolicyTest {
         assertFalse(search.any { it.title == R.string.keyguard_swipe_pin_title })
     }
 
-    @Test fun c17RetainsItsEntireSearchAndInventory() {
-        assertEquals(FeatureSearchIndex.entries, featureSearchEntries(SystemAdaptationVersion.ColorOs17))
-        assertEquals(EnabledFeatureCatalog.entries, enabledFeatureEntries(SystemAdaptationVersion.ColorOs17))
+    @Test fun c17RetainsCommonFeaturesAndItsOwnGestureAdapter() {
+        val c17 = SystemAdaptationVersion.ColorOs17
+        val expected = setOf(R.string.feature_aod_all_day_unlock_title, R.string.feature_assistant_gesture_c17_title)
+        assertTrue(featureSearchEntries(c17).map { it.title }.containsAll(expected))
+        assertTrue(enabledFeatureEntries(c17).map { it.title }.containsAll(expected))
     }
 
     @Test fun advancedEditorsAreNotDuplicatedByGenericToggles() {

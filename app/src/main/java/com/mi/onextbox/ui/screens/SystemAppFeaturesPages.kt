@@ -102,6 +102,7 @@ internal fun MobileNetworkFeaturesPage() {
     var hideHighDataSimCard by rememberSaveable {
         mutableStateOf(LspConfig.isMobileNetworkHideHighDataSimCardEnabled(context))
     }
+    val showSmartCloud = rememberSystemAdaptationVersion() == SystemAdaptationVersion.ColorOs16
     var hideSmartCloudAcceleration by rememberSaveable {
         mutableStateOf(LspConfig.isMobileNetworkHideSmartCloudAccelerationEnabled(context))
     }
@@ -194,29 +195,31 @@ internal fun MobileNetworkFeaturesPage() {
                 }
             },
             hasDividerAbove = true,
-            hasDividerBelow = true,
+            hasDividerBelow = showSmartCloud,
         )
-        SettingsDivider()
-        SettingsToggleRow(
-            title = stringResource(
-                R.string.feature_mobile_network_hide_smart_cloud_acceleration_title,
-            ),
-            summary = stringResource(
-                R.string.feature_mobile_network_hide_smart_cloud_acceleration_summary,
-            ),
-            checked = hideSmartCloudAcceleration,
-            onCheckedChange = { enabled ->
-                hideSmartCloudAcceleration = enabled
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        LspConfig.setMobileNetworkHideSmartCloudAccelerationEnabled(
-                            context,
-                            enabled,
-                        )
+        if (showSmartCloud) {
+            SettingsDivider()
+            SettingsToggleRow(
+                title = stringResource(
+                    R.string.feature_mobile_network_hide_smart_cloud_acceleration_title,
+                ),
+                summary = stringResource(
+                    R.string.feature_mobile_network_hide_smart_cloud_acceleration_summary,
+                ),
+                checked = hideSmartCloudAcceleration,
+                onCheckedChange = { enabled ->
+                    hideSmartCloudAcceleration = enabled
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            LspConfig.setMobileNetworkHideSmartCloudAccelerationEnabled(
+                                context,
+                                enabled,
+                            )
+                        }
                     }
-                }
-            },
-            hasDividerAbove = true,
-        )
+                },
+                hasDividerAbove = true,
+            )
+        }
     }
 }

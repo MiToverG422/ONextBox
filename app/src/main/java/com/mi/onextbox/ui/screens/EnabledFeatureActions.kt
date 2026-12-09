@@ -1,5 +1,6 @@
 package com.mi.onextbox.ui.screens
 
+import com.mi.onextbox.ui.common.FeatureCatalogPreference
 import android.content.Context
 import com.mi.onextbox.R
 import com.mi.onextbox.lsp.*
@@ -266,7 +267,7 @@ internal class EnabledFeatureActions {
         R.string.app_errors_enable to { context, enabled -> AppErrorTrackingSettings.setEnabled(context, enabled) },
         R.string.feature_assistant_native_combined_title to { context, enabled ->
             LspConfig.setAssistantNativePowerEnabled(context, enabled)
-            if (SystemAdaptationDetector.current() != SystemAdaptationVersion.ColorOs16) {
+            if (FeatureCatalogPreference.current(context).adaptation == SystemAdaptationVersion.ColorOs17) {
                 LspConfig.setAssistantNativeCircleEnabled(context, enabled)
             }
         },

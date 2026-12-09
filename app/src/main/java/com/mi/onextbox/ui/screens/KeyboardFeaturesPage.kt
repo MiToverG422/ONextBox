@@ -1,5 +1,6 @@
 package com.mi.onextbox.ui.screens
 
+import com.mi.onextbox.ui.common.rememberSystemAdaptationVersion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -46,7 +47,7 @@ internal fun KeyboardFeaturesPage() {
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
-    val extended = com.mi.onextbox.lsp.SystemAdaptationDetector.current() == com.mi.onextbox.lsp.SystemAdaptationVersion.ColorOs17
+    val extended = rememberSystemAdaptationVersion() == com.mi.onextbox.lsp.SystemAdaptationVersion.ColorOs17
     if (extended) KeyboardPictorialOptions(com.mi.onextbox.lsp.KeyboardPictorialSettings.keyboard.filter { it.group == "配色" })
     val materialRow: @Composable () -> Unit = {
         SettingsToggleRow(

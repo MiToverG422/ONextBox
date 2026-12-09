@@ -183,7 +183,10 @@ internal fun ColorOsSearchSurface(
                         it.updateAppearance(dark, fallbackColor.toArgb(), nativeBlurEnabled)
                         it.updateSearchProgress(1f)
                         val progress = revealProgress().coerceIn(0f, 1f)
-                        it.alpha = if (nativeBlurEnabled) (progress / .2f).coerceAtMost(1f) else progress
+                        // Android 15 cannot sample the window behind a partially transparent blur View.
+                        // The cancel capsule reveals geometrically while its label fades separately.
+                        it.alpha = if (nativeBlurEnabled && android.os.Build.VERSION.SDK_INT == 35) 1f
+                            else if (nativeBlurEnabled) (progress / .2f).coerceAtMost(1f) else progress
                     },
                     modifier = Modifier.fillMaxSize(),
                 )

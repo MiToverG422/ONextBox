@@ -381,6 +381,7 @@
     <string name="setting_update_notifications">新しいバージョンの通知</string>
     <string name="setting_update_notifications_summary">バックグラウンドで定期的にチェックし、新しいバージョンが利用可能になったときに通知します</string>
     <string name="setting_software_update">ソフトウェアアップデート</string>
+    <string name="settings_section_general">一般</string>
     <string name="settings_section_display">ディスプレイ</string>
     <string name="update_build_type_title">ビルドタイプ</string>
     <string name="update_build_type_release">リリース</string>
@@ -1390,6 +1391,7 @@
     <string name="feature_settings_disable_adaptive_refresh_rate_summary">画面点灯中はシステム設定で選択したリフレッシュレートを維持します。有効にすると消費電力が増える場合があります。</string>
     <string name="display_enhancement_group">画質補正</string>
     <string name="display_enhancement_sr_thermal_title">超解像補正の温度制限を解除</string>
+    <string name="display_enhancement_oos15_summary">高温時も設定画面で変更できます。再生中の効果はシステムが制御します。</string>
     <string name="display_enhancement_sr_thermal_summary">超解像補正自体の温度制限を解除します</string>
     <string name="display_enhancement_color_thermal_title">動画の色彩補正の温度制限を解除</string>
     <string name="display_enhancement_color_thermal_summary">動画の色彩補正自体の温度制限を解除します</string>
@@ -1749,7 +1751,7 @@
     <string name="notification_batch_silent">サイレント通知</string>
     <string name="notification_batch_live_activity">ライブアクティビティ</string>
     <string name="home_support_notice_title">対応システム変更のお知らせ</string>
-    <string name="home_support_notice_summary">本日より、ONextBox のサポート対象を ColorOS 17 のみに変更します。ColorOS 16 の保守は終了し、今後の新規対応および互換性の修正は提供しません</string>
+    <string name="home_support_notice_summary">機能一覧は「このアプリについて → 設定」で選択したバージョンに応じて表示されます。OxygenOS 15 の機能はまだありません。</string>
     <string name="home_support_notice_dismiss">閉じて今後表示しない</string>
     <string name="game_assistant_temperature_title">パフォーマンスパネルに温度を表示</string>
     <string name="game_assistant_temperature_summary">パフォーマンスパネル上部の電池残量を標準の温度測定値に置き換えます</string>
@@ -2559,4 +2561,5 @@
     <string name="np_need_allow">許可が必要</string>
     <string name="np_state_on">オン</string>
     <string name="np_state_off">オフ</string>
+    <string name="setting_feature_catalog_version">バージョンを選択</string>
 </resources>

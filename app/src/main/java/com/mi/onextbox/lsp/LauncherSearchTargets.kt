@@ -65,6 +65,7 @@ internal data class LauncherSearchTargets(
 
     companion object {
         fun forVersion(version: SystemAdaptationVersion): LauncherSearchTargets = when (version) {
+            SystemAdaptationVersion.OxygenOs15 -> error("No OxygenOS 15 launcher adapter")
             SystemAdaptationVersion.ColorOs16 -> ColorOs16
             SystemAdaptationVersion.ColorOs17 -> ColorOs17
         }

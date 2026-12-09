@@ -20,9 +20,6 @@ class NativeFiveGaIntegrationTest {
 
     @Test fun c16KeepsTheUnverifiedAdapterDisabledAndOutOfRelatedLinks() {
         val title = R.string.native_5ga_title
-        val visible = visibleFeatureSearchEntries(SystemAdaptationVersion.ColorOs16).single { it.title == title }
-        assertEquals(FeaturePageMode.GlobalNetwork, visible.page)
-        assertFalse(ColorOs16FeaturePolicy.isFeatureAvailable(SystemAdaptationVersion.ColorOs16, visible.page, visible.title))
         assertFalse(featureSearchEntries(SystemAdaptationVersion.ColorOs16).any { it.title == title })
         assertTrue(FeatureRecommendations.destinations(FeaturePageMode.SystemUiStatusBarNetwork,
             SystemAdaptationVersion.ColorOs16).none { it.title == title })

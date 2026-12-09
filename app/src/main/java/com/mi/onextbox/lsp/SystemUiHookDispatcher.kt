@@ -15,6 +15,7 @@ internal object SystemUiHookDispatcher {
         if (!AdaptationRuntimePolicy.allowsPackage(profile, PACKAGE)) return
 
         when (profile) {
+            SystemAdaptationVersion.OxygenOs15 -> return
             SystemAdaptationVersion.ColorOs16 -> {
                 RuntimeDiagnostics.measure("ColorOs16FrameworkHooks.hookApp") { ColorOs16FrameworkHooks.hookApp() }
                 RuntimeDiagnostics.measure("ColorOs16AppHooks.hook") {

@@ -84,7 +84,7 @@ internal fun FeatureUpdatesPage(
     onOpen: (FeaturePageMode) -> Unit,
 ) {
     val context = LocalContext.current
-    val version = rememberSystemAdaptationVersion()
+    val version = rememberSystemAdaptationVersion() ?: return
     val items = remember(version) { FeatureUpdatesCatalog.items(version) }
     val spotlight = LocalFeatureSpotlight.current
     val focus = LocalFocusManager.current

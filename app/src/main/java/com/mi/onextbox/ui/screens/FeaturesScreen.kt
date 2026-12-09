@@ -259,35 +259,7 @@ fun FeatureMainRoute(
     onLaunchOriginChanged: (FeaturePageMode, FeatureLaunchOrigin) -> Unit = { _, _ -> },
     onOpen: (FeaturePageMode, FeatureLaunchOrigin?) -> Unit,
 ) {
-    if (rememberSystemAdaptationVersion() == SystemAdaptationVersion.ColorOs16) {
-        val searchState = rememberTextFieldState()
-        val searchQuery = searchState.text.toString()
-        androidx.activity.compose.BackHandler(enabled = searchQuery.isNotBlank()) {
-            searchState.clearText()
-        }
-        SettingsPageSurface(
-            title = stringResource(R.string.tab_features),
-            modifier = modifier.fillMaxSize(),
-            blurBackdrop = blurBackdrop,
-            bottomContentPadding = subPageBottomExtension,
-            scrollResetKey = scrollResetKey,
-            externalScrollState = externalScrollState,
-            externalTopAppBarState = externalTopAppBarState,
-            actions = {
-                FeatureUpdatesAction { onOpen(FeaturePageMode.Updates, null) }
-                EnabledFeaturesAction { onOpen(FeaturePageMode.EnabledFeatures, null) }
-            },
-        ) {
-            FeatureSearchBar(state = searchState)
-            if (searchQuery.isNotBlank()) {
-                FeatureSearchResults(query = searchQuery, onOpen = { onOpen(it, null) })
-            } else {
-                ColorOs16FeatureEntry { onOpen(it, null) }
-                FeatureAuxiliaryEntries { onOpen(it, null) }
-            }
-        }
-        return
-    }
+    val version = rememberSystemAdaptationVersion()
     var showRestartConfirm by remember { mutableStateOf(false) }
     // The editor and result list read one state; no value/selection feedback loop.
     val searchState = rememberTextFieldState()
@@ -295,7 +267,9 @@ fun FeatureMainRoute(
     androidx.activity.compose.BackHandler(enabled = searchQuery.isNotBlank()) {
         searchState.clearText()
     }
-    val restartTargets = remember { allFeatureRestartPackages() }
+    val restartTargets = remember(version) {
+        version?.let { catalog -> FeaturePageMode.entries.flatMap { featureRestartPackages(it, catalog) }.distinct() }.orEmpty()
+    }
 
     SettingsPageSurface(
         title = stringResource(R.string.tab_features),
@@ -309,9 +283,11 @@ fun FeatureMainRoute(
         scrollEntranceEnabled = !newStyleEnabled,
         backgroundContent = {},
         actions = {
-            FeatureUpdatesAction { onOpen(FeaturePageMode.Updates, null) }
-            EnabledFeaturesAction { onOpen(FeaturePageMode.EnabledFeatures, null) }
-            ColorOsRefreshIconButton(
+            if (version != null) {
+                FeatureUpdatesAction { onOpen(FeaturePageMode.Updates, null) }
+                EnabledFeaturesAction { onOpen(FeaturePageMode.EnabledFeatures, null) }
+            }
+            if (restartTargets.isNotEmpty()) ColorOsRefreshIconButton(
                 contentDescription = stringResource(R.string.feature_restart_all_scope_title),
                 onClick = { showRestartConfirm = true },
             )
@@ -321,8 +297,13 @@ fun FeatureMainRoute(
         FeatureSearchBar(state = searchState)
         if (searchQuery.isNotBlank()) {
             FeatureSearchResults(query = searchQuery, onOpen = { onOpen(it, null) })
+        } else if (version == null) {
+            SettingsGroup {
+                SettingsCardRow(title = stringResource(R.string.system_adaptation_no_content), summary = "")
+            }
         } else {
             FeatureMainPage(
+                version = version,
                 newStyleEnabled = newStyleEnabled,
                 hiddenSourceModes = hiddenSourceModes,
                 externalIconScales = externalIconScales,
@@ -331,7 +312,7 @@ fun FeatureMainRoute(
                 onOpen = onOpen,
             )
             if (newStyleEnabled) Spacer(Modifier.height(12.dp))
-            FeatureAuxiliaryEntries { onOpen(it, null) }
+            FeatureAuxiliaryEntries(version) { onOpen(it, null) }
         }
     }
 
@@ -413,7 +394,8 @@ fun FeatureSubRoute(
     onOpenAppErrorDetail: (Long) -> Unit,
 ) {
     val adaptationVersion = rememberSystemAdaptationVersion()
-    if (adaptationVersion == SystemAdaptationVersion.ColorOs16 &&
+    if (adaptationVersion == null || adaptationVersion == SystemAdaptationVersion.OxygenOs15 &&
+        pageMode !in setOf(FeaturePageMode.Settings, FeaturePageMode.SettingsAppearance, FeaturePageMode.Battery, FeaturePageMode.Updates, FeaturePageMode.EnabledFeatures) || adaptationVersion == SystemAdaptationVersion.ColorOs16 &&
         !isColorOs16FeaturePageAvailable(pageMode)
     ) {
         AdaptationEmptyPage(
@@ -837,10 +819,6 @@ internal fun featureRestartPackages(mode: FeaturePageMode): List<String> = when 
     FeaturePageMode.NotiPanel -> emptyList()
 }
 
-private fun allFeatureRestartPackages(): List<String> = FeaturePageMode.entries
-    .flatMap(::featureRestartPackages)
-    .distinct()
-
 @Composable
 internal fun FeatureRestartConfirmDialog(
     show: Boolean,
@@ -989,6 +967,7 @@ private fun FeatureRestartDialogText(text: String, modifier: Modifier = Modifier
 
 @Composable
 private fun FeatureMainPage(
+    version: SystemAdaptationVersion,
     newStyleEnabled: Boolean,
     hiddenSourceModes: Set<FeaturePageMode>,
     externalIconScales: Map<FeaturePageMode, () -> Float>,
@@ -996,7 +975,14 @@ private fun FeatureMainPage(
     onLaunchOriginChanged: (FeaturePageMode, FeatureLaunchOrigin) -> Unit,
     onOpen: (FeaturePageMode, FeatureLaunchOrigin?) -> Unit,
 ) {
-    val entries = remember { colorOs17FeatureMainEntries() }
+    val entries = remember(version) {
+        val main = colorOs17FeatureMainEntries()
+        if (version == SystemAdaptationVersion.OxygenOs15) main.filter { it.pageMode == FeaturePageMode.Battery || it.pageMode == FeaturePageMode.Settings }
+        else if (version == SystemAdaptationVersion.ColorOs16) {
+            val allowed = ColorOs16FeaturePolicy.categories[FeaturePageMode.Main].orEmpty()
+            (main + colorOs17ToolsMainEntries()).filter { it.pageMode in allowed }
+        } else main
+    }
 
 
     if (newStyleEnabled) {
@@ -1021,29 +1007,25 @@ private fun FeatureMainPage(
 }
 
 @Composable
-private fun FeatureAuxiliaryEntries(onOpen: (FeaturePageMode) -> Unit) {
+private fun FeatureAuxiliaryEntries(version: SystemAdaptationVersion, onOpen: (FeaturePageMode) -> Unit) {
+    val pages = remember(version) {
+        listOf(FeaturePageMode.Coui, FeaturePageMode.Tools, FeaturePageMode.More).filter {
+            version == SystemAdaptationVersion.ColorOs17 || version == SystemAdaptationVersion.ColorOs16 && ColorOs16FeaturePolicy.isPageAvailable(it)
+        }
+    }
+    if (pages.isEmpty()) return
     SettingsGroup {
-        SettingsCardRow(
-            title = stringResource(R.string.coui_page_title),
-            summary = "",
-            showArrow = true,
-            hasDividerBelow = true,
-            onClick = { onOpen(FeaturePageMode.Coui) },
-        )
-        SettingsDivider()
-        SettingsCardRow(
-            title = stringResource(R.string.tab_tools),
-            summary = "",
-            showArrow = true,
-            hasDividerAbove = true,
-            hasDividerBelow = true,
-            onClick = { onOpen(FeaturePageMode.Tools) },
-        )
-        SettingsDivider()
-        SettingsCardRow(
-            title = stringResource(R.string.tools_more_title), summary = "", showArrow = true,
-            hasDividerAbove = true, onClick = { onOpen(FeaturePageMode.More) },
-        )
+        pages.forEachIndexed { index, page ->
+            if (index > 0) SettingsDivider()
+            SettingsCardRow(
+                title = featurePageTitle(page),
+                summary = "",
+                showArrow = true,
+                hasDividerAbove = index > 0,
+                hasDividerBelow = index < pages.lastIndex,
+                onClick = { onOpen(page) },
+            )
+        }
     }
 }
 
@@ -1797,7 +1779,7 @@ private fun FeatureSubPage(
         FeaturePageMode.EsimDiagnostics -> EsimDiagnosticsPage()
         FeaturePageMode.AppMarket -> AppMarketFeaturesPage()
         FeaturePageMode.Wallet -> WalletFeaturesPage()
-        FeaturePageMode.Battery -> BatteryFeaturesPage()
+        FeaturePageMode.Battery -> BatteryFeaturesPage(informationOnly = rememberSystemAdaptationVersion() == SystemAdaptationVersion.OxygenOs15)
         FeaturePageMode.TrafficManagement -> TrafficManagementPage()
         FeaturePageMode.PhoneManager -> PhoneManagerFeaturesPage()
         FeaturePageMode.ThemeStore -> ThemeStoreFeaturesPage()

@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.layout
@@ -41,11 +42,12 @@ import kotlin.math.roundToInt
 internal val LocalChromeNativeBlurEnabled = compositionLocalOf { true }
 
 @Composable
-fun rememberChromeBlurBackdrop(): LayerBackdrop? {
+fun rememberChromeBlurBackdrop(backgroundLayer: androidx.compose.ui.graphics.layer.GraphicsLayer? = null): LayerBackdrop? {
     if (!LocalAppVisualEffects.current.backgroundBlur || !isRuntimeShaderSupported()) return null
     val surfaceColor = COUITheme.colorScheme.surface
     return rememberLayerBackdrop {
         drawRect(surfaceColor)
+        if (backgroundLayer != null) drawLayer(backgroundLayer)
         drawContent()
     }
 }

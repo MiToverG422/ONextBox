@@ -261,6 +261,11 @@ object LspConfig {
         RestoreDefaultWhitelist("restore_default_battery_optimization_whitelist"),
         BlockWhitelistRestore("block_battery_optimization_whitelist_restore");
 
+        companion object {
+            val information = listOf(ShowCycleCount, ShowHealthStatus, ShowFullChargeCapacity,
+                ShowRatedCapacity, ShowTypicalCapacity, ShowCalculatedHealth)
+        }
+
         val propertyKey get() = "oost.$key"
         val persistPropertyKey get() = "persist.sys.$propertyKey"
         val settingsKey get() = "oost_$key"

@@ -415,7 +415,7 @@ internal object FeatureSearchIndex {
         Entry(FeaturePageMode.SettingsAppearance, R.string.settings_account_size_percent),
         Entry(FeaturePageMode.SettingsAppearance, R.string.feature_settings_unlock_refresh_rate_title, R.string.feature_settings_unlock_refresh_rate_summary),
         Entry(FeaturePageMode.SettingsAppearance, R.string.feature_settings_disable_adaptive_refresh_rate_title, R.string.feature_settings_disable_adaptive_refresh_rate_summary),
-        Entry(FeaturePageMode.SettingsAppearance, R.string.feature_extreme_refresh_165_title, R.string.feature_extreme_refresh_165_summary),
+        Entry(FeaturePageMode.AndroidSystem, R.string.feature_extreme_refresh_165_title, R.string.feature_extreme_refresh_165_summary),
         Entry(FeaturePageMode.SettingsApps, R.string.feature_group_app_management, R.string.settings_apps_entry_summary),
         Entry(FeaturePageMode.SettingsApps, R.string.feature_settings_app_info_card_title, R.string.feature_settings_app_info_card_summary),
         Entry(FeaturePageMode.SettingsApps, R.string.feature_settings_restore_app_open_button_title, R.string.feature_settings_restore_app_open_button_summary),

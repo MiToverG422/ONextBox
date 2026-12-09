@@ -77,7 +77,7 @@ internal object FeatureRecommendations {
 
 @Composable
 internal fun FeatureRecommendedLinks(page: FeaturePageMode, onOpenSubPage: (FeaturePageMode) -> Unit) {
-    val version = rememberSystemAdaptationVersion()
+    val version = rememberSystemAdaptationVersion() ?: return
     val destinations = remember(page, version) { FeatureRecommendations.destinations(page, version) }
     if (destinations.isEmpty()) return
     val context = LocalContext.current

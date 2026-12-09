@@ -67,29 +67,38 @@ internal object ColorOs16FeaturePolicy {
     fun isPageAvailable(page: FeaturePageMode): Boolean =
         page in categories || page in featureTitles || page in setOf(FeaturePageMode.EnabledFeatures, FeaturePageMode.Updates)
 
-    val visibleCategories: Map<FeaturePageMode, List<FeaturePageMode>> by lazy {
-        linkedMapOf(FeaturePageMode.Main to
-            (colorOs17FeatureMainPageModes() + categories[FeaturePageMode.Main].orEmpty()).distinct()) +
-            candidateCategories
-    }
+    private val c16Exclusive = setOf(
+        R.string.feature_extreme_refresh_165_title,
+        R.string.feature_native_notification_bubbles_title,
+        R.string.feature_assistant_gesture_title,
+    )
 
-    fun unsupportedFeatures(page: FeaturePageMode): List<EnabledFeatureCatalog.Entry> =
-        EnabledFeatureCatalog.entries.filter {
-            it.page == page && !isFeatureAvailable(SystemAdaptationVersion.ColorOs16, page, it.title)
-        }.distinctBy { it.title }
+    private val batteryInformationTitles = setOf(R.string.battery_show_cycle_count_title, R.string.battery_show_health_status_title,
+        R.string.battery_show_full_charge_capacity_title, R.string.battery_show_rated_capacity_title,
+        R.string.battery_show_typical_capacity_title, R.string.battery_show_calculated_health_title)
+
+    private val oxygen15AppearanceTitles = setOf(
+        R.string.settings_home_cleanup_group, R.string.settings_home_hide_account_title,
+        R.string.settings_home_hide_update_title,
+        R.string.settings_account_size_group, R.string.settings_account_size_title, R.string.settings_account_size_percent,
+        R.string.display_enhancement_group, R.string.display_enhancement_sr_thermal_title,
+        R.string.display_enhancement_color_thermal_title,
+    )
 
     fun isFeatureAvailable(version: SystemAdaptationVersion, page: FeaturePageMode, title: Int): Boolean =
-        version != SystemAdaptationVersion.ColorOs16 || title in featureTitles[page].orEmpty() ||
+        if (version == SystemAdaptationVersion.OxygenOs15) when (page) {
+            FeaturePageMode.Battery -> title in batteryInformationTitles
+            FeaturePageMode.SettingsAppearance -> title in oxygen15AppearanceTitles
+            else -> false
+        }
+        else if (version == SystemAdaptationVersion.ColorOs17) title !in c16Exclusive
+        else title in featureTitles[page].orEmpty() ||
             (page == FeaturePageMode.PackageInstaller && title == R.string.package_installer_title && isPageAvailable(page))
 
     fun isAutoStartVisible(internationalEnabled: Boolean): Boolean = internationalEnabled
 }
 
 internal fun featureSearchEntries(version: SystemAdaptationVersion): List<FeatureSearchIndex.Entry> =
-    visibleFeatureSearchEntries(version)
-        .filter { ColorOs16FeaturePolicy.isFeatureAvailable(version, it.page, it.title) }
-
-internal fun visibleFeatureSearchEntries(version: SystemAdaptationVersion): List<FeatureSearchIndex.Entry> =
     (FeatureSearchIndex.entries + if (version == SystemAdaptationVersion.ColorOs16) listOf(
         FeatureSearchIndex.Entry(FeaturePageMode.SystemUiStatusBarLayout, R.string.statusbar_margins_title),
         FeatureSearchIndex.Entry(FeaturePageMode.SystemUiStatusBarLayout, R.string.statusbar_vertical_margins_title),
@@ -98,7 +107,7 @@ internal fun visibleFeatureSearchEntries(version: SystemAdaptationVersion): List
         FeatureSearchIndex.Entry(FeaturePageMode.SystemUiStatusBarLayout, R.string.statusbar_margin_top),
         FeatureSearchIndex.Entry(FeaturePageMode.SystemUiStatusBarLayout, R.string.statusbar_margin_bottom),
         FeatureSearchIndex.Entry(FeaturePageMode.MobileNetwork, R.string.feature_mobile_network_hide_smart_cloud_acceleration_title,
-            R.string.feature_mobile_network_hide_smart_cloud_acceleration_summary)) else emptyList())
+            R.string.feature_mobile_network_hide_smart_cloud_acceleration_summary)) else emptyList()).filter { ColorOs16FeaturePolicy.isFeatureAvailable(version, it.page, it.title) }
 
 internal fun enabledFeatureEntries(version: SystemAdaptationVersion): List<EnabledFeatureCatalog.Entry> =
     (EnabledFeatureCatalog.entries + if (version == SystemAdaptationVersion.ColorOs16) colorOs16AdditionalCatalogEntries else emptyList())
@@ -136,6 +145,11 @@ internal fun colorOs16PageHasAll(page: FeaturePageMode, titles: Set<Int>) =
     ColorOs16FeatureRegistry.titlesForPage(page).containsAll(titles)
 
 internal fun featureRestartPackages(mode: FeaturePageMode, version: SystemAdaptationVersion): List<String> {
+    if (version == SystemAdaptationVersion.OxygenOs15) return when (mode) {
+        FeaturePageMode.Battery -> listOf("com.oplus.battery")
+        FeaturePageMode.Settings, FeaturePageMode.SettingsAppearance -> listOf("com.android.settings")
+        else -> emptyList()
+    }
     if (version != SystemAdaptationVersion.ColorOs16) return featureRestartPackages(mode)
     if (!ColorOs16FeaturePolicy.isPageAvailable(mode)) return emptyList()
     if (mode in setOf(FeaturePageMode.Main, FeaturePageMode.EnabledFeatures, FeaturePageMode.Updates,

@@ -124,14 +124,6 @@ internal fun AssistantFeaturesPage(
                 hasDividerAbove = true,
                 hasDividerBelow = true,
             )
-            2 -> SettingsToggleRow(
-                title = stringResource(R.string.feature_assistant_gesture_title),
-                summary = stringResource(R.string.feature_assistant_gesture_summary),
-                checked = assistantGestureCircleEnabled,
-                onCheckedChange = onAssistantGestureCircleEnabledChange,
-                hasDividerAbove = true,
-                hasDividerBelow = true,
-            )
             3 -> SettingsToggleRow(
                 title = stringResource(R.string.feature_assistant_gesture_c17_title),
                 summary = stringResource(R.string.feature_assistant_gesture_c17_summary),
@@ -159,7 +151,7 @@ internal fun AssistantFeaturesPage(
                 hasDividerBelow = below,
             )
         }
-        (1..4).forEach { index ->
+        listOf(1, 3, 4).forEach { index ->
             row(index, visible = showHiddenAssistantContent) { _, _ ->
                 hiddenAssistantRow(index)
             }

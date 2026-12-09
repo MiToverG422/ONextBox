@@ -1,5 +1,7 @@
 package com.mi.onextbox
 
+import com.mi.onextbox.ui.common.observeFeatureCatalog
+import com.mi.onextbox.ui.common.LocalFeatureCatalog
 import androidx.compose.runtime.setValue
 
 import androidx.compose.runtime.getValue
@@ -593,6 +595,7 @@ class MainActivity : ComponentActivity() {
                 else Density(systemDensity.density * scale, systemDensity.fontScale)
             }
             CompositionLocalProvider(
+                LocalFeatureCatalog provides observeFeatureCatalog(prefs),
                 LocalContext provides localizedUiContext,
                 LocalConfiguration provides localizedUiContext.resources.configuration,
                 LocalResources provides localizedUiContext.resources,

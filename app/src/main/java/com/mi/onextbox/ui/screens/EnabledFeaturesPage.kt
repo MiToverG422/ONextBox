@@ -65,7 +65,7 @@ internal fun EnabledFeaturesPage(
     val context = LocalContext.current
     val resources = LocalResources.current
     val configuration = LocalConfiguration.current
-    val version = rememberSystemAdaptationVersion()
+    val version = rememberSystemAdaptationVersion() ?: return
     val availableEntries = remember(version) { enabledFeatureEntries(version) }
     val owner = LocalLifecycleOwner.current
     var revision by remember { mutableIntStateOf(0) }

@@ -381,6 +381,7 @@
     <string name="setting_update_notifications">Уведомления о новых версиях</string>
     <string name="setting_update_notifications_summary">Периодически проверять в фоновом режиме и уведомлять вас о появлении новой версии</string>
     <string name="setting_software_update">Обновление программного обеспечения</string>
+    <string name="settings_section_general">Основное</string>
     <string name="settings_section_display">Дисплей</string>
     <string name="update_build_type_title">Тип сборки</string>
     <string name="update_build_type_release">Релиз</string>
@@ -1392,6 +1393,7 @@
     <string name="feature_settings_disable_adaptive_refresh_rate_summary">Удерживать выбранную в системе частоту при включённом экране. Включение может увеличить расход энергии.</string>
     <string name="display_enhancement_group">Улучшение изображения</string>
     <string name="display_enhancement_sr_thermal_title">Снять температурный лимит сверхчёткого изображения</string>
+    <string name="display_enhancement_oos15_summary">Позволяет менять этот параметр в настройках при высокой температуре. Эффект при воспроизведении регулирует система.</string>
     <string name="display_enhancement_sr_thermal_summary">Снимает температурный лимит улучшения чёткости</string>
     <string name="display_enhancement_color_thermal_title">Снять температурный лимит улучшения цвета видео</string>
     <string name="display_enhancement_color_thermal_summary">Снимает температурный лимит улучшения цвета видео</string>
@@ -1751,7 +1753,7 @@
     <string name="notification_batch_silent">Беззвучные уведомления</string>
     <string name="notification_batch_live_activity">Действия в реальном времени</string>
     <string name="home_support_notice_title">Изменение списка поддерживаемых систем</string>
-    <string name="home_support_notice_summary">С этого момента ONextBox поддерживает только ColorOS 17. Поддержка ColorOS 16 прекращена; дальнейшая адаптация и исправления совместимости предоставляться не будут</string>
+    <string name="home_support_notice_summary">Список функций зависит от версии системы, выбранной в разделе «О приложении → Настройки». Для OxygenOS 15 функций пока нет.</string>
     <string name="home_support_notice_dismiss">Закрыть и больше не показывать</string>
     <string name="game_assistant_temperature_title">Температура на панели производительности</string>
     <string name="game_assistant_temperature_summary">Показывать штатную температуру вместо заряда батареи вверху панели производительности</string>
@@ -2564,4 +2566,5 @@
     <string name="np_need_allow">Требуется</string>
     <string name="np_state_on">Вкл.</string>
     <string name="np_state_off">Выкл.</string>
+    <string name="setting_feature_catalog_version">Выбор версии</string>
 </resources>

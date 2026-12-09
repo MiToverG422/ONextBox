@@ -1,5 +1,8 @@
 package com.mi.onextbox.ui.settings
 
+import com.mi.onextbox.ui.common.LocalFeatureCatalog
+import com.mi.onextbox.ui.common.FeatureCatalogVersion
+import com.mi.onextbox.ui.common.FeatureCatalogPreference
 import com.mi.onextbox.ui.screens.FeatureExpandableVisibility
 import com.mi.onextbox.ui.common.AnimatedDataText
 import androidx.compose.runtime.setValue
@@ -1081,7 +1084,7 @@ fun SoftwareUpdateReleaseNotesPage(state: SoftwareUpdateUiState, onOpenFeatureUp
             releaseNotesText = releaseNotesText,
             stateKey = versionSummary,
         )
-        if (onOpenFeatureUpdates != null && availableUpdate == null) {
+        if (onOpenFeatureUpdates != null && availableUpdate == null && LocalFeatureCatalog.current.adaptation != null) {
             SettingsGroup {
                 SettingsCardRow(
                     title = stringResource(R.string.feature_updates_view_features),
@@ -2094,14 +2097,18 @@ fun AppSettingsPage(
         },
     )
 
-    SettingsSection(title = stringResource(R.string.settings_section_display))
+    SettingsSection(title = stringResource(R.string.settings_section_general))
     SettingsGroup {
-        SettingsCardRow(
-            title = stringResource(R.string.setting_display_theme),
-            summary = "",
-            showArrow = true,
-            onClick = onOpenDisplayTheme,
-            hasDividerBelow = true,
+        val versions = FeatureCatalogVersion.entries
+        val selected = LocalFeatureCatalog.current
+        SettingsWindowDropdownPreference(
+            title = stringResource(R.string.setting_feature_catalog_version),
+            items = versions.map { it.label },
+            selectedIndex = versions.indexOf(selected),
+            onSelectedIndexChange = { index ->
+                val preference = FeatureCatalogPreference
+                preference.preferences(context).edit().putInt(preference.KEY, versions[index].major).apply()
+            },
         )
         SettingsDivider()
         SettingsLanguageDropdown(
@@ -2110,7 +2117,15 @@ fun AppSettingsPage(
             selectedLanguageTag = appLanguageTag,
             onLanguageChange = onAppLanguageChange,
             hasDividerAbove = true,
-            hasDividerBelow = false,
+            hasDividerBelow = true,
+        )
+        SettingsDivider()
+        SettingsCardRow(
+            title = stringResource(R.string.setting_display_theme),
+            summary = "",
+            showArrow = true,
+            onClick = onOpenDisplayTheme,
+            hasDividerAbove = true,
         )
     }
 

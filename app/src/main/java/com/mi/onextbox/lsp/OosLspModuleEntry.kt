@@ -233,6 +233,17 @@ class OosLspModuleEntry : XposedModule() {
         // Recovery and genuine phone reads stay active when feature hooks enter safe mode.
         preparePhoneRecovery(target)
         if (!AdaptationHookGate.isActive(profile)) return
+        if (profile == SystemAdaptationVersion.OxygenOs15) {
+            if (packageName == "com.oplus.battery" && processName == "$packageName:ui") {
+                BatteryCycleCountHooker.hook(classLoader)
+            } else if (packageName == PACKAGE_SETTINGS && processName == PACKAGE_SETTINGS) {
+                SettingsHomeEntryHooker.hook(classLoader)
+                SettingsHomeCleanupHooker.hook(classLoader)
+                SettingsAccountCardSizeHooker.hook(classLoader)
+                DisplayEnhancementThermalHooker.hookSettings(classLoader)
+            }
+            return
+        }
         if (packageName == PACKAGE_SYSTEM_UI) {
             SystemUiHookDispatcher.install(profile, classLoader, target.sourceDir, processName)
             return

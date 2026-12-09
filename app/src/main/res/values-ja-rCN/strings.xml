@@ -381,6 +381,7 @@
     <string name="setting_update_notifications">新版本通知</string>
     <string name="setting_update_notifications_summary">在後台定期検査，有新版本時送信通知提醒</string>
     <string name="setting_software_update">軟件更新</string>
+    <string name="settings_section_general">一般</string>
     <string name="settings_section_display">表示</string>
     <string name="update_build_type_title">建置類型</string>
     <string name="update_build_type_release">Release</string>
@@ -1365,6 +1366,7 @@
     <string name="feature_settings_disable_adaptive_refresh_rate_summary">亮屏時保持系統設定中選定的刷新率，開啓可能增加耗電</string>
     <string name="display_enhancement_group">画质增强</string>
     <string name="display_enhancement_sr_thermal_title">解除画质超清增强温控限制</string>
+    <string name="display_enhancement_oos15_summary">高温時も設定画面で変更できます。再生中の効果はシステムが制御します。</string>
     <string name="display_enhancement_sr_thermal_summary">解除画质超清增强自身的温控限制</string>
     <string name="display_enhancement_color_thermal_title">解除视频色彩增强温控限制</string>
     <string name="display_enhancement_color_thermal_summary">解除视频色彩增强自身的温控限制</string>
@@ -1724,7 +1726,7 @@
     <string name="notification_batch_silent">靜默通知</string>
     <string name="notification_batch_live_activity">流體雲實時活動</string>
     <string name="home_support_notice_title">系統支持範圍調整公告</string>
-    <string name="home_support_notice_summary">即日起，ONextBox 僅支持 ColorOS 17，並終止對 ColorOS 16 的維護。後續不再提供 ColorOS 16 的新增適配及兼容性修復</string>
+    <string name="home_support_notice_summary">機能列表依「關於 → 設定」所選之版本顯示。OxygenOS 15 暫無機能。</string>
     <string name="home_support_notice_dismiss">關閉且不再顯示</string>
     <string name="game_assistant_temperature_title">性能面板顯示溫度</string>
     <string name="game_assistant_temperature_summary">將性能面板頂部的電量替換爲原廠溫度讀數</string>
@@ -2557,4 +2559,5 @@
     <string name="np_need_allow">許可が必要</string>
     <string name="np_state_on">オン</string>
     <string name="np_state_off">オフ</string>
+    <string name="setting_feature_catalog_version">選擇版本</string>
 </resources>

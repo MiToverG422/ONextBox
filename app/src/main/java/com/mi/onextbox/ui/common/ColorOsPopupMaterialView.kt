@@ -111,8 +111,8 @@ internal fun addOplusSmoothRoundRect(
             AndroidPath.Direction.CCW,
         )
     }
-    true
-}.getOrDefault(false)
+    !path.isEmpty
+}.getOrDefault(false) || addLegacySmoothRoundRect(path, rect, radius)
 
 /**
  * ColorOS 17 RoundFrameLayout's material layer: Oplus blur is installed as this View's

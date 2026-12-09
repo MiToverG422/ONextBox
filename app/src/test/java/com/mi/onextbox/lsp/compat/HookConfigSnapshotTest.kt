@@ -13,6 +13,17 @@ import org.junit.Test
 class HookConfigSnapshotTest {
     private val stores = mutableListOf<FakePreferences>()
 
+    @Test
+    fun oxygenOs15AllowsSettingsEntryOptionsOnlyInItsSettingsAdapter() {
+        val profile = SystemAdaptationVersion.OxygenOs15
+        assertTrue(AdaptationRuntimePolicy.allowsPackage(profile, "com.android.settings"))
+        assertFalse(AdaptationRuntimePolicy.allowsPackage(profile, "com.android.systemui"))
+        for (key in com.mi.onextbox.lsp.SettingsHomeEntrySettings.keys) {
+            assertTrue(AdaptationRuntimePolicy.allowsFeatureValue(profile, key))
+        }
+        assertFalse(AdaptationRuntimePolicy.allowsFeatureValue(profile, "recent_task_radius_dp"))
+    }
+
     @Test fun desktopIconsKeepExactLegacyPixelsUntilTheNewScaleIsEdited() {
         val preferences = store(ready = true)
         preferences.data["launcher_icon_size_percent"] = 62
@@ -373,7 +384,9 @@ class HookConfigSnapshotTest {
                     assertEquals(detectedVersion == SystemAdaptationVersion.ColorOs17,
                         snapshot.boolean("enabled", false))
                     assertFalse(snapshot.boolean("disabled", true)!!)
-                    assertEquals(24, snapshot.int("recent_task_radius_dp", 0))
+                    assertEquals(if (detectedVersion == SystemAdaptationVersion.OxygenOs15) 0 else 24,
+                        snapshot.int("recent_task_radius_dp", 0))
+                    assertEquals(24, preferences.data["recent_task_radius_dp"])
                     assertEquals(true, preferences.data["enabled"])
                     assertEquals(false, preferences.data["disabled"])
                     assertEquals(legacyVersion, preferences.data["system_adaptation_version"])

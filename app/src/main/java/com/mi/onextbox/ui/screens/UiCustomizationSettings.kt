@@ -1,5 +1,6 @@
 package com.mi.onextbox.ui.screens
 
+import com.mi.onextbox.ui.common.rememberSystemAdaptationVersion
 import androidx.compose.runtime.setValue
 
 import androidx.compose.runtime.getValue
@@ -292,6 +293,7 @@ internal fun InstallerManagementGroup(onOpen: (FeaturePageMode) -> Unit) {
 internal fun CouiSystemMaterialSettingsGroup(onOpen: (FeaturePageMode) -> Unit) {
     val context = LocalContext.current.applicationContext
     val editor = rememberCustomization(setOf(CouiDividerSettings.ENABLED), CouiDividerSettings::enabled)
+    val showGlass = rememberSystemAdaptationVersion() == com.mi.onextbox.lsp.SystemAdaptationVersion.ColorOs17
     FeatureAnimatedGroup(animateChanges = true) {
         row(CouiDividerSettings.ENABLED) { above, below -> SettingsToggleRow(
             title = stringResource(R.string.coui_hide_dividers_title),
@@ -303,7 +305,7 @@ internal fun CouiSystemMaterialSettingsGroup(onOpen: (FeaturePageMode) -> Unit) 
                 editor.save(CouiDividerSettings.ENABLED, next) { CouiDividerSettings.setEnabled(context, next) }
             },
         ) }
-        row(FeaturePageMode.SoftLightGlass.name) { above, below ->
+        row(FeaturePageMode.SoftLightGlass.name, visible = showGlass) { above, below ->
             SettingsCardRow(title = stringResource(R.string.soft_light_glass_title), summary = "", showArrow = true,
                 onClick = { onOpen(FeaturePageMode.SoftLightGlass) }, hasDividerAbove = above, hasDividerBelow = below)
         }

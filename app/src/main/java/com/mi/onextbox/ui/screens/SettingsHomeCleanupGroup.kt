@@ -19,6 +19,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mi.onextbox.R
 import com.mi.onextbox.lsp.LspPreferenceStore
 import com.mi.onextbox.lsp.SettingsHomeCleanupSettings
+import com.mi.onextbox.lsp.SystemAdaptationVersion
+import com.mi.onextbox.ui.common.rememberSystemAdaptationVersion
 import com.mi.onextbox.ui.settings.FeatureSettingWriteQueue
 import com.mi.onextbox.ui.settings.SettingsDivider
 import com.mi.onextbox.ui.settings.SettingsGroup
@@ -75,14 +77,16 @@ internal fun SettingsHomeCleanupGroup() {
             onCheckedChange = { save(SettingsHomeCleanupSettings.ACCOUNT, it) }, hasDividerBelow = true,
         )
         SettingsDivider()
-        SettingsToggleRow(
-            title = stringResource(R.string.settings_home_hide_guide_title),
-            summary = stringResource(R.string.settings_home_hide_guide_summary),
-            checked = guide, interactionEnabled = !saving,
-            onCheckedChange = { save(SettingsHomeCleanupSettings.GUIDE, it) },
-            hasDividerAbove = true, hasDividerBelow = true,
-        )
-        SettingsDivider()
+        if (rememberSystemAdaptationVersion() != SystemAdaptationVersion.OxygenOs15) {
+            SettingsToggleRow(
+                title = stringResource(R.string.settings_home_hide_guide_title),
+                summary = stringResource(R.string.settings_home_hide_guide_summary),
+                checked = guide, interactionEnabled = !saving,
+                onCheckedChange = { save(SettingsHomeCleanupSettings.GUIDE, it) },
+                hasDividerAbove = true, hasDividerBelow = true,
+            )
+            SettingsDivider()
+        }
         SettingsToggleRow(
             title = stringResource(R.string.settings_home_hide_update_title),
             summary = stringResource(R.string.settings_home_hide_update_summary),

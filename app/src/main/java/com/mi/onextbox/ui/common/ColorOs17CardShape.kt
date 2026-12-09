@@ -2,7 +2,6 @@ package com.mi.onextbox.ui.common
 
 import android.graphics.Path
 import android.graphics.RectF
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
@@ -37,10 +36,65 @@ internal data class ColorOs17CardShape(
             if (rounded) return Outline.Generic(path.asComposePath())
         }
 
-        return RoundedCornerShape(topRadius, topRadius, bottomRadius, bottomRadius)
-            .createOutline(size, layoutDirection, density)
+        val path = Path()
+        val w = size.width
+        val h = size.height
+        path.moveTo(w / 2, 0f)
+        path.cardCorner(w, 0f, -1, 0, 0, 1, w, h, top)
+        path.cardCorner(w, h, 0, -1, -1, 0, h, w, bottom)
+        path.cardCorner(0f, h, 1, 0, 0, -1, w, h, bottom)
+        path.cardCorner(0f, 0f, 0, 1, 1, 0, h, w, top)
+        path.close()
+        return Outline.Generic(path.asComposePath())
     }
 }
+
+// COUI's compatibility contour, expressed in the incoming and outgoing axes of each corner.
+private fun Path.cardCorner(
+    x: Float, y: Float, ux: Int, uy: Int, vx: Int, vy: Int,
+    incoming: Float, outgoing: Float, radius: Float,
+) {
+    if (radius == 0f) {
+        lineTo(x, y)
+        return
+    }
+    val ratio = radius / (minOf(incoming, outgoing) / 2)
+    val unit = radius / 100
+    val extent = unit * 128.19f * (1 - 0.13877845f * ((ratio - .5f) / .4f).coerceIn(0f, 1f))
+    val handle = 83.62f * (1 + .042454004f * ((ratio - .6f) / .3f).coerceIn(0f, 1f))
+    fun px(u: Float, v: Float) = x + ux * (unit * u) + vx * (unit * v)
+    fun py(u: Float, v: Float) = y + uy * (unit * u) + vy * (unit * v)
+    val start = minOf(incoming / 2, extent)
+    val end = minOf(outgoing / 2, extent)
+    lineTo(x + ux * start, y + uy * start)
+    cubicTo(px(handle, 0f), py(handle, 0f), px(67.45f, 4.64f), py(67.45f, 4.64f),
+        px(51.16f, 13.36f), py(51.16f, 13.36f))
+    cubicTo(px(34.86f, 22.07f), py(34.86f, 22.07f), px(22.07f, 34.86f), py(22.07f, 34.86f),
+        px(13.36f, 51.16f), py(13.36f, 51.16f))
+    cubicTo(px(4.64f, 67.45f), py(4.64f, 67.45f), px(0f, handle), py(0f, handle),
+        x + vx * end, y + vy * end)
+}
+
+private val legacyCardPath by lazy {
+    runCatching {
+        val type = Class.forName("com.oplus.util.OplusRoundRectUtil")
+        type.getMethod("getInstance").invoke(null) to
+            type.getMethod("getPath", RectF::class.java, Float::class.javaPrimitiveType)
+    }.getOrNull()
+}
+
+internal fun addLegacySmoothRoundRect(path: Path, bounds: RectF, radius: Float): Boolean {
+    val (util, method) = legacyCardPath ?: return false
+    return runCatching {
+        // The legacy helper reuses its own Path. Copy before releasing its lock.
+        synchronized(util) {
+            val rounded = method.invoke(util, bounds, radius) as Path
+            if (rounded.isEmpty) false else { path.addPath(rounded); true }
+        }
+    }.getOrDefault(false)
+}
+
+internal val supportsWeightedCardCorners: Boolean get() = nativeCardPath != null
 
 private val nativeCardPath by lazy {
     runCatching {

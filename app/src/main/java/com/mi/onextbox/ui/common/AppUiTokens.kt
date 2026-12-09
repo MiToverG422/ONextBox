@@ -15,7 +15,15 @@ object AppUiTokens {
         @Composable @ReadOnlyComposable get() = cardCorners.cardRadius
 
     internal val PreferenceCardCornerRadius: Dp
-        @Composable @ReadOnlyComposable get() = cardCorners.preferenceRadius
+        @Composable @ReadOnlyComposable get() {
+            val style = cardCorners
+            // C17 Settings uses couiRoundCornerXL on the compatibility path.
+            return if (style == AppCardCornerStyle.ColorOs17 && !supportsWeightedCardCorners) {
+                20.dp
+            } else {
+                style.preferenceRadius
+            }
+        }
 }
 
 internal enum class AppCardCornerStyle(val cardRadius: Dp, val preferenceRadius: Dp) {

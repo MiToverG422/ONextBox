@@ -381,6 +381,7 @@
     <string name="setting_update_notifications">Thông báo phiên bản mới</string>
     <string name="setting_update_notifications_summary">Kiểm tra nền định kỳ và thông báo cho bạn khi có phiên bản mới</string>
     <string name="setting_software_update">Cập nhật phần mềm</string>
+    <string name="settings_section_general">Chung</string>
     <string name="settings_section_display">Màn hình</string>
     <string name="update_build_type_title">Kiểu xây dựng</string>
     <string name="update_build_type_release">Phát hành</string>
@@ -1365,6 +1366,7 @@
     <string name="feature_settings_disable_adaptive_refresh_rate_summary">Giữ tần số quét đã chọn trong cài đặt hệ thống khi màn hình bật. Bật tính năng này có thể tăng mức tiêu thụ điện.</string>
     <string name="display_enhancement_group">Nâng cao chất lượng hình ảnh</string>
     <string name="display_enhancement_sr_thermal_title">Bỏ giới hạn nhiệt của tăng cường siêu nét</string>
+    <string name="display_enhancement_oos15_summary">Cho phép điều chỉnh mục này trong Cài đặt khi nhiệt độ cao. Hệ thống vẫn điều khiển hiệu ứng khi phát video.</string>
     <string name="display_enhancement_sr_thermal_summary">Bỏ giới hạn nhiệt riêng của tính năng tăng cường siêu nét</string>
     <string name="display_enhancement_color_thermal_title">Bỏ giới hạn nhiệt của tăng cường màu video</string>
     <string name="display_enhancement_color_thermal_summary">Bỏ giới hạn nhiệt riêng của tính năng tăng cường màu video</string>
@@ -1724,7 +1726,7 @@
     <string name="notification_batch_silent">Thông báo im lặng</string>
     <string name="notification_batch_live_activity">Hoạt động trực tiếp</string>
     <string name="home_support_notice_title">Thông báo thay đổi phạm vi hỗ trợ</string>
-    <string name="home_support_notice_summary">Kể từ nay, ONextBox chỉ hỗ trợ ColorOS 17 và ngừng bảo trì ColorOS 16. Các bản cập nhật tiếp theo sẽ không bổ sung hỗ trợ hoặc sửa lỗi tương thích cho ColorOS 16</string>
+    <string name="home_support_notice_summary">Danh sách tính năng phụ thuộc vào phiên bản đã chọn trong Giới thiệu → Cài đặt. OxygenOS 15 hiện chưa có tính năng.</string>
     <string name="home_support_notice_dismiss">Đóng và không hiển thị lại</string>
     <string name="game_assistant_temperature_title">Nhiệt độ trên bảng hiệu năng</string>
     <string name="game_assistant_temperature_summary">Thay mức pin ở đầu bảng hiệu năng bằng số đo nhiệt độ gốc</string>
@@ -2557,4 +2559,5 @@
     <string name="np_need_allow">Cần cho phép</string>
     <string name="np_state_on">Bật</string>
     <string name="np_state_off">Tắt</string>
+    <string name="setting_feature_catalog_version">Chọn phiên bản</string>
 </resources>

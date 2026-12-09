@@ -70,7 +70,10 @@ class DisplayEnhancementThermalContractTest {
                 .parse(File(root, "$locale/strings.xml")).getElementsByTagName("string")
             val selected = (0 until nodes.length).map { nodes.item(it) }
                 .filter { it.attributes.getNamedItem("name").nodeValue.startsWith("display_enhancement_") }
-            assertEquals(locale, 5, selected.size)
+            assertEquals(locale, setOf("display_enhancement_group", "display_enhancement_sr_thermal_title",
+                "display_enhancement_color_thermal_title", "display_enhancement_sr_thermal_summary",
+                "display_enhancement_color_thermal_summary", "display_enhancement_oos15_summary"),
+                selected.map { it.attributes.getNamedItem("name").nodeValue }.toSet())
             selected.forEach { assertTrue(it.textContent.isNotBlank()) }
         }
     }
