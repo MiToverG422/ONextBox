@@ -23,7 +23,10 @@ internal class FaceAuthCapsuleNativeIndicators(
     private var iconVisibility: Int? = null
     private var nextCapsuleSearch = 0L
 
-    fun hook(loader: ClassLoader) {
+    private var oxygen15Plugin = false
+
+    fun hook(loader: ClassLoader, oxygen15: Boolean = false) {
+        oxygen15Plugin = oxygen15
         val type = Reflect.findClass("com.oplus.keyguard.OplusLockIconViewControllerExImpl", loader)
         listOf("lockIconView", "keyguardUpdateMonitor").forEach(type::getDeclaredField)
         val methods = type.declaredMethods.filter { it.name == "init" || it.name == "checkUpdateStateAndVisibility" }
@@ -86,8 +89,8 @@ internal class FaceAuthCapsuleNativeIndicators(
         // On the C17 plugin these are the backing fields of setIsAnimatorRunning and
         // setIsAnimatorContinuity. The departing item may already have left the list.
         return runCatching {
-            val running = Reflect.getObjectField(content, "s") as Boolean
-            val continuing = Reflect.getObjectField(content, "t") as Boolean
+            val running = Reflect.getObjectField(content, if (oxygen15Plugin) "q" else "s") as Boolean
+            val continuing = Reflect.getObjectField(content, if (oxygen15Plugin) "r" else "t") as Boolean
             if (running || continuing) return@runCatching true
             if ((Reflect.callMethod(content, "getCapsuleViewNum") as Int) > 0) return@runCatching true
             (0 until content.childCount).any { index ->
@@ -120,7 +123,7 @@ internal class FaceAuthCapsuleNativeIndicators(
             source = keyguardHost()?.let(::findCapsule)
             capsule = WeakReference(source)
         }
-        source?.takeIf { it.isAttachedToWindow }?.let(FaceAuthCapsuleNativePosition::read)
+        source?.takeIf { it.isAttachedToWindow }?.let { FaceAuthCapsuleNativePosition.read(it, oxygen15Plugin) }
     }.getOrNull()
 
     private fun findCapsule(view: View): View? {

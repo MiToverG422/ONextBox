@@ -19,13 +19,18 @@ internal object RotationSuggestionSettings {
 
 internal object RotationSuggestionHooker {
     private const val TAG = "ONextBox-RotationSuggestion"
-    fun hook(loader: ClassLoader) {
+    private const val CONTROLLER = "com.android.systemui.shared.rotation.RotationButtonController"
+
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
+        "rotation:suggestion", setOf(RotationSuggestionSettings.KEY), RotationSuggestionSettings::enabledXposed,
+        legacyTarget = { it.declaringClass.name == CONTROLLER && it.name == "setRotateSuggestionButtonState" },
+    ) {
         runCatching {
-            val type = ModernReflect.findClass("com.android.systemui.shared.rotation.RotationButtonController", loader)
+            val type = ModernReflect.findClass(CONTROLLER, loader)
             val method = type.getDeclaredMethod("setRotateSuggestionButtonState", Boolean::class.javaPrimitiveType,
                 Boolean::class.javaPrimitiveType)
             require(method.returnType == Void.TYPE)
-            ModernHookRegistry.installCompat("$TAG:visibility", method, object : ModernMethodHook() {
+            ModernHookRegistry.installCompatMigrating("$TAG:visibility", method, 0, object : ModernMethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (RotationSuggestionSettings.enabledXposed()) {
                         // Keep native hide/animation cleanup instead of dropping the entire callback.

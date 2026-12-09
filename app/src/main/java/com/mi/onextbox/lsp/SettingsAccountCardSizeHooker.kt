@@ -1,14 +1,11 @@
 package com.mi.onextbox.lsp
 
 import android.annotation.SuppressLint
-import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import android.view.View
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
-import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_READY_KEY
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernReflect
 import io.github.libxposed.api.XposedInterface
 import java.util.Collections
@@ -29,17 +26,14 @@ internal object SettingsAccountCardSizeHooker {
     private class Session(private val loader: ClassLoader) {
         private val main = Handler(Looper.getMainLooper())
         private val cards = Collections.synchronizedMap(WeakHashMap<View, SettingsAccountCardGeometry>())
-        private var preferences: SharedPreferences? = null
         private var detached = false
         private val active get() = !detached && !HotReloadLifecycle.isRetiring
         private val prefix = "$TAG@${System.identityHashCode(loader)}:"
         private val refresh = Runnable {
             HotReloadLifecycle.withHook({}, { if (active) snapshot().forEach { (_, state) -> apply(state) } })
         }
-        private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key in setOf(SettingsAppearanceSettings.ACCOUNT_SIZE, SettingsAppearanceSettings.ACCOUNT_PERCENT,
-                    MODERN_PREFERENCES_READY_KEY)) schedule()
-        }
+        private val preferenceRefresh = HostPagePreferenceRefresh(STATE,
+            setOf(SettingsAppearanceSettings.ACCOUNT_SIZE, SettingsAppearanceSettings.ACCOUNT_PERCENT), refresh::run)
 
         fun install(): Boolean = runCatching {
             val preference = loader.loadClass("com.oplus.settings.feature.homepage.user.UserCenterPreference")
@@ -127,8 +121,7 @@ internal object SettingsAccountCardSizeHooker {
 
         fun detach() {
             detached = true
-            preferences?.unregisterOnSharedPreferenceChangeListener(listener)
-            preferences = null
+            preferenceRefresh.detach()
             main.removeCallbacksAndMessages(null)
             snapshot().forEach { (_, state) -> state.restore() }
             cards.clear()
@@ -137,10 +130,7 @@ internal object SettingsAccountCardSizeHooker {
         fun restore(saved: Any?) {
             detached = false
             (saved as? Array<*>)?.filterIsInstance<View>()?.forEach { guarded { track(it) } }
-            if (preferences == null) ModernHookRuntime.remotePreferences("lsp_features")?.let {
-                it.registerOnSharedPreferenceChangeListener(listener)
-                preferences = it
-            }
+            preferenceRefresh.attach()
             schedule()
         }
 

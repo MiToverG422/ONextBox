@@ -159,6 +159,7 @@ internal class EnabledFeatureActions {
         R.string.settings_account_size_title to { context, enabled -> com.mi.onextbox.lsp.SettingsAppearanceSettings.setEnabled(
             context, com.mi.onextbox.lsp.SettingsAppearanceSettings.ACCOUNT_SIZE, enabled) },
         R.string.settings_home_hide_account_title to { context, enabled -> SettingsHomeCleanupSettings.set(context, SettingsHomeCleanupSettings.ACCOUNT, enabled) },
+        R.string.settings_oneplus_direct_account to { context, enabled -> SettingsHomeCleanupSettings.set(context, SettingsHomeCleanupSettings.DIRECT_ACCOUNT, enabled) },
         R.string.settings_home_hide_guide_title to { context, enabled -> SettingsHomeCleanupSettings.set(context, SettingsHomeCleanupSettings.GUIDE, enabled) },
         R.string.settings_show_process_manager_title to { context, enabled -> com.mi.onextbox.lsp.SettingsProcessManager.set(context, enabled) },
         R.string.settings_realme_app_volume to { context, enabled -> com.mi.onextbox.lsp.SettingsRealmeFeatures.set(context, com.mi.onextbox.lsp.SettingsRealmeFeature.AppVolume, enabled) },

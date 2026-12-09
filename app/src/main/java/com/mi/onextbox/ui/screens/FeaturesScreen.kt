@@ -85,6 +85,7 @@ import androidx.palette.graphics.Palette
 import com.mi.onextbox.R
 import com.mi.onextbox.lsp.LspConfig
 import com.mi.onextbox.lsp.PhoneManagerSettings
+import com.mi.onextbox.lsp.RegionalAppPackages
 import com.mi.onextbox.lsp.ThemeStoreSettings
 import com.mi.onextbox.lsp.SecurePaySettings
 import com.mi.onextbox.lsp.GameAssistantSettings
@@ -395,7 +396,7 @@ fun FeatureSubRoute(
 ) {
     val adaptationVersion = rememberSystemAdaptationVersion()
     if (adaptationVersion == null || adaptationVersion == SystemAdaptationVersion.OxygenOs15 &&
-        pageMode !in oxygen15SettingsPages && pageMode !in setOf(FeaturePageMode.SoftwareUpdate, FeaturePageMode.Settings, FeaturePageMode.Battery, FeaturePageMode.Updates, FeaturePageMode.EnabledFeatures) || adaptationVersion == SystemAdaptationVersion.ColorOs16 &&
+        pageMode !in oxygen15SettingsPages && pageMode !in oxygen15AppPages && pageMode !in setOf(FeaturePageMode.Updates, FeaturePageMode.EnabledFeatures) || adaptationVersion == SystemAdaptationVersion.ColorOs16 &&
         !isColorOs16FeaturePageAvailable(pageMode)
     ) {
         AdaptationEmptyPage(
@@ -977,7 +978,7 @@ private fun FeatureMainPage(
 ) {
     val entries = remember(version) {
         val main = colorOs17FeatureMainEntries()
-        if (version == SystemAdaptationVersion.OxygenOs15) main.filter { it.pageMode in setOf(FeaturePageMode.Battery, FeaturePageMode.Settings, FeaturePageMode.SoftwareUpdate) }
+        if (version == SystemAdaptationVersion.OxygenOs15) main.filter { it.pageMode in oxygen15AppPages }
         else if (version == SystemAdaptationVersion.ColorOs16) {
             val allowed = ColorOs16FeaturePolicy.categories[FeaturePageMode.Main].orEmpty()
             (main + colorOs17ToolsMainEntries()).filter { it.pageMode in allowed }
@@ -987,19 +988,21 @@ private fun FeatureMainPage(
 
     if (newStyleEnabled) {
         Box(modifier = Modifier.fillMaxSize()) {
-            FeatureLauncherGrid(
-                entries = entries,
-                hiddenSourceModes = hiddenSourceModes,
-                externalIconScales = externalIconScales,
-                onGridPositionChanged = onGridPositionChanged,
-                onLaunchOriginChanged = { mode, origin ->
-                    // Keep icon bounds unscaled, track grid movement separately.
-                    if (hiddenSourceModes.isEmpty()) {
-                        onLaunchOriginChanged(mode, origin)
-                    }
-                },
-                onOpen = onOpen,
-            )
+            androidx.compose.runtime.key(version) {
+                FeatureLauncherGrid(
+                    entries = entries,
+                    hiddenSourceModes = hiddenSourceModes,
+                    externalIconScales = externalIconScales,
+                    onGridPositionChanged = onGridPositionChanged,
+                    onLaunchOriginChanged = { mode, origin ->
+                        // Keep icon bounds unscaled, track grid movement separately.
+                        if (hiddenSourceModes.isEmpty()) {
+                            onLaunchOriginChanged(mode, origin)
+                        }
+                    },
+                    onOpen = onOpen,
+                )
+            }
         }
     } else {
         ClassicMainEntryList(entries = entries, onOpen = { onOpen(it, null) })
@@ -1104,14 +1107,14 @@ private fun colorOs17FeatureMainEntries(): List<FeatureMainEntry> = buildList {
         add(
             FeatureMainEntry(
                 titleRes = R.string.phone_manager_title,
-                iconPackages = listOf(PhoneManagerSettings.PACKAGE_NAME),
+                iconPackages = listOf(PhoneManagerSettings.PACKAGE_NAME, RegionalAppPackages.PHONE_MANAGER_GLOBAL),
                 pageMode = FeaturePageMode.PhoneManager,
             )
         )
         add(
             FeatureMainEntry(
                 titleRes = R.string.secure_pay_title,
-                iconPackages = listOf(SecurePaySettings.PACKAGE_NAME),
+                iconPackages = listOf(SecurePaySettings.PACKAGE_NAME, RegionalAppPackages.SECURE_PAY_GLOBAL),
                 pageMode = FeaturePageMode.SecurePay,
             )
         )
@@ -1200,7 +1203,7 @@ private fun colorOs17FeatureMainEntries(): List<FeatureMainEntry> = buildList {
             )
         )
         add(FeatureMainEntry(titleRes = R.string.weather_page_title,
-            iconPackages = listOf(com.mi.onextbox.lsp.SystemExtrasSettings.WEATHER), pageMode = FeaturePageMode.Weather))
+            iconPackages = listOf(com.mi.onextbox.lsp.SystemExtrasSettings.WEATHER, RegionalAppPackages.WEATHER_GLOBAL), pageMode = FeaturePageMode.Weather))
         add(FeatureMainEntry(titleRes = R.string.photopicker_page_title,
             iconPackages = com.mi.onextbox.lsp.RegionalAppPackages.pickers, pageMode = FeaturePageMode.PhotoPicker))
         add(FeatureMainEntry(titleRes = R.string.engineer_page_title,
@@ -1387,14 +1390,16 @@ private fun FeatureLauncherGrid(
             entries.chunked(columnCount).forEach { rowEntries ->
                 Row(modifier = Modifier.fillMaxWidth()) {
                     rowEntries.forEach { entry ->
-                        FeatureLauncherItem(
-                            entry = entry,
-                            sourceIconHidden = entry.pageMode in hiddenSourceModes,
-                            externallyPressedScale = externalIconScales[entry.pageMode] ?: { 1f },
-                            onLaunchOriginChanged = onLaunchOriginChanged,
-                            onOpen = onOpen,
-                            modifier = Modifier.weight(1f),
-                        )
+                        androidx.compose.runtime.key(entry.pageMode) {
+                            FeatureLauncherItem(
+                                entry = entry,
+                                sourceIconHidden = entry.pageMode in hiddenSourceModes,
+                                externallyPressedScale = externalIconScales[entry.pageMode] ?: { 1f },
+                                onLaunchOriginChanged = onLaunchOriginChanged,
+                                onOpen = onOpen,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                     repeat(columnCount - rowEntries.size) {
                         Spacer(modifier = Modifier.weight(1f))
@@ -1655,6 +1660,10 @@ private fun FeatureSubPage(
     onOpenSubPage: (FeaturePageMode) -> Unit,
     pushMonitorRefresh: Int,
 ) {
+    if (rememberSystemAdaptationVersion() == SystemAdaptationVersion.OxygenOs15 && mode in oxygen15SystemUiPages) {
+        Oxygen15SystemUiFeatures(mode, onOpenSubPage)
+        return
+    }
     if (rememberSystemAdaptationVersion() == SystemAdaptationVersion.ColorOs16 &&
         mode != FeaturePageMode.Coui && mode != FeaturePageMode.SoftLightGlass && mode != FeaturePageMode.LiquidGlass && mode != FeaturePageMode.Aod && mode != FeaturePageMode.SystemMessages) {
         ColorOs16Features(mode, onOpenSubPage)

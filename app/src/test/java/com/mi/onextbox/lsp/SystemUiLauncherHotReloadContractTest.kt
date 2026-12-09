@@ -85,7 +85,7 @@ class SystemUiLauncherHotReloadContractTest {
 
     @Test fun viewListenersHaveExplicitDetachPaths() {
         assertContains("SystemUiHooker.kt", "removeOnLayoutChangeListener(guard.layout)", "removeOnPreDrawListener(guard.drawing)")
-        assertContains("LauncherHooker.kt", "view.removeOnLayoutChangeListener(listener)", "forEach(::keepCardLabelHidden)")
+        assertContains("LauncherHooker.kt", "view.removeOnLayoutChangeListener(saved.listener)", "view.visibility = saved.visibility", "view.alpha = saved.alpha", "forEach(::keepCardLabelHidden)")
         assertContains("LauncherCategoryPageHooker.kt", "sessions.values.toList().forEach { it.dispose() }")
     }
 

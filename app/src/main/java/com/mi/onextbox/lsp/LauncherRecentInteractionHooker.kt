@@ -44,6 +44,11 @@ internal object LauncherRecentInteractionHooker {
             HotReloadLifecycle.registerReplay("launcher:recent-bootstrap",
                 capture = { installed },
                 replay = { saved -> if (saved == true) installReadyHooks() })
+            if (SystemAdaptationDetector.current() == SystemAdaptationVersion.OxygenOs15 &&
+                com.mi.onextbox.lsp.compat.ModernHotReloadSession.current != null) {
+                val current = runCatching { Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null) }.getOrNull()
+                if (application.isInstance(current)) installReadyHooks()
+            }
             hook("startup", application.getDeclaredMethod("onCreate")) { chain ->
                 val result = chain.proceed()
                 // OEM feature classes must only be touched after the launcher context is initialized.
@@ -53,7 +58,25 @@ internal object LauncherRecentInteractionHooker {
         }
     }
 
-    private fun hookAutoFocus(loader: ClassLoader) {
+    fun whenOxygen15Ready(loader: ClassLoader, register: () -> Unit) {
+        val application = ModernReflect.findClass("com.android.common.LauncherApplication", loader)
+        var registered = false
+        fun ready() {
+            if (registered) return
+            registered = true
+            register()
+        }
+        HotReloadLifecycle.registerReplay("launcher:recent-bootstrap", capture = { registered },
+            replay = { saved -> if (saved == true) ready() })
+        val onCreate = application.getDeclaredMethod("onCreate")
+        hook("startup", onCreate) { chain -> chain.proceed().also { ready() } }
+        if (HotReloadLifecycle.isStaging || application.isInstance(
+                runCatching { Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null) }.getOrNull())) {
+            ready()
+        }
+    }
+
+    internal fun hookAutoFocus(loader: ClassLoader) {
         // Resolve without initializing AppFeatureUtils before LauncherApplication.attachBaseContext.
         LauncherDynamicTargets.autoFocusGates(loader).forEach { method ->
             hook("auto-focus", method) { chain ->
@@ -90,7 +113,7 @@ internal object LauncherRecentInteractionHooker {
         var cancelingNativeTouch = false
     }
 
-    private fun hookAppDetails(loader: ClassLoader) {
+    internal fun hookAppDetails(loader: ClassLoader) {
         val legacy = ModernReflect.findClassIfExists("com.android.quickstep.views.TaskView", loader)
         val taskView = legacy ?: ModernReflect.findClass("com.android.quickstep.views.c", loader)
         val taskType = ModernReflect.findClass("com.android.systemui.shared.recents.model.Task", loader)
@@ -121,6 +144,9 @@ internal object LauncherRecentInteractionHooker {
         fun taskAt(owner: View, index: Int): Any? =
             (containers.invoke(owner) as? Array<*>)?.getOrNull(index)?.let { containerTask.get(it) }
 
+        val overviewField = if (SystemAdaptationDetector.current() == SystemAdaptationVersion.OxygenOs15)
+            loader.loadClass("com.android.quickstep.views.RecentsView").getDeclaredField("mOverviewStateEnabled").apply { isAccessible = true }
+        else null
         fun ready(owner: View): Boolean {
             if (!owner.isAttachedToWindow || !owner.isShown || owner.alpha <= 0f) return false
             val recents = ModernReflect.callMethod(owner, "getRecentsView") ?: return false
@@ -131,7 +157,7 @@ internal object LauncherRecentInteractionHooker {
             }
             return ModernReflect.callMethod(recents, "canLaunchFullscreenTask") == true &&
                 ModernReflect.callMethod(recents, "isSplitSelectionActive") == false &&
-                ModernReflect.callMethod(recents, "getOverviewStateEnabled") == true
+                (overviewField?.getBoolean(recents) ?: (ModernReflect.callMethod(recents, "getOverviewStateEnabled") == true))
         }
 
         fun iconAt(owner: View, event: MotionEvent): Pair<Int, View>? {
@@ -227,7 +253,8 @@ internal object LauncherRecentInteractionHooker {
             }
             chain.proceed()
         }
-        val detach = taskView.getDeclaredMethod("onDetachedFromWindow")
+        // Older launchers inherit the detach callback. Their pending runnable also verifies attachment.
+        val detach = taskView.declaredMethods.firstOrNull { it.name == "onDetachedFromWindow" && it.parameterCount == 0 } ?: return
         hook("app-details", detach) { chain ->
             (chain.thisObject as? View)?.let(::clear)
             chain.proceed()

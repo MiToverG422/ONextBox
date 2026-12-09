@@ -21,6 +21,32 @@ internal object LargeNetworkTypeHooker {
         hookNativeFeature(loader)
     }
 
+    fun hookOxygen15(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible("o15:big-network", setOf(LargeNetworkTypeSettings.KEY),
+            LargeNetworkTypeSettings::enabledXposed) {
+            val type = HostClassLookup.load("com.oplusos.systemui.common.feature.CustomizeFeatureOption", false, loader)
+            val flag = type.getDeclaredField("sIsShowBig5G").apply { isAccessible = true }
+            val load = type.getDeclaredMethod("loadAppFeature", android.content.Context::class.java)
+            var native: Boolean? = null
+            fun enable() {
+                native = flag.getBoolean(null)
+                flag.setBoolean(null, true)
+            }
+            ModernHookRegistry.installFast("o15:big-network:load", load) { chain ->
+                val result = chain.proceed()
+                enable()
+                result
+            }
+            com.mi.onextbox.lsp.compat.HotReloadLifecycle.register("o15:big-network:flag",
+                detach = { native?.let { flag.setBoolean(null, it) } })
+            com.mi.onextbox.lsp.compat.HotReloadLifecycle.afterCommit { if (native == null) enable() }
+            LargeNetworkPositionHooker.hook(loader, compose = false)
+        }
+        SystemUiHookActivation.installReversible("o15:network-artwork",
+            setOf(LargeNetworkTypeSettings.KEY, LargeNetworkTypeSettings.ARTWORK_KEY),
+            LargeNetworkTypeSettings::usesArtworkXposed) { LargeNetworkArtworkHooker.hookColorOs16() }
+    }
+
     fun hookColorOs16(loader: ClassLoader) {
         LargeNetworkPositionHooker.hook(loader, compose = false)
         // C16 uses drawable network labels, with no C17 text typeface helper or Compose ABI.

@@ -1,10 +1,27 @@
 package com.mi.onextbox.lsp
 
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ImmersiveNavigationRulesTest {
+    @Test fun oos15RetiresOnlyThePreviousHandleColorOverloads() {
+        val res = android.content.res.Resources::class.java
+        val theme = android.content.res.Resources.Theme::class.java
+        val typed = android.content.res.TypedArray::class.java
+        val id = Integer.TYPE
+        for (name in listOf("getColor", "getColorStateList")) {
+            assertEquals("resources", ImmersiveNavigationHooker.retiredOxygen15ColorGroup(res.getMethod(name, id)))
+            assertEquals("resources", ImmersiveNavigationHooker.retiredOxygen15ColorGroup(res.getMethod(name, id, theme)))
+        }
+        assertEquals("typed-array", ImmersiveNavigationHooker.retiredOxygen15ColorGroup(typed.getMethod("getColor", id, id)))
+        assertEquals("typed-array", ImmersiveNavigationHooker.retiredOxygen15ColorGroup(typed.getMethod("getColorStateList", id)))
+        assertNull(ImmersiveNavigationHooker.retiredOxygen15ColorGroup(res.getMethod("getDimension", id)))
+        assertNull(ImmersiveNavigationHooker.retiredOxygen15ColorGroup(typed.getMethod("getBoolean", id, Boolean::class.javaPrimitiveType)))
+    }
+
     @Test fun resettingCustomGeometryPreservesTheNativeResourceWithImmersiveInsets() {
         for (field in ImmersiveNavigationRules.Geometry.entries) {
             fun value(gesture: Boolean, dp: Int) = ImmersiveNavigationRules.dimension(
@@ -25,6 +42,20 @@ class ImmersiveNavigationRulesTest {
             assertEquals(-1, option.normalize(-1))
             assertEquals(option.range.last, option.normalize(999))
         }
+    }
+
+    @Test fun oxygen15FadesOnlyAfterIdleAndRestartsAfterTouch() {
+        val fade = NavigationIdleFade(400)
+        assertEquals(100, fade.opacity(3399))
+        assertEquals(55, fade.opacity(3525))
+        assertEquals(10, fade.opacity(3650))
+        assertFalse(fade.isAnimating(3650))
+        fade.touchDown()
+        assertEquals(100, fade.opacity(8000))
+        fade.release(8000)
+        assertEquals(100, fade.opacity(10999))
+        assertTrue(fade.isAnimating(11000))
+        assertEquals(10, fade.opacity(12000))
     }
 
     @Test fun autoHideUsesFadedWhiteAndBlackWithTenPercentAlpha() {

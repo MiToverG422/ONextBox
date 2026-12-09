@@ -16,15 +16,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object SecurePayHooker {
     private const val TAG = "ONextBox-SecurePay"
 
-    fun hook(loader: ClassLoader, apkPath: String) {
-        runCatching { hookRiskCard(loader, apkPath) }
+    fun hook(loader: ClassLoader, apkPath: String, oxygen15: Boolean = false) {
+        runCatching { hookRiskCard(loader, apkPath, oxygen15) }
             .onFailure { HookLog.w(TAG, "Risk-card adapter unavailable; stock behavior retained", it) }
+        if (oxygen15) return
         runCatching { hookLiveNotification() }
             .onFailure { HookLog.w(TAG, "Live-notification adapter unavailable; stock behavior retained", it) }
     }
 
-    private fun hookRiskCard(loader: ClassLoader, apkPath: String) {
-        val owner = ModernReflect.findClassIfExists(SecurePayReminderRules.CLOUD_OWNER, loader)
+    private fun hookRiskCard(loader: ClassLoader, apkPath: String, oxygen15: Boolean) {
+        val ownerName = if (oxygen15) "s7.m" else SecurePayReminderRules.CLOUD_OWNER
+        val owner = ModernReflect.findClassIfExists(ownerName, loader)
             ?: return
         // Resolve by meaning, not the obfuscated "I" name. Do not intercept the shared risk
         // dispatcher: it also notifies the independent high-risk dialog and scan observers.
@@ -32,7 +34,7 @@ internal object SecurePayHooker {
             val dex = open()
             val target = dex.findMethod {
                 matcher {
-                    declaredClass = SecurePayReminderRules.CLOUD_OWNER
+                    declaredClass = ownerName
                     usingStrings(SecurePayReminderRules.RISK_CARD_LOG)
                     paramTypes("java.util.List")
                     returnType = "void"
@@ -58,6 +60,7 @@ internal object SecurePayHooker {
             deoptimize(owner.declaredMethods.toList() + callers)
             HookLog.i(TAG, "Payment-risk cloud hook installed: ${method.name}")
 
+            if (oxygen15) return@withSession
             // The backup live-notification UI is obfuscated too. Anchor its sender by the
             // native log strings and reuse this short-lived bridge instead of guessing "u.D".
             runCatching {

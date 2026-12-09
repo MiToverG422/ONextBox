@@ -25,8 +25,8 @@ internal object QsSliderPercentageHooker {
 
     internal class NativeStyle(view: View) {
         private val loader = view.javaClass.classLoader
-        private val label = Reflect.newInstance(checkNotNull(Reflect.findClassIfExists(LABEL, loader)), view.context)
-        val text = Reflect.callMethod(label, "getTextView") as TextView
+        private val label = Reflect.findClassIfExists(LABEL, loader)?.let { Reflect.newInstance(it, view.context) }
+        val text = label?.let { Reflect.callMethod(it, "getTextView") as TextView } ?: TextView(view.context)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
         private val sizeResource = text.resources.getIdentifier("qs_two_x_one_second_label_desc_text_size", "dimen", "com.android.systemui")
         val defaultSizePx: Float
@@ -38,7 +38,7 @@ internal object QsSliderPercentageHooker {
 
         fun refresh(): List<Any?> {
             // Delegate wallpaper blur / theme / dark-mode policy to the same class as ordinary titles.
-            Reflect.callMethod(label, "updateColor", stateMethod.invoke(null), false, false)
+            label?.let { Reflect.callMethod(it, "updateColor", stateMethod.invoke(null), false, false) }
             paint.typeface = text.typeface
             return listOf(text.currentTextColor, defaultSizePx, text.typeface,
                 text.resources.configuration.hashCode())

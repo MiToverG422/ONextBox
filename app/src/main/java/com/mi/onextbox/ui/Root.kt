@@ -1271,8 +1271,9 @@ fun Root(
         }
         var nextFeatureQueuePressToken by remember { mutableStateOf(0L) }
         var featureRouteReadySession by remember { mutableStateOf<FeatureLaunchSession?>(null) }
-        val featureLauncherOrigins = remember { mutableStateMapOf<FeaturePageMode, FeatureLaunchOrigin>() }
-        var featureLauncherGridPosition by remember { mutableStateOf<Offset?>(null) }
+        val featureCatalog = com.mi.onextbox.ui.common.LocalFeatureCatalog.current
+        val featureLauncherOrigins = remember(featureCatalog) { mutableStateMapOf<FeaturePageMode, FeatureLaunchOrigin>() }
+        var featureLauncherGridPosition by remember(featureCatalog) { mutableStateOf<Offset?>(null) }
         // Main-page content and title offsets outlive both pager items and detail navigation.
         val homePageScroll = rememberMainPageScrollState()
         val featurePageScroll = rememberMainPageScrollState()
@@ -2252,7 +2253,7 @@ fun Root(
                 movableFeatureEntries.getValue(mode).invoke()
             }
         }
-        val rootEntryProvider = remember(rootBackStack) {
+        val rootEntryProvider = remember(rootBackStack, featureCatalog) {
             entryProvider<NavKey> {
             entry<RootRoute.Main> {
                         val ui = LocalRootUiState.current

@@ -5,6 +5,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AdaptationRuntimePolicyTest {
+    @Test fun oxygen15AllowsTheControlsAndTheirValuesButKeepsNewerInterfacesOut() {
+        val profile = SystemAdaptationVersion.OxygenOs15
+        for (key in listOf("system_display_density", "system_root_detection_blocked", "allow_secure_window_capture",
+            "smart_sidebar_allow_apps", "smart_sidebar_allow_in_apps", "navigation_handle_bottom_margin",
+            "statusbar_power_enabled", "systemui_network_speed_interval_ms", "systemui_back_gesture_left_position",
+            "notification_clear_size_percent", "small_window_larger_size", "small_window_unlimited_count",
+            "shade_hide_notification_settings", "notify_remove_flashlight", "systemui_clock_lock_seconds",
+            "systemui_qs_tile_corner_radius_percent_2x1", "systemui_qs_slider_percentage_size_sp")) {
+            assertTrue(key, AdaptationRuntimePolicy.allowsFeatureValue(profile, key))
+        }
+        for (key in listOf("systemui_native_live_update", "small_window_keep_running", "systemui_only_data_sim_signal_independent_only",
+            "systemui_qs_tile_corner_radius_percent_4x2", "systemui_back_gesture_predictive_style")) {
+            assertFalse(key, AdaptationRuntimePolicy.allowsFeatureValue(profile, key))
+        }
+    }
+
     @Test fun safetyGatePausesAndResumesWithoutChangingBoundProfile() {
         var enabled = false
         val gate = AdaptationProfileGate({ enabled }, { SystemAdaptationVersion.ColorOs16 })

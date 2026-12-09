@@ -8,6 +8,9 @@ internal object RegionalAppPackages {
     const val INSTALLER_GLOBAL = "com.google.android.packageinstaller"
     const val APP_INSTALLER_GLOBAL = "com.oplus.stdsp"
     const val PICKER_GLOBAL = "com.google.android.photopicker"
+    const val WEATHER_GLOBAL = "net.oneplus.weather"
+    const val PHONE_MANAGER_GLOBAL = "com.oplus.phonemanager"
+    const val SECURE_PAY_GLOBAL = "com.oplus.securepay"
     val themes = listOf(ThemeStoreSettings.PACKAGE_NAME, THEME_GLOBAL)
     val esim = listOf("com.oplus.euicc", ESIM_GLOBAL)
     val installers = listOf(InstallerCleanupSettings.PACKAGE_INSTALLER, INSTALLER_GLOBAL)

@@ -30,7 +30,7 @@ internal object KeyguardGestureHandle {
     private var navigationHidden: Boolean? = null
     private fun enabled() = LspConfig.isKeyguardFeatureEnabledXposed(feature)
 
-    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
+    fun hook(loader: ClassLoader, oxygen15: Boolean = false) = SystemUiHookActivation.installReversible(
         OWNER, setOf(feature.key), ::enabled,
         legacyTarget = { target ->
             target is Method && when (target.declaringClass.name) {
@@ -41,17 +41,17 @@ internal object KeyguardGestureHandle {
             }
         },
     ) {
-        install(loader)
+        install(loader, oxygen15)
     }
 
     private fun isStateTarget(method: Method) =
         (method.name == "setState" && method.parameterCount == 2) ||
             (method.name == "setIsDozing" && method.parameterCount == 1)
 
-    private fun install(loader: ClassLoader) {
-        val host = Reflect.findClassIfExists(HOST, loader) ?: return
+    private fun install(loader: ClassLoader, oxygen15: Boolean) {
+        val host = Reflect.findClassIfExists(if (oxygen15) "com.android.systemui.statusbar.phone.KeyguardBottomAreaView" else HOST, loader) ?: return
         val controller = Reflect.findClassIfExists(CONTROLLER, loader) ?: return
-        val nav = Reflect.findClassIfExists(NAVIGATION, loader)
+        val nav = Reflect.findClassIfExists(if (oxygen15) "com.android.systemui.navigationbar.NavigationBar" else NAVIGATION, loader)
         fun after(method: Method, action: (XposedInterface.Chain) -> Unit) {
             // Appearance and the lockscreen handle migrate their independent setState
             // after-actions as a pair when both old slots are present.
@@ -61,9 +61,16 @@ internal object KeyguardGestureHandle {
                 result
             }
         }
-        after(host.getDeclaredMethod("onAttachedToWindow")) { chain ->
+        after(host.getDeclaredMethod(if (oxygen15) "onFinishInflate" else "onAttachedToWindow")) { chain ->
             val view = chain.thisObject as FrameLayout
-            if (view.display?.displayId == android.view.Display.DEFAULT_DISPLAY) {
+            if (oxygen15 && !view.isAttachedToWindow) {
+                view.post {
+                    if (enabled() && view.isAttachedToWindow && view.display?.displayId == android.view.Display.DEFAULT_DISPLAY) {
+                        area = WeakReference(view)
+                        refresh()
+                    }
+                }
+            } else if (view.display?.displayId == android.view.Display.DEFAULT_DISPLAY) {
                 area = WeakReference(view)
                 refresh()
             }

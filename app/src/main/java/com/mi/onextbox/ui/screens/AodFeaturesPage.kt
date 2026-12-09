@@ -91,22 +91,25 @@ internal fun AodFeaturesPage(
             )
         }
     }
+    val showAllDay = com.mi.onextbox.ui.common.rememberSystemAdaptationVersion() != com.mi.onextbox.lsp.SystemAdaptationVersion.OxygenOs15
     SettingsSection(title = stringResource(R.string.feature_group_aod_features))
     SettingsGroup {
-        SettingsToggleRow(
-            title = stringResource(R.string.feature_aod_all_day_unlock_title),
-            summary = "",
-            checked = aodAllDayUnlockEnabled,
-            onCheckedChange = onAodAllDayUnlockEnabledChange,
-            hasDividerBelow = true,
-        )
-        SettingsDivider()
+        if (showAllDay) {
+            SettingsToggleRow(
+                title = stringResource(R.string.feature_aod_all_day_unlock_title),
+                summary = "",
+                checked = aodAllDayUnlockEnabled,
+                onCheckedChange = onAodAllDayUnlockEnabledChange,
+                hasDividerBelow = true,
+            )
+            SettingsDivider()
+        }
         SettingsToggleRow(
             title = stringResource(R.string.feature_aod_single_click_block_title),
             summary = "",
             checked = aodSingleClickBlockEnabled,
             onCheckedChange = onAodSingleClickBlockEnabledChange,
-            hasDividerAbove = true,
+            hasDividerAbove = showAllDay,
         )
     }
 }

@@ -6,7 +6,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
 internal object SmartSidebarTargets {
-    const val SCHEMA = "smart-sidebar-apps:v1"
+    const val SCHEMA = "smart-sidebar-apps:v2"
 
     fun resolve(dex: DexKitBridge, loader: ClassLoader): Map<String, Array<Method>> {
         val groups = linkedMapOf(SCHEMA to emptyArray<Method>())
@@ -21,17 +21,22 @@ internal object SmartSidebarTargets {
                 val callers = (direct + direct.flatMap { it.callers }).filter { it.isMethod }
                     .distinctBy { it.descriptor }.mapNotNull { runCatching { it.getMethodInstance(loader) }.getOrNull() }
                 groups[name] = (selected.map { it.getMethodInstance(loader) } + callers).distinct().toTypedArray()
-            }.onFailure { HookLog.w("ONextBox-Sidebar", "$name interfaces unavailable; native behavior retained", it) }
+            }.onFailure {
+                HostDexMetadata.noteResolutionWarning()
+                HookLog.w("ONextBox-Sidebar", "$name interfaces unavailable; native behavior retained", it)
+            }
         }
         group("apps") {
             val owner = "com.oplus.smartsidebar.panelview.edgepanel.data.entrybeans.proxies.LauncherAppProxy"
             val available = method(owner, "isActivityAvailable", "boolean", "android.content.pm.LauncherActivityInfo")
             require(!Modifier.isStatic(available.getMethodInstance(loader).modifiers))
             require(available.invokes.any { it.className == "android.content.pm.LauncherActivityInfo" && it.methodName == "getLabel" })
-            val hidden = method(owner, "isHiddenFromLauncherIconList", "boolean", "java.lang.String")
-            require(Modifier.isStatic(hidden.getMethodInstance(loader).modifiers))
+            val hidden = dex.findMethod {
+                matcher { declaredClass = owner; name = "isHiddenFromLauncherIconList"; returnType = "boolean"; paramTypes("java.lang.String") }
+            }.singleOrNull()
+            if (hidden != null) require(Modifier.isStatic(hidden.getMethodInstance(loader).modifiers))
             val load = method(owner, "loadAllAppIfNeed", "void")
-            listOf(available, hidden, load)
+            listOfNotNull(available, load, hidden)
         }
         group("display") {
             val owner = "com.coloros.edgepanel.helpers.AppSwitchHelper"

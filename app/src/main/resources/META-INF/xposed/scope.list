@@ -6,13 +6,16 @@ com.android.settings
 com.oplus.securitypermission
 com.oplus.safecenter
 com.coloros.phonemanager
+com.oplus.phonemanager
 com.coloros.securepay
+com.oplus.securepay
 com.oplus.games
 com.coloros.oshare
 com.oplus.ota
 com.oplus.sau
 com.coloros.colordirectservice
 com.oplus.metis
+com.oplus.mediacontroller
 com.android.permissioncontroller
 com.android.launcher
 com.oplus.notificationmanager
@@ -46,6 +49,7 @@ com.android.packageinstaller
 com.oplus.camera
 com.heytap.browser
 com.coloros.weather2
+net.oneplus.weather
 com.android.photopicker
 com.oplus.engineermode
 com.google.android.euicc

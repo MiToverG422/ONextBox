@@ -17,6 +17,88 @@ internal object PermanentClockSecondsHooker {
     private val pendingToggles = AtomicInteger()
     private fun enabled() = LspConfig.isPermanentClockSecondsEnabledXposed()
 
+    fun hookOxygen15(loader: ClassLoader) = SystemUiHookActivation.installReversible(
+        "$TAG:o15", setOf(ENABLED), LspConfig::isPermanentClockSecondsEnabledXposed,
+    ) {
+        val stat = Reflect.findClass(ClockPeriodHooker.STAT_CLOCK, loader)
+        val tuning = stat.getDeclaredMethod("onTuningChanged", String::class.java, String::class.java)
+        val original = com.mi.onextbox.lsp.compat.ModernHookRuntime.requireModule().getInvoker(tuning)
+            .setType(io.github.libxposed.api.XposedInterface.Invoker.Type.ORIGIN)
+        val tuningState = stat.getDeclaredField("tuningState").apply { isAccessible = true }
+        val values = java.util.WeakHashMap<android.view.View, String?>()
+        // The native tuner also accepts 2 to hide the entire clock. Preserve that choice.
+        ModernHookRegistry.installFast("$TAG:o15:tuner", tuning) { chain ->
+            val view = chain.thisObject as android.view.View
+            if (chain.getArg(0) != "clock_seconds") return@installFast chain.proceed()
+            val native = chain.getArg(1) as? String
+            values[view] = native
+            if (native == "2") chain.proceed() else try {
+                chain.proceed(arrayOf("clock_seconds", "1"))
+            } finally {
+                // setHindSeconds replays this field to the tuner when space changes.
+                tuningState.set(view, native)
+            }
+        }
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        val refresh = Runnable {
+            SystemUiWindowViews.find(loader, stat::isInstance).forEach { view ->
+                if (!values.containsKey(view)) {
+                    val native = android.provider.Settings.Secure.getString(view.context.contentResolver, "clock_seconds")
+                    values[view] = native
+                    if (native != "2") {
+                        original.invoke(view, "clock_seconds", "1")
+                        tuningState.set(view, native)
+                    }
+                }
+            }
+        }
+        com.mi.onextbox.lsp.compat.HotReloadLifecycle.register("$TAG:o15:views", detach = {
+            main.removeCallbacks(refresh)
+            values.toMap().forEach { (view, native) ->
+                if (view.isAttachedToWindow) {
+                    original.invoke(view, "clock_seconds", native ?: "0")
+                    tuningState.set(view, native)
+                }
+            }
+            values.clear()
+        }, resumeAfterRejection = {
+            main.removeCallbacks(refresh)
+            main.post(refresh)
+        })
+        HotReloadLifecycle.afterCommit { main.post(refresh) }
+    }
+
+    fun hookOxygen15SecondsLock(loader: ClassLoader) = SystemUiHookActivation.installReversible(
+        "$TAG:o15-lock", setOf(ENABLED, ClockPeriodSettings.LOCK_SECONDS), ClockPeriodSettings::secondsLockedXposed,
+    ) {
+        val stat = Reflect.findClass(ClockPeriodHooker.STAT_CLOCK, loader)
+        val hide = stat.getDeclaredMethod("setHindSeconds", Boolean::class.javaPrimitiveType)
+        val hidden = stat.getDeclaredField("hideSeconds").apply { isAccessible = true }
+        val original = com.mi.onextbox.lsp.compat.ModernHookRuntime.requireModule().getInvoker(hide)
+            .setType(XposedInterface.Invoker.Type.ORIGIN)
+        val choices = java.util.WeakHashMap<android.view.View, Boolean>()
+        ModernHookRegistry.installFast("$TAG:o15-lock:hide", hide) { chain ->
+            choices[chain.thisObject as android.view.View] = chain.getArg(0) as Boolean
+            chain.proceed(arrayOf<Any>(false))
+        }
+        val main = Handler(android.os.Looper.getMainLooper())
+        val refresh = Runnable {
+            SystemUiWindowViews.find(loader, stat::isInstance).forEach { view ->
+                if (!choices.containsKey(view)) choices[view] = hidden.getBoolean(view)
+                original.invoke(view, false)
+            }
+        }
+        HotReloadLifecycle.register("$TAG:o15-lock:views", detach = {
+            main.removeCallbacks(refresh)
+            choices.toMap().forEach { (view, native) -> original.invoke(view, native) }
+            choices.clear()
+        }, resumeAfterRejection = {
+            main.removeCallbacks(refresh)
+            main.post(refresh)
+        })
+        HotReloadLifecycle.afterCommit { main.post(refresh) }
+    }
+
     fun hookSystemUi(loader: ClassLoader) {
         ClockSecondsLockHooker.hook(loader)
         HotReloadLifecycle.register("clock-seconds:pending-toggle", canReload = { pendingToggles.get() == 0 })

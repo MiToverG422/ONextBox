@@ -7,7 +7,7 @@ import com.mi.onextbox.lsp.compat.ModernHookRuntime
 
 internal object EngineerModeHooker {
     private const val TAG = "EngineerMode"
-    fun hook(loader: ClassLoader, apkPath: String) {
+    fun hook(loader: ClassLoader, apkPath: String, oxygen15: Boolean = false) {
         fun install(type: String, name: String, action: (io.github.libxposed.api.XposedInterface.Chain) -> Any?) {
             runCatching {
                 val methods = loader.loadClass(type).declaredMethods.filter { it.name == name && !it.isBridge }
@@ -48,15 +48,17 @@ internal object EngineerModeHooker {
         install("androidx.preference.Preference", "setVisible") { chain ->
             if (SystemExtrasSettings.active(SystemExtrasSettings.ENGINEER_HIDDEN)) chain.proceed(arrayOf(true)) else chain.proceed()
         }
-        install("com.oplus.engineermode.modeltest.ModelTestItemParser", "checkFeatureSupport") { chain ->
-            if (SystemExtrasSettings.active(SystemExtrasSettings.ENGINEER_HIDDEN)) true else chain.proceed()
-        }
-        install("com.oplus.engineermode.modeltest.ModelTestItemParser", "parseModelTestItem") { chain ->
-            if (!SystemExtrasSettings.active(SystemExtrasSettings.ENGINEER_HIDDEN)) chain.proceed() else {
-                val parser = chain.args[0] as android.content.res.XmlResourceParser
-                fun attr(name: String) = parser.getAttributeValue(null, name)
-                ModernReflect.newInstance(loader.loadClass("com.oplus.engineermode.modeltest.ModelTestItem"),
-                    attr("name"), attr("index"), attr("markposition"), attr("platform"), attr("region"), attr("feature"), attr("title"), null)
+        if (!oxygen15) {
+            install("com.oplus.engineermode.modeltest.ModelTestItemParser", "checkFeatureSupport") { chain ->
+                if (SystemExtrasSettings.active(SystemExtrasSettings.ENGINEER_HIDDEN)) true else chain.proceed()
+            }
+            install("com.oplus.engineermode.modeltest.ModelTestItemParser", "parseModelTestItem") { chain ->
+                if (!SystemExtrasSettings.active(SystemExtrasSettings.ENGINEER_HIDDEN)) chain.proceed() else {
+                    val parser = chain.args[0] as android.content.res.XmlResourceParser
+                    fun attr(name: String) = parser.getAttributeValue(null, name)
+                    ModernReflect.newInstance(loader.loadClass("com.oplus.engineermode.modeltest.ModelTestItem"),
+                        attr("name"), attr("index"), attr("markposition"), attr("platform"), attr("region"), attr("feature"), attr("title"), null)
+                }
             }
         }
         runCatching {

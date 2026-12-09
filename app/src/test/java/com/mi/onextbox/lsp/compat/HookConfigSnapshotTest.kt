@@ -17,11 +17,17 @@ class HookConfigSnapshotTest {
     fun oxygenOs15AllowsSettingsEntryOptionsOnlyInItsSettingsAdapter() {
         val profile = SystemAdaptationVersion.OxygenOs15
         assertTrue(AdaptationRuntimePolicy.allowsPackage(profile, "com.android.settings"))
-        assertFalse(AdaptationRuntimePolicy.allowsPackage(profile, "com.android.systemui"))
+        assertTrue(AdaptationRuntimePolicy.allowsPackage(profile, "com.android.systemui"))
+        assertFalse(AdaptationRuntimePolicy.allowsFeatureValue(profile, "systemui_native_live_update"))
         for (key in com.mi.onextbox.lsp.SettingsHomeEntrySettings.keys) {
             assertTrue(AdaptationRuntimePolicy.allowsFeatureValue(profile, key))
         }
-        assertFalse(AdaptationRuntimePolicy.allowsFeatureValue(profile, "recent_task_radius_dp"))
+        assertTrue(AdaptationRuntimePolicy.allowsFeatureValue(profile, "recent_task_radius_dp"))
+        assertTrue(AdaptationRuntimePolicy.allowsPackage(profile, "com.android.launcher"))
+        assertTrue(AdaptationRuntimePolicy.allowsPackage(profile, "com.oplus.notificationmanager"))
+        assertTrue(AdaptationRuntimePolicy.allowsFeatureValue(profile, "launcher_custom_folder_layout"))
+        assertTrue(AdaptationRuntimePolicy.allowsFeatureValue(profile, "launcher_widgets_in_icon_menu"))
+        assertFalse(AdaptationRuntimePolicy.allowsFeatureValue(profile, com.mi.onextbox.lsp.LspConfig.LauncherFeature.FreeFolder.key))
     }
 
     @Test fun desktopIconsKeepExactLegacyPixelsUntilTheNewScaleIsEdited() {
@@ -384,7 +390,7 @@ class HookConfigSnapshotTest {
                     assertEquals(detectedVersion == SystemAdaptationVersion.ColorOs17,
                         snapshot.boolean("enabled", false))
                     assertFalse(snapshot.boolean("disabled", true)!!)
-                    assertEquals(if (detectedVersion == SystemAdaptationVersion.OxygenOs15) 0 else 24,
+                    assertEquals(24,
                         snapshot.int("recent_task_radius_dp", 0))
                     assertEquals(24, preferences.data["recent_task_radius_dp"])
                     assertEquals(true, preferences.data["enabled"])

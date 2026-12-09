@@ -19,9 +19,9 @@ internal val systemUiAppearanceFeatures = listOf(Option.Mirror, Option.Sides, Op
 }
 
 @Composable
-internal fun SystemUiAppearanceGroup(statusBar: Boolean) {
+internal fun SystemUiAppearanceGroup(statusBar: Boolean, includeSettingsButton: Boolean = true) {
     val context = LocalContext.current.applicationContext
-    val options = if (statusBar) StatusBarIconLayout.options else shadeOptions
+    val options = if (statusBar) StatusBarIconLayout.options else shadeOptions.filter { includeSettingsButton || it != Option.HideSettings }
     val master = if (statusBar) Option.Sides else Option.Corners
     val keys = if (statusBar) StatusBarIconLayout.keys else options.map { it.key }.toSet()
     val editor = rememberCustomization(keys) { ctx ->

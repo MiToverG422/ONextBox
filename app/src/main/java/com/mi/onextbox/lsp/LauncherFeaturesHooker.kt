@@ -204,7 +204,7 @@ internal object LauncherFeaturesHooker {
         }
     }
 
-    private fun hookBadges(loader: ClassLoader) {
+    internal fun hookBadges(loader: ClassLoader) {
         val c16 = SystemAdaptationDetector.current() == SystemAdaptationVersion.ColorOs16
         val bitmap = ModernReflect.findClass("com.android.launcher3.icons.BitmapInfo", loader)
         val drawable = ModernReflect.findClass("com.android.launcher3.icons.FastBitmapDrawable", loader)
@@ -217,7 +217,7 @@ internal object LauncherFeaturesHooker {
         val itemBitmap = item.getDeclaredField("bitmap")
         val getIcon = bubble.getDeclaredMethod("getIcon")
         val badges = LauncherBadgeState()
-        val setWorkFlag = if (c16) loader.loadClass("com.oplus.fancyicon.fancydrawable.IconFancyDrawable")
+        val setWorkFlag = if (c16 || SystemAdaptationDetector.current() == SystemAdaptationVersion.OxygenOs15) loader.loadClass("com.oplus.fancyicon.fancydrawable.IconFancyDrawable")
             .getDeclaredMethod("setWorkFlag", Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType)
         else LauncherDynamicTargets.workFlag(loader)
         val fancy = setWorkFlag.declaringClass
@@ -303,14 +303,28 @@ internal object LauncherFeaturesHooker {
         }
     }
 
-    private fun hookFolderInput(loader: ClassLoader) {
+    internal fun hookFolderInput(loader: ClassLoader) {
         val folder = ModernReflect.findClass("com.android.launcher3.folder.FolderNameEditText", loader)
         val setFilters = TextView::class.java.getDeclaredMethod("setFilters", Array<InputFilter>::class.java)
+        val scope = com.mi.onextbox.lsp.compat.HookActivationScope.current
+        val nativeFilters = WeakHashMap<TextView, Array<InputFilter>>()
+        fun removeLimit(input: TextView) {
+            val native = input.filters
+            if (native.any { it is InputFilter.LengthFilter }) {
+                // Let the native setter hook see the complete array before it filters it.
+                input.filters = native
+            }
+        }
         hook(setFilters) { chain ->
             if (!folder.isInstance(chain.thisObject) || !enabled(LauncherFeature.UnlimitedFolderInput)) {
                 return@hook chain.proceed()
             }
             val filters = chain.getArg(0) as? Array<*> ?: return@hook chain.proceed()
+            if (scope != null) {
+                val view = chain.thisObject as TextView
+                if (filters.any { it is InputFilter.LengthFilter }) nativeFilters[view] = filters.filterIsInstance<InputFilter>().toTypedArray()
+                else nativeFilters.remove(view)
+            }
             val replacement = filters.filterNot {
                 LauncherFeatureRules.removeFolderFilter(true, true, it is InputFilter.LengthFilter)
             }
@@ -321,8 +335,7 @@ internal object LauncherFeaturesHooker {
             after(constructor) { chain ->
                 val input = chain.thisObject as? TextView
                 if (input != null && enabled(LauncherFeature.UnlimitedFolderInput)) {
-                    val filters = input.filters.filterNot { it is InputFilter.LengthFilter }.toTypedArray()
-                    if (filters.size != input.filters.size) input.filters = filters
+                    removeLimit(input)
                 }
             }
         }
@@ -340,13 +353,25 @@ internal object LauncherFeaturesHooker {
                 ) null else change.proceed()
             }
         }
+        if (scope != null) {
+            HotReloadLifecycle.register("o15:folder-name-filters", capture = { nativeFilters.keys.toList() }, detach = {
+                nativeFilters.forEach { (input, original) -> input.filters = original }
+                nativeFilters.clear()
+            }, restore = { saved ->
+                (saved as? List<*>)?.filterIsInstance<TextView>()?.forEach(::removeLimit)
+            })
+            HotReloadLifecycle.afterCommit {
+                SystemUiWindowViews.find(loader, folder::isInstance).filterIsInstance<TextView>().forEach(::removeLimit)
+                SystemUiWindowViews.find(loader, oplusFolder::isInstance).mapNotNull(nameWatcher::get).forEach(::observeWatcher)
+            }
+        }
         HotReloadLifecycle.registerReplay("launcher:folder-watchers",
             capture = { synchronized(watchers) { watchers.keys.toTypedArray() } },
             replay = { saved -> (saved as? Array<*>)?.filterNotNull()?.forEach(::observeWatcher) })
         oplusFolder.declaredConstructors.forEach { constructor ->
             after(constructor) { chain ->
                 val watcher = nameWatcher.get(chain.thisObject) ?: return@after
-                observeWatcher(watcher)
+                if (scope == null) observeWatcher(watcher) else scope.run { observeWatcher(watcher) }
             }
         }
     }

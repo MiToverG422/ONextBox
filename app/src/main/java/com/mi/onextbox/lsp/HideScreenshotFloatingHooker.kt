@@ -12,6 +12,8 @@ internal object HideScreenshotFloatingHooker {
         hook(loader, "com.oplus.screenshot.common.util.WindowExcludeUtils", "f", "k6.e", "n")
     }
 
+    fun hookOxygen15(loader: ClassLoader) = hook(loader, "b5.l0", "b", "db.c", "m")
+
     fun hookColorOs16(loader: ClassLoader) {
         hook(loader, "com.oplus.screenshot.common.util.o0", "e", "q5.c", "m")
     }

@@ -30,14 +30,17 @@ internal fun AndroidSystemFeaturesPage(
     onGmsRegionRestrictionBypassEnabledChange: (Boolean) -> Unit,
 ) {
     DisplayDensitySettingsGroup()
-    SettingsSection(title = stringResource(R.string.feature_group_google_services))
-    SettingsGroup {
-        SettingsToggleRow(
-            title = stringResource(R.string.feature_settings_gms_region_bypass_title),
-            summary = stringResource(R.string.feature_settings_gms_region_bypass_summary),
-            checked = gmsRegionRestrictionBypassEnabled,
-            onCheckedChange = onGmsRegionRestrictionBypassEnabledChange,
-        )
+    val oxygen15 = rememberSystemAdaptationVersion() == SystemAdaptationVersion.OxygenOs15
+    if (!oxygen15) {
+        SettingsSection(title = stringResource(R.string.feature_group_google_services))
+        SettingsGroup {
+            SettingsToggleRow(
+                title = stringResource(R.string.feature_settings_gms_region_bypass_title),
+                summary = stringResource(R.string.feature_settings_gms_region_bypass_summary),
+                checked = gmsRegionRestrictionBypassEnabled,
+                onCheckedChange = onGmsRegionRestrictionBypassEnabledChange,
+            )
+        }
     }
     SettingsSection(title = stringResource(R.string.feature_group_system_root))
     SettingsGroup {
@@ -47,7 +50,7 @@ internal fun AndroidSystemFeaturesPage(
     SettingsGroup {
         ScreenCaptureSettingsRow()
     }
-    if (SideKeyFeaturePolicy.available) {
+    if (!oxygen15 && SideKeyFeaturePolicy.available) {
         SettingsSection(title = stringResource(R.string.side_key_group))
         SettingsGroup {
             SettingsCardRow(
@@ -102,7 +105,9 @@ internal fun MobileNetworkFeaturesPage() {
     var hideHighDataSimCard by rememberSaveable {
         mutableStateOf(LspConfig.isMobileNetworkHideHighDataSimCardEnabled(context))
     }
-    val showSmartCloud = rememberSystemAdaptationVersion() == SystemAdaptationVersion.ColorOs16
+    val version = rememberSystemAdaptationVersion()
+    val oxygen15 = version == SystemAdaptationVersion.OxygenOs15
+    val showSmartCloud = version == SystemAdaptationVersion.ColorOs16
     var hideSmartCloudAcceleration by rememberSaveable {
         mutableStateOf(LspConfig.isMobileNetworkHideSmartCloudAccelerationEnabled(context))
     }
@@ -117,7 +122,7 @@ internal fun MobileNetworkFeaturesPage() {
     SettingsGroup {
         SettingsToggleRow(
             title = stringResource(R.string.feature_mobile_network_hide_phone_number_title),
-            summary = stringResource(R.string.feature_mobile_network_hide_phone_number_summary),
+            summary = stringResource(if (oxygen15) R.string.oxygen15_mobile_number_summary else R.string.feature_mobile_network_hide_phone_number_summary),
             checked = hidePhoneNumber,
             onCheckedChange = { enabled ->
                 hidePhoneNumber = enabled
@@ -130,42 +135,45 @@ internal fun MobileNetworkFeaturesPage() {
         )
     }
 
-    SettingsSection(title = stringResource(R.string.feature_group_mobile_network_carrier))
-    SettingsGroup {
-        SettingsToggleRow(
-            title = stringResource(R.string.feature_mobile_network_force_carrier_options_title),
-            summary = stringResource(
-                R.string.feature_mobile_network_force_carrier_options_summary,
-            ),
-            checked = forceCarrierOptions,
-            onCheckedChange = { enabled ->
-                forceCarrierOptions = enabled
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        LspConfig.setMobileNetworkForceCarrierOptionsEnabled(context, enabled)
+    if (!oxygen15) {
+        SettingsSection(title = stringResource(R.string.feature_group_mobile_network_carrier))
+        SettingsGroup {
+            SettingsToggleRow(
+                title = stringResource(R.string.feature_mobile_network_force_carrier_options_title),
+                summary = stringResource(
+                    R.string.feature_mobile_network_force_carrier_options_summary,
+                ),
+                checked = forceCarrierOptions,
+                onCheckedChange = { enabled ->
+                    forceCarrierOptions = enabled
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            LspConfig.setMobileNetworkForceCarrierOptionsEnabled(context, enabled)
+                        }
                     }
-                }
-            },
-        )
+                },
+            )
+        }
     }
-
     SettingsSection(title = stringResource(R.string.feature_group_mobile_network_entries))
     SettingsGroup {
-        SettingsToggleRow(
-            title = stringResource(R.string.feature_mobile_network_hide_ai_link_boost_title),
-            summary = stringResource(R.string.feature_mobile_network_hide_ai_link_boost_summary),
-            checked = hideAiLinkBoost,
-            onCheckedChange = { enabled ->
-                hideAiLinkBoost = enabled
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        LspConfig.setMobileNetworkHideAiLinkBoostEnabled(context, enabled)
+        if (!oxygen15) {
+            SettingsToggleRow(
+                title = stringResource(R.string.feature_mobile_network_hide_ai_link_boost_title),
+                summary = stringResource(R.string.feature_mobile_network_hide_ai_link_boost_summary),
+                checked = hideAiLinkBoost,
+                onCheckedChange = { enabled ->
+                    hideAiLinkBoost = enabled
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            LspConfig.setMobileNetworkHideAiLinkBoostEnabled(context, enabled)
+                        }
                     }
-                }
-            },
-            hasDividerBelow = true,
-        )
-        SettingsDivider()
+                },
+                hasDividerBelow = true,
+            )
+            SettingsDivider()
+        }
         SettingsToggleRow(
             title = stringResource(R.string.feature_mobile_network_hide_roaming_service_title),
             summary = stringResource(R.string.feature_mobile_network_hide_roaming_service_summary),
@@ -178,25 +186,27 @@ internal fun MobileNetworkFeaturesPage() {
                     }
                 }
             },
-            hasDividerAbove = true,
-            hasDividerBelow = true,
+            hasDividerAbove = !oxygen15,
+            hasDividerBelow = !oxygen15,
         )
-        SettingsDivider()
-        SettingsToggleRow(
-            title = stringResource(R.string.feature_mobile_network_hide_high_data_sim_card_title),
-            summary = stringResource(R.string.feature_mobile_network_hide_high_data_sim_card_summary),
-            checked = hideHighDataSimCard,
-            onCheckedChange = { enabled ->
-                hideHighDataSimCard = enabled
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        LspConfig.setMobileNetworkHideHighDataSimCardEnabled(context, enabled)
+        if (!oxygen15) {
+            SettingsDivider()
+            SettingsToggleRow(
+                title = stringResource(R.string.feature_mobile_network_hide_high_data_sim_card_title),
+                summary = stringResource(R.string.feature_mobile_network_hide_high_data_sim_card_summary),
+                checked = hideHighDataSimCard,
+                onCheckedChange = { enabled ->
+                    hideHighDataSimCard = enabled
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            LspConfig.setMobileNetworkHideHighDataSimCardEnabled(context, enabled)
+                        }
                     }
-                }
-            },
-            hasDividerAbove = true,
-            hasDividerBelow = showSmartCloud,
-        )
+                },
+                hasDividerAbove = true,
+                hasDividerBelow = showSmartCloud,
+            )
+        }
         if (showSmartCloud) {
             SettingsDivider()
             SettingsToggleRow(

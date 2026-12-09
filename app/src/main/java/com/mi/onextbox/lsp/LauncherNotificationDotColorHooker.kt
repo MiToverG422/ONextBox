@@ -25,6 +25,7 @@ import java.lang.reflect.Modifier
 // of the drawable: it reads this.color into the new FastBitmapDrawable. We fill this.color there
 // (before the constructor consumes it) using ColorOS's own ColorExtractor over the icon bitmap.
 internal object LauncherNotificationDotColorHooker {
+    private val oxygen15 get() = SystemAdaptationDetector.current() == SystemAdaptationVersion.OxygenOs15
     private const val TAG = "ONextBox-LauncherDotColor"
     private const val OPLUS_DOT_RENDERER = "com.android.launcher3.icons.OplusDotRenderer"
     private const val BITMAP_INFO = "com.android.launcher3.icons.BitmapInfo"
@@ -131,10 +132,10 @@ internal object LauncherNotificationDotColorHooker {
 
     private fun installDot(loader: ClassLoader) {
         val renderer = ModernReflect.findClass(OPLUS_DOT_RENDERER, loader)
-        val draw = renderer.declaredMethods.single { it.name == "draw" && it.parameterTypes.size == 3 }
+        val draw = renderer.declaredMethods.single { it.name == "draw" && it.parameterCount == (if (oxygen15) 2 else 3) }
         dotDrawable = null
         readDotDrawable = null
-        if (SystemAdaptationDetector.current() != SystemAdaptationVersion.ColorOs16) {
+        if (!oxygen15 && SystemAdaptationDetector.current() != SystemAdaptationVersion.ColorOs16) {
             val holder by lazy {
                 runCatching {
                     val field = LauncherDexResolver.field(loader, "notification-dot-drawable") { dex ->
@@ -154,7 +155,7 @@ internal object LauncherNotificationDotColorHooker {
                 if (!enabled()) return
                 // The renderer pipeline calls setDrawDotView(hostView) right before draw(), so the
                 // host BubbleTextView is available here even though draw() has no host parameter.
-                val host = ModernReflect.getObjectField(param.thisObject ?: return, "drawDotView")
+                val host = if (oxygen15) null else ModernReflect.getObjectField(param.thisObject ?: return, "drawDotView")
                 val color = iconColor(host) ?: drawParamsColor(param.args[1]) ?: return
                 val drawable = resolveDotDrawable(loader) ?: return
                 tint(param, drawable, color)
@@ -168,14 +169,14 @@ internal object LauncherNotificationDotColorHooker {
 
     private fun installNumber(loader: ClassLoader) {
         val renderer = ModernReflect.findClass(OPLUS_DOT_RENDERER, loader)
-        val drawNumber = renderer.declaredMethods.single { it.name == "drawNumber" && it.parameterTypes.size == 5 }
+        val drawNumber = renderer.declaredMethods.single { it.name == "drawNumber" && it.parameterCount == (if (oxygen15) 4 else 5) }
         runCatching { ModernHookRuntime.requireModule().deoptimize(drawNumber) }
         ModernHookRegistry.installCompat("$TAG:number", drawNumber, object : ScopedTintHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 if (!enabled()) return
                 // drawNumber(Canvas, int count, DrawParams, Boolean, View host) — the last arg is
                 // the host BubbleTextView.
-                val color = iconColor(param.args[4]) ?: drawParamsColor(param.args[2]) ?: return
+                val color = iconColor(param.args.getOrNull(4)) ?: drawParamsColor(param.args[2]) ?: return
                 val pill = numberPill(param.thisObject) ?: return
                 tint(param, pill, color)
                 textColor(param, param.thisObject, color)
@@ -214,9 +215,9 @@ internal object LauncherNotificationDotColorHooker {
         })
 
         val render = ModernReflect.findClass(BIG_FOLDER_NUM_BADGE, loader)
-        val draw = render.declaredMethods.single { it.name == "draw" && it.parameterTypes.size == 4 }
+        val draw = render.declaredMethods.single { it.name == "draw" && it.parameterCount == (if (oxygen15) 3 else 4) }
         val drawNumber = render.declaredMethods.single {
-            it.name == "drawNumberForBigFolderItem" && it.parameterTypes.size == 6
+            it.name == "drawNumberForBigFolderItem" && it.parameterCount == (if (oxygen15) 4 else 6)
         }
         runCatching { ModernHookRuntime.requireModule().deoptimize(draw) }
         runCatching { ModernHookRuntime.requireModule().deoptimize(drawNumber) }
@@ -467,7 +468,7 @@ internal object LauncherNotificationDotColorHooker {
     private fun resolveDotDrawable(loader: ClassLoader): Drawable? {
         dotDrawable?.let { return it }
         dotDrawable = runCatching {
-            if (SystemAdaptationDetector.current() == SystemAdaptationVersion.ColorOs16) {
+            if (oxygen15 || SystemAdaptationDetector.current() == SystemAdaptationVersion.ColorOs16) {
                 val cache = ModernReflect.findClass("com.android.common.util.CacheUtils", loader)
                 val instance = cache.getDeclaredField("INSTANCE").get(null)
                 return@runCatching cache.getDeclaredMethod("getDotDrawable").invoke(instance) as? GradientDrawable

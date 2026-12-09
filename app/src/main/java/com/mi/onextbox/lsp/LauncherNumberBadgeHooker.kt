@@ -20,13 +20,25 @@ internal object LauncherNumberBadgeHooker {
     private fun enabled() = HookConfigSnapshot.boolean(LauncherFeature.AllNumberBadge.key, false)
         ?: LspConfig.isLauncherFeatureEnabledXposed(LauncherFeature.AllNumberBadge)
 
-    fun hookNotificationManager(loader: ClassLoader) {
+    fun hookOxygen15NotificationManager(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible("o15:notification-number-badge", setOf(LauncherFeature.AllNumberBadge.key),
+            ::enabled, { it.declaringClass.name == "com.oplus.notificationmanager.NotificationBackend" &&
+                it.name == "isNumBadgeSupportForPackage" }) {
+            installNotificationManager(loader, migrate = true)
+        }
+    }
+
+    fun hookNotificationManager(loader: ClassLoader) = installNotificationManager(loader, migrate = false)
+
+    private fun installNotificationManager(loader: ClassLoader, migrate: Boolean) {
         runCatching {
             val backend = loader.loadClass("com.oplus.notificationmanager.NotificationBackend")
             backend.declaredMethods.filter { it.name == "isNumBadgeSupportForPackage" }.forEachIndexed { i, m ->
-                ModernHookRegistry.installFast("$TAG:support$i", m) { chain ->
+                val hook = io.github.libxposed.api.XposedInterface.Hooker { chain ->
                     if (enabled()) true else chain.proceed()
                 }
+                if (migrate) ModernHookRegistry.installFastMigrating("$TAG:support$i", m, 0, hook)
+                else ModernHookRegistry.installFast("$TAG:support$i", m, hook)
             }
         }.onFailure { HookLog.w(TAG, "Notification badge support hook unavailable", it) }
     }

@@ -86,6 +86,8 @@ internal object SystemUiHookActivation {
             observer.install(late = false)
         }
         if (reversible || !observer.installed) {
+            // A dormant feature still owns a preference subscription and can be replayed.
+            if (!observer.installed && !enabled()) ModernHotReloadSession.current?.acceptEmptyHookSet()
             HotReloadLifecycle.afterCommit(observer::observe)
         }
     }

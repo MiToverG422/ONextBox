@@ -77,7 +77,7 @@ internal object FaceTapUnlockHooker {
         ValueAnimator.areAnimatorsEnabled(),
     )
 
-    fun hook(loader: ClassLoader) {
+    fun hook(loader: ClassLoader, oxygen15: Boolean = false) {
         HotReloadLifecycle.register("face-tap:session",
             canReload = {
                 // Never migrate an authorization or a press which might later dismiss keyguard.
@@ -108,7 +108,7 @@ internal object FaceTapUnlockHooker {
                     target.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType))
             },
             canDeactivate = ::canDeactivate,
-        ) { install(loader) }
+        ) { install(loader, oxygen15) }
     }
 
     private fun detach() {
@@ -139,7 +139,10 @@ internal object FaceTapUnlockHooker {
         return now - disableStartedAt >= FaceTapNativeHandoff.MAX_HELD_MS
     }
 
-    private fun install(loader: ClassLoader) {
+    private var oxygen15IconWindow = false
+
+    private fun install(loader: ClassLoader, oxygen15: Boolean) {
+        oxygen15IconWindow = oxygen15
         val owner = checkNotNull(HookActivationScope.current)
         scope = owner
         failed.set(false)
@@ -167,7 +170,7 @@ internal object FaceTapUnlockHooker {
         val boolean = Boolean::class.javaPrimitiveType!!
         // Resolve the whole contract before touching a critical system process.
         listOf("keyguardUpdateMonitor", "keyguardStateController", "oplusBiometricAuthController",
-            "fpIcon", "imMobileDrawable", "fpShowReason", "hasInitFp", "hasHideIconByQs",
+            "fpIcon", "imMobileDrawable", "fpShowReason", if (oxygen15) "pressedIcon" else "hasInitFp", "hasHideIconByQs",
             "isGoingToSleep", "onDozeState", "onDreamingStart", "screenTurnedOff",
             "showForEnroll", "bouncerShowing").forEach(target::getDeclaredField)
         listOf("mShowing", "mOccluded", "mKeyguardGoingAway", "mKeyguardFadingAway",
@@ -197,8 +200,11 @@ internal object FaceTapUnlockHooker {
         val stopReveal = Reflect.findDeclaredMethodExact(target, "stopOpticalAnimation")
         val visibility = Reflect.findDeclaredMethodExact(icon, "onVisibilityChanged", View::class.java, integer)
         val iconTouch = Reflect.findDeclaredMethodExact(icon, "onTouchEvent", MotionEvent::class.java)
-        val attach = Reflect.findDeclaredMethodExact(host, "onAttachedToWindow")
-        val detach = Reflect.findDeclaredMethodExact(host, "onDetachedFromWindow")
+        val attachment = if (oxygen15) loader.loadClass("com.android.systemui.shade.NotificationPanelViewController\$2") else host
+        val attach = if (oxygen15) Reflect.findDeclaredMethodExact(attachment, "onViewAttachedToWindow", View::class.java)
+            else Reflect.findDeclaredMethodExact(host, "onAttachedToWindow")
+        val detach = if (oxygen15) Reflect.findDeclaredMethodExact(attachment, "onViewDetachedFromWindow", View::class.java)
+            else Reflect.findDeclaredMethodExact(host, "onDetachedFromWindow")
         val dispatch = Reflect.findDeclaredMethodExact(host, "dispatchTouchEvent", MotionEvent::class.java)
         haptics.prepare(loader)
         val callbackBase = Reflect.findClass("android.hardware.fingerprint.FingerprintManager\$AuthenticationCallback", loader)
@@ -240,22 +246,39 @@ internal object FaceTapUnlockHooker {
         after(visibility) { param ->
             param.thisObject?.let { observeMech(Reflect.getObjectField(it, "onScreenFingerprintUiMech")) }
         }
+        fun attachmentHost(param: ModernMethodHook.MethodHookParam): FrameLayout? {
+            val view = if (oxygen15) param.args.firstOrNull() else param.thisObject
+            return (view as? FrameLayout)?.takeIf(host::isInstance)
+        }
+        fun attachHost(view: FrameLayout) {
+            if (panel.get() === view || !view.isAttachedToWindow) return
+            cancelFeedbackAndDismiss(hard = false)
+            nativePress.reset()
+            nativeHandoff.reset()
+            wake.clear()
+            removeButton()
+            panel = WeakReference(view)
+            tap = FaceTapUnlockRules.Tap(ViewConfiguration.get(view.context).scaledTouchSlop.toFloat())
+            schedule()
+        }
         after(attach) { param ->
+            val view = attachmentHost(param) ?: return@after
+            onMain { attachHost(view) }
+        }
+        if (oxygen15) HotReloadLifecycle.afterCommit {
             onMain {
-                cancelFeedbackAndDismiss(hard = false)
-                nativePress.reset()
-                nativeHandoff.reset()
-                wake.clear()
-                removeButton()
-                val view = param.thisObject as? FrameLayout ?: return@onMain
-                panel = WeakReference(view)
-                tap = FaceTapUnlockRules.Tap(ViewConfiguration.get(view.context).scaledTouchSlop.toFloat())
-                schedule()
+                if (scope !== owner) return@onMain
+                val view = android.view.inspector.WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull { root ->
+                    val id = root.resources.getIdentifier("notification_panel", "id", "com.android.systemui")
+                    if (id == 0) null else root.findViewById<View>(id)?.takeIf(host::isInstance) as? FrameLayout
+                }
+                view?.let(::attachHost)
             }
         }
         before(detach) { param ->
+            val view = attachmentHost(param) ?: return@before
             onMain {
-                if (panel.get() === param.thisObject) {
+                if (panel.get() === view) {
                     cancelFeedbackAndDismiss(hard = false)
                     nativePress.reset()
                     nativeHandoff.reset()
@@ -343,7 +366,10 @@ internal object FaceTapUnlockHooker {
         )
         val displayBlocks = linkedMapOf(
             "hostHidden" to !host.isShown,
-            "fpNotInitialized" to !bool(source, "hasInitFp"),
+            "fpNotInitialized" to if (oxygen15IconWindow) {
+                (Reflect.getObjectField(source, "fpIcon") as? View)?.isAttachedToWindow != true ||
+                    Reflect.getObjectField(source, "pressedIcon") !is View
+            } else !bool(source, "hasInitFp"),
             "screenOff" to bool(source, "screenTurnedOff"),
             "doze" to bool(source, "onDozeState"),
             "dreaming" to bool(source, "onDreamingStart"),

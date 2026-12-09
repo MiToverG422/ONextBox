@@ -24,7 +24,9 @@ internal object SystemUiControlCenterHooks {
     private const val SETTINGS = "systemui_hide_qs_settings"
     private const val MORE = "systemui_hide_qs_more"
     private const val CARRIER = "systemui_hide_qs_top_carrier"
+    private const val OXYGEN15_ENTRANCE = "com.oplus.systemui.plugins.qs.bottom.OplusQSBottomViewController"
     internal const val ENTRANCE = "com.oplus.systemui.plugins.qs.quickentrance.OplusQSQuickEntranceComponent"
+    private const val OXYGEN15_CARRIER = "com.oplus.systemui.qs.widget.OplusQSCarrierText"
     internal const val CARRIER_VIEW = "com.oplus.systemui.qs.widget.OplusSecondCarrierText"
     internal const val CONTROLLER = "com.oplus.systemui.plugins.qs.quickentrance.popupwindow.OplusQSMoreButtonPopupWindowController"
     internal val popups = listOf("com.oplus.systemui.qs.widget.MoreButtonPopupWindow",
@@ -47,22 +49,27 @@ internal object SystemUiControlCenterHooks {
             Menu -> owner in popups && (constructor || method.startsWith("initList") || method.startsWith("show")) ||
                 owner == CONTROLLER && !constructor && method in setOf("showEdit", "showPopupWindow")
             Entrance -> owner == ENTRANCE && (constructor || method.startsWith("update") ||
-                method == "onViewAttached" || method == "refreshItemViewBackground")
-            Carrier -> owner == CARRIER_VIEW && (constructor || method in carrierRefresh)
+                method == "onViewAttached" || method == "refreshItemViewBackground") ||
+                owner == OXYGEN15_ENTRANCE && (constructor || method in setOf("init", "onViewAttached", "updateVisibility"))
+            Carrier -> (owner == CARRIER_VIEW || owner == OXYGEN15_CARRIER) && (constructor || method in carrierRefresh || method == "updateEverything")
         }
 
         fun owns(target: Executable): Boolean = owns(target.declaringClass.name, target.name, target is Constructor<*>)
     }
 
-    fun hook(loader: ClassLoader?) {
+    fun hook(loader: ClassLoader?, oxygen15: Boolean = false) {
         Group.entries.forEach { group ->
-            SystemUiHookActivation.installReversible(group.key, group.keys, group::enabled, group::owns) { late ->
-                Session(group, loader).install(late)
+            val settingsMenu = oxygen15 && group == Group.Menu
+            val keys = if (settingsMenu) group.keys + SETTINGS else group.keys
+            SystemUiHookActivation.installReversible(group.key, keys, {
+                group.enabled() || settingsMenu && LspConfig.isSystemUiHideQsSettingsEnabledXposed()
+            }, group::owns) { late ->
+                Session(group, loader, oxygen15).install(late)
             }
         }
     }
 
-    private class Session(private val group: Group, private val loader: ClassLoader?) {
+    private class Session(private val group: Group, private val loader: ClassLoader?, private val oxygen15: Boolean) {
         private val state = "${group.key}:views"
         private val main = Handler(Looper.getMainLooper())
         private val owners = WeakHashMap<Any, Boolean>()
@@ -89,8 +96,8 @@ internal object SystemUiControlCenterHooks {
         fun install(late: Boolean) {
             val classes = when (group) {
                 Group.Menu -> popups + CONTROLLER
-                Group.Entrance -> listOf(ENTRANCE)
-                Group.Carrier -> listOf(CARRIER_VIEW)
+                Group.Entrance -> listOf(if (oxygen15) OXYGEN15_ENTRANCE else ENTRANCE)
+                Group.Carrier -> listOf(if (oxygen15) OXYGEN15_CARRIER else CARRIER_VIEW)
             }
             classes.mapNotNull { Reflect.findClassIfExists(it, loader) }.forEach { type ->
                 // The legacy initList deduplication selected one overload per name.
@@ -105,7 +112,7 @@ internal object SystemUiControlCenterHooks {
             HotReloadLifecycle.afterCommit {
                 activate()
                 if (late && group == Group.Carrier && loader != null) {
-                    SystemUiWindowViews.find(loader) { it.javaClass.name == CARRIER_VIEW }.forEach(::apply)
+                    SystemUiWindowViews.find(loader) { it.javaClass.name in classes }.forEach(::apply)
                 }
             }
         }
@@ -162,6 +169,7 @@ internal object SystemUiControlCenterHooks {
             }
             when (group) {
                 Group.Menu -> {
+                    if (oxygen15) field("ccSettingView", LspConfig.isSystemUiHideQsSettingsEnabledXposed())
                     field("editButton", LspConfig.isSystemUiHideQsEditEnabledXposed())
                     field("outSwitchView", LspConfig.isSystemUiHideQsMoreEnabledXposed())
                     field("usersView", LspConfig.isSystemUiHideQsMoreEnabledXposed())

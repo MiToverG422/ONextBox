@@ -167,8 +167,11 @@ internal fun SmartSidebarFeaturesPage() {
 internal fun SystemExtrasGroups(pkg: String) {
     val context = LocalContext.current.applicationContext
     val editor = rememberCustomization(SystemExtrasSettings.keys, SystemExtrasSettings::state)
+    val keyEntries = if (rememberSystemAdaptationVersion() == com.mi.onextbox.lsp.SystemAdaptationVersion.OxygenOs15)
+        EngineerKeySettings.oxygen15Entries else EngineerKeySettings.entries
     val keyEditor = rememberCustomization(EngineerKeySettings.keys, EngineerKeySettings::state)
-    SystemExtrasSettings.options.filter { it.pkg == pkg }.groupBy { it.group }.forEach { (group, options) ->
+    val oxygen15 = rememberSystemAdaptationVersion() == com.mi.onextbox.lsp.SystemAdaptationVersion.OxygenOs15
+    SystemExtrasSettings.options.filter { it.pkg == pkg && (!oxygen15 || it.key != SystemExtrasSettings.WEATHER_ADS) }.groupBy { it.group }.forEach { (group, options) ->
         SettingsSection(title = stringResource(group))
         FeatureAnimatedGroup {
             options.forEach { option ->
@@ -182,7 +185,7 @@ internal fun SystemExtrasGroups(pkg: String) {
                 }
             }
             if (pkg == SystemExtrasSettings.ENGINEER && group == R.string.engineer_keys_group) {
-                EngineerKeySettings.entries.forEach { key ->
+                keyEntries.forEach { key ->
                     row(EngineerKeySettings.pref(key), visible = editor.state[SystemExtrasSettings.ENGINEER_KEYS] == true) { above, _ ->
                         if (above) SettingsDivider()
                         SettingsWindowDropdownPreference(title = key.title,
@@ -586,6 +589,11 @@ internal fun SideVolumePercentageSettingsGroup(onOpenProperties: () -> Unit) {
 internal fun QsTileCornerSettingsPage() {
     val context = LocalContext.current.applicationContext
     val editor = rememberCustomization(QsTileCornerSettings.keys, QsTileCornerSettings::state)
+    if (com.mi.onextbox.ui.common.rememberSystemAdaptationVersion() == com.mi.onextbox.lsp.SystemAdaptationVersion.OxygenOs15) {
+        QsCornerSliderGroup(R.string.qs_tile_corner_radius,
+            listOf(QsTileCornerSettings.Size.OneXOne, QsTileCornerSettings.Size.TwoXOne), editor, context)
+        return
+    }
     QsCornerSliderGroup(R.string.qs_tile_corner_radius, QsTileCornerSettings.Size.entries, editor, context)
     QsCornerSliderGroup(R.string.qs_corner_device_space, QsTileCornerSettings.DeviceCard.entries, editor, context)
 }

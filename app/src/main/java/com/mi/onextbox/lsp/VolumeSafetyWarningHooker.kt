@@ -10,7 +10,25 @@ internal object VolumeSafetyWarningHooker {
     private const val CALLBACK_CLASS =
         "com.oplus.systemui.volume.repository.OplusVolumeRepository\$mControllerCallbackH\$1"
 
-    fun hook(loader: ClassLoader) {
+    fun hook(loader: ClassLoader, oxygen15: Boolean = false) {
+        if (oxygen15) {
+            SystemUiHookActivation.installReversible("o15:volume-safety", setOf(VolumeSafetyWarningSettings.KEY),
+                VolumeSafetyWarningSettings::enabledXposed) {
+                val owner = loader.loadClass("com.oplus.systemui.volume.OplusVolumeDialogImpl")
+                val callback = loader.loadClass(owner.name + "\$15")
+                val dialog = callback.declaredFields.single { it.type == owner }.apply { isAccessible = true }
+                val controller = owner.getDeclaredField("mController").apply { isAccessible = true }
+                val manager = controller.type.getMethod("getAudioManager")
+                val disable = AudioManager::class.java.getMethod("disableSafeMediaVolume")
+                val warning = callback.getDeclaredMethod("onShowSafetyWarning", Integer.TYPE)
+                ModernHookRegistry.installFast("o15:volume-warning-callback", warning) { chain ->
+                    if (VolumeSafetyWarningSettings.enabledXposed() && runCatching {
+                        disable.invoke(manager.invoke(controller.get(dialog.get(chain.thisObject))))
+                    }.isSuccess) null else chain.proceed()
+                }
+            }
+            return
+        }
         runCatching {
             val type = HostClassLookup.load(CALLBACK_CLASS, false, loader)
             val method = type.getDeclaredMethod(

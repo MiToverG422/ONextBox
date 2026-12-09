@@ -11,10 +11,13 @@ internal object PhoneManagerCountdownHooker {
     private const val OWNER = "com.oplus.phonemanager.common.DialogCrossActivity"
     private const val DATA = "com.oplus.phonemanager.common.entity.DialogCrossData"
 
-    fun hook(loader: ClassLoader, apkPath: String) {
+    fun hook(loader: ClassLoader, apkPath: String, oxygen15: Boolean = false) {
         val key = "$TAG:countdown@${System.identityHashCode(loader)}"
         runCatching {
-            val target = resolve(loader, apkPath)
+            val target = if (oxygen15) {
+                validate(HostClassLookup.load("$OWNER\$f", false, loader), HostClassLookup.load(OWNER, false, loader),
+                    HostClassLookup.load(DATA, false, loader))
+            } else resolve(loader, apkPath)
             ModernHookRegistry.installFast(key, target, XposedInterface.Hooker { chain ->
                 val timer = chain.thisObject as? CountDownTimer
                 if (timer == null) {

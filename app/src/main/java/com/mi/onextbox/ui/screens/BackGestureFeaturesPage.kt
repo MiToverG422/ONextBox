@@ -13,7 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun BackGestureFeaturesPage(areaPage: Boolean, onOpenArea: () -> Unit) {
+internal fun BackGestureFeaturesPage(areaPage: Boolean, onOpenArea: () -> Unit, showStyles: Boolean = true) {
     val context = LocalContext.current
     val app = context.applicationContext
     val scope = rememberCoroutineScope()
@@ -42,13 +42,15 @@ internal fun BackGestureFeaturesPage(areaPage: Boolean, onOpenArea: () -> Unit) 
         }
     }
     if (!areaPage) {
-        SettingsSection(title = stringResource(R.string.back_gesture_indicator_group))
-        FeatureAnimatedGroup(animateChanges = true) {
-            row(BackGestureSettings.STYLE) { above, _ ->
-                if (above) SettingsDivider()
-                SettingsWindowDropdownPreference(title = stringResource(R.string.back_gesture_style),
-                    items = listOf("AOSP", "ColorOS"), selectedIndex = state.selectedStyle,
-                    interactionEnabled = !saving, onSelectedIndexChange = { save(BackGestureSettings.STYLE, it) })
+        if (showStyles) {
+            SettingsSection(title = stringResource(R.string.back_gesture_indicator_group))
+            FeatureAnimatedGroup(animateChanges = true) {
+                row(BackGestureSettings.STYLE) { above, _ ->
+                    if (above) SettingsDivider()
+                    SettingsWindowDropdownPreference(title = stringResource(R.string.back_gesture_style),
+                        items = listOf("AOSP", "ColorOS"), selectedIndex = state.selectedStyle,
+                        interactionEnabled = !saving, onSelectedIndexChange = { save(BackGestureSettings.STYLE, it) })
+                }
             }
         }
         SettingsSection(title = stringResource(R.string.back_gesture_feedback_group))
@@ -66,13 +68,15 @@ internal fun BackGestureFeaturesPage(areaPage: Boolean, onOpenArea: () -> Unit) 
                     onCheckedChange = { save(BackGestureSettings.RELEASE, it) })
             }
         }
-        SettingsSection(title = stringResource(R.string.back_gesture_animation_group))
-        FeatureAnimatedGroup {
-            row(BackGestureSettings.PREDICTIVE) { above, _ ->
-                if (above) SettingsDivider()
-                SettingsWindowDropdownPreference(title = stringResource(R.string.back_gesture_predictive_style),
-                    items = listOf("ColorOS", "AOSP"), selectedIndex = state.predictive,
-                    interactionEnabled = !saving, onSelectedIndexChange = { save(BackGestureSettings.PREDICTIVE, it) })
+        if (showStyles) {
+            SettingsSection(title = stringResource(R.string.back_gesture_animation_group))
+            FeatureAnimatedGroup {
+                row(BackGestureSettings.PREDICTIVE) { above, _ ->
+                    if (above) SettingsDivider()
+                    SettingsWindowDropdownPreference(title = stringResource(R.string.back_gesture_predictive_style),
+                        items = listOf("ColorOS", "AOSP"), selectedIndex = state.predictive,
+                        interactionEnabled = !saving, onSelectedIndexChange = { save(BackGestureSettings.PREDICTIVE, it) })
+                }
             }
         }
         SettingsSection(title = stringResource(R.string.back_gesture_area_group))

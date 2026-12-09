@@ -22,27 +22,31 @@ internal object AodScreenshotHooker {
             "com.oplus.screenshot.screenshot.task.TaskCapture", "com.oplus.screenshot.common.utils.l")
     }
 
+    fun hookOxygen15(loader: ClassLoader) = hook(loader, "n4.c", "ib.d", "c5.o", "O", "k", "p")
+
     fun hookColorOs16(loader: ClassLoader) {
         hook(loader, "com.oplus.screenshot.common.core.e",
             "com.oplus.screenshot.screenshot.task.d", "com.oplus.screenshot.common.utils.p")
     }
 
-    private fun hook(loader: ClassLoader, requestName: String, captureName: String, screenName: String) {
+    private fun hook(loader: ClassLoader, requestName: String, captureName: String, screenName: String,
+        source: String = "V", context: String = "o", display: String = "t") {
         if (!enabled()) return
-        runCatching { install(loader, requestName, captureName, screenName) }
+        runCatching { install(loader, requestName, captureName, screenName, source, context, display) }
             .onSuccess { HookLog.i(TAG, "Installed screenshot-service AOD capture gate") }
             .onFailure { HookLog.w(TAG, "Unavailable screenshot-service AOD gate, stock handling retained", it) }
     }
 
-    private fun install(loader: ClassLoader, requestName: String, captureName: String, screenName: String) {
+    private fun install(loader: ClassLoader, requestName: String, captureName: String, screenName: String,
+        sourceMethod: String, contextMethod: String, displayMethod: String) {
         val requestClass = Reflect.findClass(requestName, loader)
         val captureClass = Reflect.findClass(captureName, loader)
         val screenUtil = Reflect.findClass(screenName, loader)
         // Runtime class and method names.
         // C16 16.15.18 and C17 use the same scoped capture flow with different class names.
-        val sourceGetter = requestClass.getDeclaredMethod("V").apply { isAccessible = true }
-        val contextGetter = requestClass.getDeclaredMethod("o").apply { isAccessible = true }
-        val displayGetter = requestClass.getDeclaredMethod("t").apply { isAccessible = true }
+        val sourceGetter = requestClass.getDeclaredMethod(sourceMethod).apply { isAccessible = true }
+        val contextGetter = requestClass.getDeclaredMethod(contextMethod).apply { isAccessible = true }
+        val displayGetter = requestClass.getDeclaredMethod(displayMethod).apply { isAccessible = true }
         val execute = captureClass.getDeclaredMethod("e", requestClass)
         val screenOn = screenUtil.getDeclaredMethod("a", Context::class.java)
         check(sourceGetter.returnType == String::class.java &&

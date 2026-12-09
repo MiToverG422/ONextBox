@@ -36,6 +36,31 @@ internal object SystemUiAodHooker {
         "com.oplus.systemui.aod.display.OplusWakeUpController\$AodSingleClickWakeUpCallback",
     )
 
+    fun hookOxygen15(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible("aod:brightness", setOf("aod_enhance_enabled"), LspConfig::isAodEnhanceEnabledXposed) {
+            val sensor = loader.loadClass("com.oplus.systemui.aod.sensor.OplusDozeLightController")
+            val dark = sensor.getDeclaredField("isDarkEnv").apply { isAccessible = true }
+            val ambient = sensor.getDeclaredMethod("setAodBrightness", Integer.TYPE)
+            ModernHookRegistry.installFastMigrating("aod:o15:ambient", ambient, 0) { chain ->
+                val configured = if (dark.getBoolean(chain.thisObject)) LspConfig.getAodInitDarkBrightnessXposed()
+                    else LspConfig.getAodInitBrightBrightnessXposed()
+                val original = chain.getArg(0) as Int
+                if (original !in 0..255 || configured < 0) chain.proceed()
+                else chain.proceed(arrayOf(FeatureSliderRules.initBrightness(original, configured)))
+            }
+            val output = loader.loadClass(DOZE_SERVICE).getDeclaredMethod("setDozeScreenBrightness", Integer.TYPE)
+            ModernHookRegistry.installFastMigrating("aod:o15:running", output, 0) { chain ->
+                val original = chain.getArg(0) as Int
+                val multiplier = LspConfig.getAodRunningBrightnessMultiplierXposed()
+                if (original !in 0..255 || multiplier <= 0f) chain.proceed()
+                else chain.proceed(arrayOf((original * multiplier).toInt().coerceIn(0, 255)))
+            }
+        }
+        SystemUiHookActivation.installReversible("aod:single-tap", setOf("aod_single_click_block"), LspConfig::isAodSingleClickBlockEnabledXposed) {
+            report("com.android.systemui", "single-tap", installSingleTapBlock(loader))
+        }
+    }
+
     fun hook(classLoader: ClassLoader?, packageName: String) {
         SystemUiHookActivation.installReversible(
             "aod:brightness", setOf("aod_enhance_enabled"), LspConfig::isAodEnhanceEnabledXposed,

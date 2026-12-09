@@ -42,6 +42,38 @@ internal object NotificationRemovalHooker {
     private fun enabled(feature: NotificationRemovalFeature) =
         LspConfig.isNotificationRemovalEnabledXposed(feature)
 
+    fun hookOxygen15(loader: ClassLoader) {
+        val notices = setOf(NotificationRemovalFeature.DeveloperMode, NotificationRemovalFeature.MuteNotifications,
+            NotificationRemovalFeature.DoNotDisturb)
+        SystemUiHookActivation.installReversible("o15:systemui-notices", notices.map { it.key }.toSet(), { notices.any(::enabled) }) {
+            val method = NotificationManager::class.java.getDeclaredMethod("notifyAsUser", String::class.java,
+                Integer.TYPE, Notification::class.java, android.os.UserHandle::class.java)
+            val context = NotificationManager::class.java.getDeclaredField("mContext").apply { isAccessible = true }
+            com.mi.onextbox.lsp.compat.ModernHookRegistry.installFast("o15:post-notice", method) { chain ->
+                val feature = NotificationRemovalRules.match((context.get(chain.thisObject) as Context).packageName,
+                    (chain.getArg(2) as? Notification)?.channelId, chain.getArg(1) as Int, chain.getArg(0) as? String)
+                if (feature != null && feature in notices && enabled(feature)) null else chain.proceed()
+            }
+        }
+        val charge = NotificationRemovalFeature.ChargingCompleted
+        SystemUiHookActivation.installReversible("o15:full-charge-notice", setOf(charge.key), { enabled(charge) }) {
+            val method = loader.loadClass("com.oplus.systemui.statusbar.notification.power.OplusPowerNotificationWarnings")
+                .getDeclaredMethod("showChargeErrorDialog", Integer.TYPE)
+            com.mi.onextbox.lsp.compat.ModernHookRegistry.installFast("o15:charge-notice", method) { chain ->
+                if (enabled(charge) && chain.getArg(0) as Int in 7..9) null else chain.proceed()
+            }
+        }
+        val torch = NotificationRemovalFeature.Flashlight
+        SystemUiHookActivation.installReversible("o15:torch-notice", setOf(torch.key), { enabled(torch) }) {
+            val type = loader.loadClass("com.oplus.systemui.notification.flashlight.FlashlightNotification")
+            type.declaredMethods.filter { it.name == "sendNotification" && it.returnType == Void.TYPE }.forEach { method ->
+                com.mi.onextbox.lsp.compat.ModernHookRegistry.installFast("o15:torch-notice:${method.toGenericString()}", method) { chain ->
+                    if (enabled(torch)) null else chain.proceed()
+                }
+            }
+        }
+    }
+
     fun hookSystemServer(loader: ClassLoader) {
         if (!installed.add("system@${System.identityHashCode(loader)}")) return
         hookVoid(loader, listOf("com.android.server.wm.AlertWindowNotification"),

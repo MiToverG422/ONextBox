@@ -382,6 +382,7 @@ internal object FeatureSearchIndex {
         Entry(FeaturePageMode.SettingsAppearance, R.string.feature_group_settings_interface),
         Entry(FeaturePageMode.SettingsAppearance, R.string.settings_home_cleanup_group),
         Entry(FeaturePageMode.SettingsAppearance, R.string.settings_home_hide_account_title, R.string.settings_home_hide_account_summary),
+        Entry(FeaturePageMode.SettingsAppearance, R.string.settings_oneplus_direct_account, R.string.settings_oneplus_direct_account_summary),
         Entry(FeaturePageMode.SettingsAppearance, R.string.settings_home_hide_guide_title, R.string.settings_home_hide_guide_summary),
         Entry(FeaturePageMode.SettingsRealme, R.string.settings_realme_title),
         Entry(FeaturePageMode.SecurityPermission, R.string.app_lock_group),

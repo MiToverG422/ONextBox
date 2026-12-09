@@ -1,9 +1,6 @@
 package com.mi.onextbox.lsp
 
 import android.view.View
-import android.content.SharedPreferences
-import android.os.Handler
-import android.os.Looper
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
@@ -15,25 +12,27 @@ import java.util.WeakHashMap
 internal object NotificationClearButtonHooker {
     private const val TAG = "ONextBox-NotificationClear"
 
+    internal fun stateKey(loader: ClassLoader) = "$TAG:state@${System.identityHashCode(loader)}"
+
     fun hook(loader: ClassLoader) {
-        val stateKey = "$TAG:state@${System.identityHashCode(loader)}"
-        SystemUiHookActivation.install(stateKey,
+        val stateKey = stateKey(loader)
+        SystemUiHookActivation.installReversible(stateKey,
             setOf(LspConfig.KEY_ROUND_NOTIFICATION_CLEAR_BUTTON, SystemCustomizationSettings.Feature.NotificationClearSize.key),
             { LspConfig.isRoundNotificationClearButtonEnabledXposed() ||
                 SystemCustomizationSettings.active(SystemCustomizationSettings.Feature.NotificationClearSize) },
-        ) {
-            install(loader, stateKey)
+        ) { late ->
+            install(loader, stateKey, late)
         }
     }
 
-    private fun install(loader: ClassLoader, stateKey: String) {
+    private fun install(loader: ClassLoader, stateKey: String, late: Boolean) {
         val saved = DexTargetCache.restoredState(stateKey) as? Array<*>
         val hookKey = "$TAG@${System.identityHashCode(loader)}"
         val keys = listOf("$hookKey:layout", "$hookKey:margin")
         var owner: NativeButton? = null
         runCatching {
             val targets = saved?.get(0) as? Array<*> ?: resolve(loader)
-            val native = NativeButton(targets).also { owner = it }
+            val native = NativeButton(targets, loader, late || HotReloadLifecycle.isStaging).also { owner = it }
             (targets[4] as Array<*>).filterIsInstance<Method>().forEach {
                 ModernHookRuntime.requireModule().deoptimize(it)
             }
@@ -42,7 +41,7 @@ internal object NotificationClearButtonHooker {
                     .filter { it.name in setOf("setVisible", "updateVisibility", "onStateChanged", "bindViews", "onHeightUpdated") }
                     .mapIndexed { index, method -> "$hookKey:visible:$index" to method })
             for ((key, method) in callbacks) {
-                ModernHookRegistry.installCompat(key, method, object : ModernMethodHook() {
+                ModernHookRegistry.installCompatMigrating(key, method, 0, object : ModernMethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         if (param.throwable == null) param.thisObject?.let(native::refresh)
                     }
@@ -57,6 +56,7 @@ internal object NotificationClearButtonHooker {
                 resumeAfterRejection = native::start,
             )
             HotReloadLifecycle.afterCommit(native::start)
+            native.publications.install()
             HookLog.i(TAG, "Native round notification clear button hook installed")
         }.onFailure {
             owner?.stop()
@@ -65,43 +65,28 @@ internal object NotificationClearButtonHooker {
         }
     }
 
-    private class NativeButton(targets: Array<*>) {
+    private class NativeButton(targets: Array<*>, private val loader: ClassLoader, private val refreshBound: Boolean) {
         private val button = (targets[2] as Field).apply { isAccessible = true }
         private val stockWidth = (targets[3] as Field).apply { isAccessible = true }
-        private val stockHeight = stockWidth.declaringClass.getDeclaredField("iconHeight").apply { isAccessible = true }
+        private val stockHeight = if (stockWidth.name == "iconSize") stockWidth else stockWidth.declaringClass.getDeclaredField("iconHeight").apply { isAccessible = true }
         private val resized = WeakHashMap<View, IntArray>()
         private val known = WeakHashMap<View, IntArray>()
-        private val handler = Handler(Looper.getMainLooper())
-        private val preferences = ModernHookRuntime.remotePreferences("lsp_features")
-        private var observingPreferences = false
         private val refreshTask = Runnable {
             if (!HotReloadLifecycle.isRetiring) {
                 known.toMap().forEach { (view, native) -> apply(view, native[0], native[1]) }
             }
         }
-        private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key.startsWith("notification_clear_") ||
-                key == "systemui_round_notification_clear_button") {
-                handler.removeCallbacks(refreshTask)
-                handler.post(refreshTask)
-            }
-        }
+        val publications = HostPagePreferenceRefresh("notification-clear:size",
+            setOf(LspConfig.KEY_ROUND_NOTIFICATION_CLEAR_BUTTON, SystemCustomizationSettings.Feature.NotificationClearSize.key,
+                SystemCustomizationSettings.clearPercent.key), refreshTask::run)
 
         fun start() {
-            if (!observingPreferences && preferences != null) {
-                preferences.registerOnSharedPreferenceChangeListener(listener)
-                observingPreferences = true
+            if (refreshBound) {
+                boundController(loader, button.declaringClass, button.type)?.let(::refresh)
             }
-            handler.removeCallbacks(refreshTask)
-            handler.post(refreshTask)
         }
 
         fun stop() {
-            if (observingPreferences) {
-                preferences?.unregisterOnSharedPreferenceChangeListener(listener)
-                observingPreferences = false
-            }
-            handler.removeCallbacks(refreshTask)
             restoreAll()
             known.clear()
         }
@@ -192,14 +177,26 @@ internal object NotificationClearButtonHooker {
         }
     }
 
+    // The OOS notification DAG exposes its existing singleton through DependencyEx.
+    // Look it up only when an attached clear button needs to be repainted.
+    internal fun boundController(loader: ClassLoader, type: Class<*>, button: Class<*>): Any? {
+        if (SystemUiWindowViews.find(loader, button::isInstance).isEmpty()) return null
+        return runCatching {
+            val dependencyType = loader.loadClass("com.android.systemui.DependencyEx")
+            val dependency = dependencyType.getDeclaredField("sDependency").get(null) ?: return null
+            dependencyType.getDeclaredMethod("getDependency", Class::class.java)
+                .invoke(dependency, type)?.takeIf(type::isInstance)
+        }.getOrNull()
+    }
+
     internal fun resolve(loader: ClassLoader): Array<Any> {
         val controller = HostClassLookup.load("com.oplus.systemui.notification.clearall.ClearAllController", false, loader)
         val button = controller.getDeclaredField("clearAll")
         check(button.type.name == "com.oplus.systemui.notification.clearall.OplusClearAllButton")
         check(View::class.java.isAssignableFrom(button.type))
-        val width = controller.getDeclaredField("iconWidth")
+        val width = controller.declaredFields.firstOrNull { it.name == "iconWidth" } ?: controller.getDeclaredField("iconSize")
         check(width.type == Int::class.javaPrimitiveType)
-        check(controller.getDeclaredField("iconHeight").type == Int::class.javaPrimitiveType)
+        if (width.name != "iconSize") check(controller.getDeclaredField("iconHeight").type == Int::class.javaPrimitiveType)
         val layout = try {
             controller.getDeclaredMethod("updateLayoutParams", String::class.java, Boolean::class.javaPrimitiveType)
         } catch (_: NoSuchMethodException) {

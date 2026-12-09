@@ -97,6 +97,9 @@ internal object BatteryCycleCountHooker {
                 }.onFailure { HookLog.w(TAG, "Cycle row refresh failed", it) }
                 result
             })
+            HostPagePreferenceRefresh("battery:cycle-cards", informationFeatures.map { it.key }.toSet()) {
+                roots.keys.toList().filter { it.isAttachedToWindow }.forEach(::update)
+            }.install()
             HookLog.i(TAG, "Battery health cycle row hooks installed")
         }.onFailure {
             ModernHookRegistry.unhookPrefix(prefix)

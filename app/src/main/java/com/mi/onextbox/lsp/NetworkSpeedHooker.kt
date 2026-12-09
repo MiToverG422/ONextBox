@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
 import com.mi.onextbox.lsp.LspConfig.NetworkSpeedFeature as Feature
@@ -27,17 +28,36 @@ internal object NetworkSpeedHooker {
     private val main = Handler(Looper.getMainLooper())
     private val appearanceKeys = Feature.entries.filter { it != Feature.CustomRefreshInterval }.mapTo(hashSetOf()) { it.key }
 
-    fun hook(loader: ClassLoader) {
+    fun hook(loader: ClassLoader, oxygen15: Boolean = false) {
         SystemUiHookActivation.installReversible(
             "network-speed:refresh-interval", setOf(Feature.CustomRefreshInterval.key),
             { LspConfig.isNetworkSpeedFeatureEnabledXposed(Feature.CustomRefreshInterval) },
             legacyTarget = { it.declaringClass.name == CONTROLLER && it.name == "postUpdateNetworkSpeedDelay" &&
                 it.parameterTypes.contentEquals(arrayOf(java.lang.Long.TYPE)) },
-        ) { installRefreshInterval(loader) }
+        ) { if (oxygen15) installOxygen15RefreshInterval(loader) else installRefreshInterval(loader) }
         SystemUiHookActivation.installReversible(APPEARANCE, appearanceKeys, {
             val settings = NetworkSpeedSettings.snapshot()
             settings.customAppearance || settings.hideLowSpeed
         }) { installAppearance(loader) }
+    }
+
+    private fun installOxygen15RefreshInterval(loader: ClassLoader) {
+        val type = Reflect.findClass(CONTROLLER, loader)
+        val update = type.getDeclaredMethod("access\$updateNetworkSpeed", type)
+        val handlerField = type.getDeclaredField("bgHandler").apply { isAccessible = true }
+        require(Handler::class.java.isAssignableFrom(handlerField.type))
+        ModernHookRegistry.installFastMigrating("network-speed:refresh-o15", update, 0) { chain ->
+            val result = chain.proceed()
+            val handler = handlerField.get(chain.getArg(0)) as Handler
+            val settings = NetworkSpeedSettings.snapshot()
+            // This callback runs on bgHandler. Only replace the next periodic sample
+            // when the native sampler scheduled one (disconnected screens stay idle).
+            if (settings.customRefresh && handler.hasMessages(100001)) {
+                handler.removeMessages(100001)
+                handler.sendEmptyMessageDelayed(100001, settings.intervalMs.toLong())
+            }
+            result
+        }
     }
 
     private fun installRefreshInterval(loader: ClassLoader) {
@@ -70,8 +90,22 @@ internal object NetworkSpeedHooker {
             val methods = mutableListOf(
                 Reflect.findDeclaredMethodExact(type, "applyNetworkState", stateType),
                 Reflect.findDeclaredMethodExact(type, "onFinishInflate"),
-                Reflect.findDeclaredMethodExact(type, "onAttachedToWindow"),
+
             )
+            val detachMethod = type.declaredMethods.firstOrNull { it.name == "onDetachedFromWindow" && it.parameterCount == 0 }
+            val attachListener = object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view: View) = Unit
+                override fun onViewDetachedFromWindow(view: View) {
+                    restore(view)
+                    visibility?.restore(view as FrameLayout)
+                    hosts.remove(view)
+                    view.removeOnAttachStateChangeListener(this)
+                }
+            }
+            fun track(host: FrameLayout) {
+                if (hosts.put(host, Unit) == null && detachMethod == null) host.addOnAttachStateChangeListener(attachListener)
+            }
+            type.declaredMethods.firstOrNull { it.name == "onAttachedToWindow" && it.parameterCount == 0 }?.let(methods::add)
             listOf("onConfigurationChanged", "onConfigChanged").forEach { name ->
                 runCatching { Reflect.findDeclaredMethodExact(type, name, Configuration::class.java) }.getOrNull()?.let(methods::add)
             }
@@ -81,7 +115,7 @@ internal object NetworkSpeedHooker {
                 val networkUpdate = method.name == "applyNetworkState"
                 ModernHookRegistry.installFastMigrating("network-speed:${method.name}:${method.parameterCount}", method, 0) { chain ->
                     val host = chain.thisObject as? FrameLayout ?: return@installFastMigrating chain.proceed()
-                    if (host !in hosts) hosts[host] = Unit
+                    track(host)
                     restore(host)
                     val settings = NetworkSpeedSettings.snapshot()
                     val result = if (networkUpdate && visibility != null) {
@@ -93,8 +127,8 @@ internal object NetworkSpeedHooker {
                     result
                 }
             }
-            ModernHookRegistry.installCompatMigrating("network-speed:detach",
-                Reflect.findDeclaredMethodExact(type, "onDetachedFromWindow"), 0, object : ModernMethodHook() {
+            if (detachMethod != null) ModernHookRegistry.installCompatMigrating("network-speed:detach",
+                detachMethod, 0, object : ModernMethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         restore(param.thisObject)
                         visibility?.restore(param.thisObject as FrameLayout)
@@ -111,7 +145,7 @@ internal object NetworkSpeedHooker {
                     if (discover) {
                         discover = false
                         SystemUiWindowViews.find(loader, type::isInstance).filterIsInstance<FrameLayout>()
-                            .forEach { hosts[it] = Unit }
+                            .forEach(::track)
                     }
                     if (lastSettings != settings) {
                         lastSettings = settings
@@ -145,10 +179,11 @@ internal object NetworkSpeedHooker {
                     main.removeCallbacks(updateHosts)
                     appearances.keys.toList().forEach(::restore)
                     visibility?.restoreAll()
+                    if (detachMethod == null) hosts.keys.toList().forEach { it.removeOnAttachStateChangeListener(attachListener) }
                     hosts.clear()
                 },
                 restore = { state ->
-                    (state as? Array<*>)?.filterIsInstance<FrameLayout>()?.forEach { hosts[it] = Unit }
+                    (state as? Array<*>)?.filterIsInstance<FrameLayout>()?.forEach(::track)
                 },
                 resumeAfterRejection = ::observe,
             )

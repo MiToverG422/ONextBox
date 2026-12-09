@@ -11,6 +11,10 @@ class HideNotificationClearContractTest {
         assertTrue(source.contains("HookConfigSnapshot.boolean(KEY, false)"))
         assertTrue(source.contains("param.args[1] = false"))
         assertTrue(source.contains("param.args[2] = false"))
+        assertTrue(source.contains("HotReloadLifecycle.afterCommit(::refreshBound)"))
+        assertTrue(source.contains("target.invoke(owner, view, request.second, false)"))
+        assertTrue(source.contains("requests.remove(view)"))
+        assertTrue(source.contains("resumeAfterRejection = ::refreshBound"))
         assertFalse(source.contains("param.result ="))
         assertFalse(source.contains("setOnClickListener"))
     }

@@ -123,6 +123,11 @@ internal object SettingsAppInfoCardHooker {
                     result
                 })
             }
+            HostPagePreferenceRefresh("settings:app-info", setOf(LspConfig.KEY_SETTINGS_APP_INFO_CARD)) {
+                fragments.toMap().forEach { (fragment, hostLoader) ->
+                    if (call(fragment, "getView") != null) update(fragment, hostLoader, nativePreferenceRows)
+                }
+            }.install()
             HookLog.i(TAG, "Native app information card hooks installed")
         }.onFailure {
             ModernHookRegistry.unhookPrefix(prefix)

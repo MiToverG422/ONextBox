@@ -174,6 +174,7 @@ internal object EnabledFeatureCatalog {
         Entry(R.string.settings_account_size_title, FeaturePageMode.SettingsAppearance) { context ->
             com.mi.onextbox.lsp.SettingsAppearanceSettings.state(context).accountSize },
         Entry(R.string.settings_home_hide_account_title, FeaturePageMode.SettingsAppearance) { SettingsHomeCleanupSettings.enabled(it, SettingsHomeCleanupSettings.ACCOUNT) },
+        Entry(R.string.settings_oneplus_direct_account, FeaturePageMode.SettingsAppearance) { SettingsHomeCleanupSettings.enabled(it, SettingsHomeCleanupSettings.DIRECT_ACCOUNT) },
         Entry(R.string.settings_home_hide_guide_title, FeaturePageMode.SettingsAppearance) { SettingsHomeCleanupSettings.enabled(it, SettingsHomeCleanupSettings.GUIDE) },
         Entry(R.string.settings_show_process_manager_title, FeaturePageMode.SettingsRealme) { com.mi.onextbox.lsp.SettingsProcessManager.enabled(it) },
         Entry(R.string.settings_realme_app_volume, FeaturePageMode.SettingsRealme) { com.mi.onextbox.lsp.SettingsRealmeFeatures.enabled(it, com.mi.onextbox.lsp.SettingsRealmeFeature.AppVolume) },

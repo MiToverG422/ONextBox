@@ -3,6 +3,7 @@ package com.mi.onextbox.lsp
 import android.view.View
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
+import com.mi.onextbox.lsp.compat.ModernHotReloadSession
 import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.QsCornerReflect as Reflect
 
@@ -17,7 +18,7 @@ internal object SideVolumeAppearanceHooker {
         if (!reported) { reported = true; HookLog.w(TAG, "Volume width adapter unavailable", error) }
     }
 
-    fun hook(loader: ClassLoader) = SystemUiHookActivation.install(
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
         "$VIEWS:views", SideVolumeAppearanceSettings.keys, SideVolumeAppearanceSettings::enabledXposed,
     ) { late -> install(loader, late) }
 
@@ -35,7 +36,9 @@ internal object SideVolumeAppearanceHooker {
             true
         }
         seekType.declaredConstructors.forEach { constructor ->
-            ModernHookRegistry.installCompat("$TAG:observe:${constructor.toGenericString()}", constructor,
+            // Percentage and width both observed this constructor on older generations.
+            val slot = if (ModernHotReloadSession.current?.hasPreviousPositionalSlot(constructor, 1) == true) 1 else 0
+            ModernHookRegistry.installCompatMigrating("$TAG:observe:${constructor.toGenericString()}", constructor, slot,
                 object : ModernMethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         if (param.throwable == null) (param.thisObject as? View)?.let(observers::watch)
@@ -45,7 +48,7 @@ internal object SideVolumeAppearanceHooker {
         val dialog = Reflect.findClassIfExists("com.oplus.systemui.volume.OplusVolumeDialogImpl", loader)
         dialog?.declaredMethods?.filter { it.name in setOf("startThickAnim", "startKeyDownTransAnim") &&
             it.parameterCount == 1 }?.forEach { method ->
-            ModernHookRegistry.installFast("$TAG:keep-wide:${method.name}", method) { chain ->
+            ModernHookRegistry.installFastMigrating("$TAG:keep-wide:${method.name}", method, 0) { chain ->
                 if (SideVolumeAppearanceSettings.enabledXposed() && chain.getArg(0) == true) null else chain.proceed()
             }
             runCatching { ModernHookRuntime.requireModule().deoptimize(method) }.onFailure(::diagnose)

@@ -21,6 +21,15 @@ class ModuleHotReloadPolicyTest {
     }
 
     @Test
+    fun oxygen15HostsCanReloadInTheirMainAndAuxiliaryProcesses() {
+        for (host in com.mi.onextbox.lsp.compat.AdaptationRuntimePolicy.oxygen15Packages) {
+            assertTrue(host, canReload(host))
+            assertTrue(host, canReload("$host:ui", packages = setOf(host)))
+        }
+        assertTrue(canReload("system_server", systemServer = true, packages = setOf("system")))
+    }
+
+    @Test
     fun eligibilityHasNoUserToggleParameter() {
         val method = ModuleHotReloadPolicy::class.java.declaredMethods.single { it.name == "canReload" }
         assertEquals(4, method.parameterCount)

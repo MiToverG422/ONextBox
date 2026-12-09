@@ -475,6 +475,7 @@
     <string name="feature_mobile_network_title">Mobile network</string>
     <string name="feature_group_mobile_network_privacy">Privacy protection</string>
     <string name="feature_mobile_network_hide_phone_number_title">Hide phone numbers in one tap</string>
+    <string name="oxygen15_mobile_number_summary">Mask phone numbers on the Mobile network page and in SIM details</string>
     <string name="feature_mobile_network_hide_phone_number_summary">Mask phone numbers in Mobile network, SIM details, and Quick Settings to protect your privacy</string>
     <string name="feature_group_mobile_network_carrier">Carrier network</string>
     <string name="feature_mobile_network_force_carrier_options_title">Force-show all carrier network options</string>
@@ -731,6 +732,7 @@
     <string name="keyguard_aod_screenshot_title">AOD screenshots</string>
     <string name="keyguard_aod_screenshot_summary">Use power + volume down on the always-on display, requires a system restart</string>
     <string name="keyguard_screen_off_recording_title">Lock screen recording</string>
+    <string name="oxygen15_recording_summary">Keep an active screen recording running when the display turns off, subject to system capture permissions</string>
     <string name="keyguard_screen_off_recording_summary">Allow system recording while locked and keep recording with the screen off, requires a system restart</string>
     <string name="config_sync_failed">Settings could not be fully applied, check Root permission and available storage, then retry</string>
     <string name="config_import_partial_success">Configuration imported, but some system settings were not synchronized</string>
@@ -1941,11 +1943,13 @@
     <string name="multiapp_remove_restrictions">Remove app cloning restrictions</string>
     <string name="multiapp_remove_restrictions_summary">Allow more apps to be cloned and remove the total app limit</string>
     <string name="custom_folder_layout">Custom expanded folder layout</string>
-    <string name="custom_folder_layout_summary">Adjust the columns and rows inside opened folders without changing their previews; restart the launcher to apply changes</string>
+    <string name="custom_folder_layout_summary">Adjust the columns and rows inside opened folders without changing their previews</string>
+    <string name="custom_folder_layout_restart_summary">Adjust the columns and rows inside opened folders without changing their previews; restart the launcher to apply changes</string>
     <string name="custom_folder_columns">Columns</string>
     <string name="custom_folder_rows">Rows</string>
     <string name="custom_desktop_icon_size">Custom home screen icon size</string>
-    <string name="custom_desktop_icon_size_summary">Resize home screen app icons without changing the text size; restart the launcher to apply changes</string>
+    <string name="custom_desktop_icon_size_summary">Resize home screen app icons without changing the text size</string>
+    <string name="custom_desktop_icon_size_restart_summary">Resize home screen app icons without changing the text size; restart the launcher to apply changes</string>
     <string name="custom_icon_size">Icon size</string>
     <string name="custom_volume_steps">Custom volume steps</string>
     <string name="custom_volume_steps_summary">Adjust the maximum steps for each volume type; restart the phone to apply changes</string>
@@ -2474,6 +2478,7 @@
 
     <string name="launcher_folder_icon_size">Icon size inside folders</string>
     <string name="launcher_folder_return_home">Return to the home screen after leaving a folder app</string>
+    <string name="launcher_folder_follow_icon_corners">Match folder corners to home screen icons</string>
     <string name="launcher_hide_folder_background">Hide folder backgrounds</string>
     <string name="launcher_hide_folder_indicator">Hide folder page indicators</string>
     <string name="launcher_block_folder_indicator_touch">Disable indicator touches</string>
@@ -2639,4 +2644,6 @@
     <string name="np_state_on">On</string>
     <string name="np_state_off">Off</string>
     <string name="setting_feature_catalog_version">Select version</string>
+    <string name="settings_oneplus_direct_account">Prevent OnePlus Membership from opening the account entry</string>
+    <string name="settings_oneplus_direct_account_summary">Open the OnePlus account center directly from the Settings home page.</string>
 </resources>

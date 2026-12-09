@@ -1,12 +1,10 @@
 package com.mi.onextbox.lsp
 
 import android.content.Context
-import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.HookConfigSnapshot
-import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_READY_KEY
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernMethodHook
@@ -68,7 +66,6 @@ internal object SettingsRealmeFeatures {
         private val fragments = WeakHashMap<Any, Boolean>()
         private val rawBrightnessCheck = ThreadLocal<Boolean>()
         private val faceMode = SettingsRealmeFaceMode()
-        private var preferences: SharedPreferences? = null
         private var retired = false
         private val prefix = "ONextBox-Realme@${System.identityHashCode(loader)}:"
         private val classes = mapOf(
@@ -92,9 +89,8 @@ internal object SettingsRealmeFeatures {
                 if (!retired) fragments.keys.toList().forEach(::refreshFragment)
             })
         }
-        private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == MODERN_PREFERENCES_READY_KEY || SettingsRealmeFeature.entries.any { it.key == key }) schedule()
-        }
+        private val preferenceRefresh = HostPagePreferenceRefresh("settings:realme-entries",
+            supported.map { it.key }.toSet(), refresh::run)
         private fun schedule() {
             if (retired) return
             main.removeCallbacks(refresh)
@@ -209,8 +205,7 @@ internal object SettingsRealmeFeatures {
                 detach = {
                     retired = true
                     main.removeCallbacksAndMessages(null)
-                    preferences?.unregisterOnSharedPreferenceChangeListener(listener)
-                    preferences = null
+                    preferenceRefresh.detach()
                     fragments.keys.toList().forEach { fragment ->
                         runCatching { SettingsRealmeLabEntries.removeOwnedGroup(Reflect.callMethod(fragment, "getPreferenceScreen")) }
                     }
@@ -219,24 +214,18 @@ internal object SettingsRealmeFeatures {
                 restore = { state ->
                     retired = false
                     (state as? Array<*>)?.filterNotNull()?.forEach { fragments[it] = true }
-                    observe()
+                    preferenceRefresh.attach()
                     schedule()
                 },
-                resumeAfterRejection = { observe(); schedule() },
+                resumeAfterRejection = { preferenceRefresh.attach(); schedule() },
             )
             HotReloadLifecycle.afterCommit {
                 (HotReloadLifecycle.restoredState("settings:realme-entries") as? Array<*>)?.filterNotNull()?.forEach { fragments[it] = true }
-                observe()
+                preferenceRefresh.attach()
                 schedule()
             }
         }
 
-        private fun observe() {
-            if (preferences == null) ModernHookRuntime.remotePreferences("lsp_features")?.let {
-                it.registerOnSharedPreferenceChangeListener(listener)
-                preferences = it
-            }
-        }
         private fun refreshFragment(fragment: Any) {
             runCatching {
                 val targets = classes.entries.firstOrNull { type(it.key).isInstance(fragment) }?.value ?: return

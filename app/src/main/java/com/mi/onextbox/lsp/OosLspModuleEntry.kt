@@ -123,6 +123,17 @@ class OosLspModuleEntry : XposedModule() {
         SystemAdaptationDetector.initialize(PACKAGE_SYSTEM, loader)
         val profile = AdaptationHookGate.bind()
         if (!AdaptationHookGate.isActive(profile) || !AdaptationRuntimePolicy.allowsSystemServer(profile)) return
+        if (profile == SystemAdaptationVersion.OxygenOs15) {
+            SmallWindowHooker.hookOxygen15SystemServer(loader)
+            VolumeStepsHooker.hook(loader)
+            StatusBarScrollToTopHooker.hookSystemServer(loader)
+            ImmersiveNavigationHooker.hookOxygen15SystemServer()
+            DisplayDensityHooker.hook(loader)
+            SystemRootDetectionHooker.hookSystemServer(loader)
+            ScreenCaptureHooker.hookSystemServer(loader)
+            KeyguardCaptureHooker.hookOxygen15ScreenshotPolicy(loader)
+            return
+        }
         DisplayDensityHooker.hook(loader)
         if (profile == SystemAdaptationVersion.ColorOs16) {
             com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ColorOs16FrameworkHooks.hook") { ColorOs16FrameworkHooks.hook(loader) }
@@ -234,19 +245,49 @@ class OosLspModuleEntry : XposedModule() {
         preparePhoneRecovery(target)
         if (!AdaptationHookGate.isActive(profile)) return
         if (profile == SystemAdaptationVersion.OxygenOs15) {
-            if (packageName == "com.oplus.battery" && processName == "$packageName:ui") {
+            if (packageName == Oxygen15FluidMedia.PACKAGE && processName == packageName) {
+                runCatching { Oxygen15FluidMedia.hook(classLoader) }.onFailure { HookLog.w("Oxygen15FluidMedia", "Media card interface unavailable", it) }
+            } else if (packageName == PACKAGE_LAUNCHER && processName == packageName) {
+                Oxygen15Launcher.hook(classLoader, target.sourceDir)
+            } else if (packageName == "com.oplus.notificationmanager" && processName == packageName) {
+                LauncherNumberBadgeHooker.hookOxygen15NotificationManager(classLoader)
+            } else if (packageName == "com.oplus.battery" && processName == "$packageName:ui") {
                 BatteryCycleCountHooker.hook(classLoader)
             } else if (packageName == PACKAGE_SETTINGS && processName == PACKAGE_SETTINGS) {
                 SettingsHomeEntryHooker.hook(classLoader)
                 SettingsHomeCleanupHooker.hook(classLoader)
                 SettingsAccountCardSizeHooker.hook(classLoader)
                 DisplayEnhancementThermalHooker.hookSettings(classLoader)
+                Oxygen15AccountEntry.install(classLoader)
                 SettingsAppInfoCardHooker.hook(classLoader, nativePreferenceRows = true)
                 C15AboutOtaHooker.hook(classLoader)
                 SettingsProcessManager.hook(classLoader)
                 SettingsRealmeFeatures.hook(classLoader, oxygen15RealmeFeatures)
+            } else if (packageName == RegionalAppPackages.WEATHER_GLOBAL && hostProcess == packageName) {
+                WeatherHooker.hook(classLoader, oxygen15 = true)
+            } else if (packageName == "com.oplus.screenshot" && hostProcess == packageName) {
+                HideScreenshotFloatingHooker.hookOxygen15(classLoader)
+                AodScreenshotHooker.hookOxygen15(classLoader)
+            } else if (packageName == "com.oplus.screenrecorder" && hostProcess == packageName) {
+                KeyguardCaptureHooker.hookOxygen15Recorder(classLoader)
+            } else if (packageName == PACKAGE_SYSTEM_UI && processName == PACKAGE_SYSTEM_UI) {
+                SystemUiAodHooker.hookOxygen15(classLoader)
+                ColorOs16SystemUiFeatureHooks.hookOxygen15(classLoader)
+            } else if (packageName == SmartSidebarSettings.PACKAGE_NAME) {
+                SmartSidebarHooker.hook(classLoader, target.sourceDir)
+            } else if (packageName == SystemExtrasSettings.ENGINEER && hostProcess == packageName) {
+                EngineerModeHooker.hook(classLoader, target.sourceDir, oxygen15 = true)
+            } else if (packageName == RegionalAppPackages.PHONE_MANAGER_GLOBAL && hostProcess == packageName) {
+                PhoneManagerCountdownHooker.hook(classLoader, target.sourceDir, oxygen15 = true)
+            } else if (packageName == RegionalAppPackages.SECURE_PAY_GLOBAL && hostProcess == packageName) {
+                SecurePayHooker.hook(classLoader, target.sourceDir, oxygen15 = true)
+            } else if (packageName == PACKAGE_PHONE && hostProcess == PACKAGE_PHONE) {
+                MobileNetworkHooker.hook(classLoader, oxygen15 = true)
             } else if (packageName == SoftwareUpdateSettings.PACKAGE_NAME || packageName == SoftwareUpdateSettings.SYSTEM_FILES_PACKAGE_NAME) {
                 Oxygen15SoftwareUpdateHooker.hook(packageName, classLoader, target.sourceDir)
+            } else if (hostProcess == packageName && AdaptationRuntimePolicy.allowsPackage(profile, packageName)) {
+                // For example Settings :background and the battery main process. Their UI lives elsewhere.
+                ModernHotReloadSession.current?.acceptEmptyHookSet()
             }
             return
         }
@@ -528,9 +569,15 @@ class OosLspModuleEntry : XposedModule() {
             val mailbox = state[5] as? Array<Any?> ?: error("Missing lifecycle handover")
             reloadMailbox = mailbox
             HotReloadLifecycle.begin(resources)
+            // Select the predecessor ID scheme before any infrastructure or feature callback is staged.
+            val legacyLauncher = processName == PACKAGE_LAUNCHER && resources[Oxygen15Launcher.OWNERSHIP_STATE] != true &&
+                targets.firstOrNull { it.packageName == PACKAGE_LAUNCHER }?.let {
+                    SystemAdaptationDetector.initialize(it.packageName, it.classLoader)
+                } == SystemAdaptationVersion.OxygenOs15
             session = ModernHotReloadSession.begin(
                 staging = true, previousTargets = param.oldHookHandles.map { it.executable },
-                migratePositionalIds = processName == PACKAGE_SYSTEM_UI && resources[SystemUiHookActivation.OWNERSHIP_STATE] != true,
+                migratePositionalIds = legacyLauncher ||
+                    (processName == PACKAGE_SYSTEM_UI && resources[SystemUiHookActivation.OWNERSHIP_STATE] != true),
                 previousKeys = param.oldHookHandles.mapNotNull { handle ->
                     handle.id?.let { HotReloadHookKey(handle.executable, it) }
                 },

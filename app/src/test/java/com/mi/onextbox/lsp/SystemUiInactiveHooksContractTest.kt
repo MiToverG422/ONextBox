@@ -1,11 +1,21 @@
 package com.mi.onextbox.lsp
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
 class SystemUiInactiveHooksContractTest {
     private fun source(name: String) = File("src/main/java/com/mi/onextbox/lsp/$name.kt").readText()
+
+    @Test fun oxygen15ViewsRearmAfterRejectedGenerationReplacement() {
+        for (adapter in listOf("Oxygen15TileCorners", "Oxygen15HandleDimensions", "Oxygen15FluidMedia")) {
+            assertTrue(adapter, source(adapter).contains("HostPagePreferenceRefresh("))
+        }
+        val clock = source("PermanentClockSecondsHooker")
+            .substringAfter("fun hookOxygen15(").substringBefore("fun hookSystemUi(")
+        assertEquals(2, "resumeAfterRejection = ".toRegex().findAll(clock).count())
+    }
 
     @Test fun disabledRenderingGroupsWaitForPreferencesBeforeInstallingHooks() {
         val activation = source("SystemUiHookActivation")
@@ -42,6 +52,8 @@ class SystemUiInactiveHooksContractTest {
     @Test fun remainingNotificationAndKeyguardHooksAreInstalledOnlyWhenNeeded() {
         val groups = mapOf(
             "FluidCloudMaterialHooker" to "LspConfig.KEY_FLUID_CLOUD_MATERIAL",
+            "RotationSuggestionHooker" to "RotationSuggestionSettings::enabledXposed",
+            "SideVolumeAppearanceHooker" to "SideVolumeAppearanceSettings::enabledXposed",
             "HideNotificationClearHooker" to "HideNotificationClearSettings::enabledXposed",
             "NotificationClearButtonHooker" to "LspConfig.isRoundNotificationClearButtonEnabledXposed()",
             "PowerIndicatorHooker" to "PowerIndicatorSettings.ENABLED",
@@ -53,7 +65,8 @@ class SystemUiInactiveHooksContractTest {
         )
         groups.forEach { (hook, preference) ->
             val api = if (hook in setOf("PasswordEmergencyHooker", "PinShuffleInputHooker", "PinSwipeInputHooker",
-                    "RetainLockscreenNotificationsHooker", "PowerIndicatorHooker"))
+                    "RetainLockscreenNotificationsHooker", "PowerIndicatorHooker", "RotationSuggestionHooker",
+                    "SideVolumeAppearanceHooker", "HideNotificationClearHooker", "NotificationClearButtonHooker"))
                 "installReversible" else "install"
             val entry = source(hook).substringAfter("SystemUiHookActivation.$api(", "").substringBefore("\n    private fun")
             assertTrue(hook, entry.contains(preference))
@@ -94,7 +107,7 @@ class SystemUiInactiveHooksContractTest {
         assertTrue(observer.contains("if (!listening && configurationToken(view) != null)"))
         assertTrue(Regex("""fun markDirty\(\) \{\s+if \(!listening\) return""").containsMatchIn(observer))
         assertTrue(observer.contains("if (!enabled) dispose()"))
-        assertTrue(observer.contains("key in settingsKeys"))
+        assertTrue(observer.contains("settingsKeys + setOf(SafeModePolicy.MANUAL, SafeModePolicy.AUTOMATIC)"))
         assertTrue(observer.contains("resumeAfterRejection = ::activate"))
         assertTrue(observer.contains("listening && configurationToken(view) == null"))
         assertTrue(observer.contains("if (active && !HotReloadLifecycle.isStaging) guard.attach()"))

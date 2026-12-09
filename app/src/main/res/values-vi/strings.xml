@@ -418,6 +418,7 @@
     <string name="feature_mobile_network_title">Mạng di động</string>
     <string name="feature_group_mobile_network_privacy">Bảo vệ quyền riêng tư</string>
     <string name="feature_mobile_network_hide_phone_number_title">Ẩn số điện thoại chỉ bằng một lần nhấn</string>
+    <string name="oxygen15_mobile_number_summary">Ẩn số điện thoại trên trang mạng di động và trong thông tin SIM</string>
     <string name="feature_mobile_network_hide_phone_number_summary">Che giấu số điện thoại trong Mạng di động, chi tiết SIM và Cài đặt nhanh để bảo vệ quyền riêng tư của bạn</string>
     <string name="feature_group_mobile_network_carrier">Mạng lưới nhà cung cấp</string>
     <string name="feature_mobile_network_force_carrier_options_title">Buộc hiển thị tất cả các tùy chọn mạng của nhà cung cấp dịch vụ</string>
@@ -658,6 +659,7 @@
     <string name="keyguard_aod_screenshot_title">Chụp màn hình AOD</string>
     <string name="keyguard_aod_screenshot_summary">Nhấn nguồn và giảm âm lượng trên màn hình luôn bật để chụp, cần khởi động lại hệ thống</string>
     <string name="keyguard_screen_off_recording_title">Quay màn hình khóa</string>
+    <string name="oxygen15_recording_summary">Tiếp tục phiên ghi đang chạy khi màn hình tắt, theo quyền ghi màn hình của hệ thống</string>
     <string name="keyguard_screen_off_recording_summary">Cho phép trình quay hệ thống hoạt động khi khóa, không tạm dừng hoặc kết thúc khi tắt màn hình, cần khởi động lại hệ thống</string>
     <string name="config_sync_failed">Chưa thể áp dụng đầy đủ cài đặt, hãy kiểm tra quyền Root và dung lượng trống rồi thử lại</string>
     <string name="config_import_partial_success">Đã nhập cấu hình nhưng một số cài đặt hệ thống chưa được đồng bộ</string>
@@ -1797,11 +1799,13 @@
     <string name="multiapp_remove_restrictions">Gỡ giới hạn nhân bản ứng dụng</string>
     <string name="multiapp_remove_restrictions_summary">Cho phép nhân bản thêm ứng dụng và gỡ giới hạn danh sách cùng tổng số ứng dụng</string>
     <string name="custom_folder_layout">Tùy chỉnh bố cục thư mục mở</string>
-    <string name="custom_folder_layout_summary">Điều chỉnh số cột và hàng trong thư mục mở mà không đổi hình xem trước; khởi động lại trình khởi chạy để áp dụng</string>
+    <string name="custom_folder_layout_summary">Điều chỉnh số cột và hàng trong thư mục mở mà không đổi hình xem trước</string>
+    <string name="custom_folder_layout_restart_summary">Điều chỉnh số cột và hàng trong thư mục mở mà không đổi hình xem trước; khởi động lại trình khởi chạy để áp dụng</string>
     <string name="custom_folder_columns">Số cột</string>
     <string name="custom_folder_rows">Số hàng</string>
     <string name="custom_desktop_icon_size">Tùy chỉnh kích thước biểu tượng màn hình chính</string>
-    <string name="custom_desktop_icon_size_summary">Đổi kích thước biểu tượng ứng dụng trên màn hình chính mà không đổi cỡ chữ; khởi động lại trình khởi chạy để áp dụng</string>
+    <string name="custom_desktop_icon_size_summary">Đổi kích thước biểu tượng ứng dụng trên màn hình chính mà không đổi cỡ chữ</string>
+    <string name="custom_desktop_icon_size_restart_summary">Đổi kích thước biểu tượng ứng dụng trên màn hình chính mà không đổi cỡ chữ; khởi động lại trình khởi chạy để áp dụng</string>
     <string name="custom_icon_size">Kích thước biểu tượng</string>
     <string name="custom_volume_steps">Tùy chỉnh số mức âm lượng</string>
     <string name="custom_volume_steps_summary">Điều chỉnh số mức tối đa cho từng loại âm lượng; khởi động lại điện thoại để áp dụng</string>
@@ -2395,6 +2399,7 @@
 
     <string name="launcher_folder_icon_size">Kích thước biểu tượng trong thư mục</string>
     <string name="launcher_folder_return_home">Trở về màn hình chính khi thoát ứng dụng trong thư mục</string>
+    <string name="launcher_folder_follow_icon_corners">Khớp góc thư mục với biểu tượng màn hình chính</string>
     <string name="launcher_hide_folder_background">Ẩn nền thư mục</string>
     <string name="launcher_hide_folder_indicator">Ẩn chỉ báo trang của thư mục</string>
     <string name="launcher_block_folder_indicator_touch">Tắt thao tác chạm vào chỉ báo</string>
@@ -2560,4 +2565,6 @@
     <string name="np_state_on">Bật</string>
     <string name="np_state_off">Tắt</string>
     <string name="setting_feature_catalog_version">Chọn phiên bản</string>
+    <string name="settings_oneplus_direct_account">Ngăn chuyển hướng đến OnePlus Membership</string>
+    <string name="settings_oneplus_direct_account_summary">Mở trực tiếp trung tâm tài khoản OnePlus khi nhấn vào thẻ tài khoản trong Cài đặt.</string>
 </resources>

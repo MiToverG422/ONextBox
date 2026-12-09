@@ -17,10 +17,23 @@ internal object SmartSidebarHooker {
         val stateKey = "$prefix:targets-v1"
         runCatching {
             val saved = DexTargetCache.restoredState(stateKey) as? Map<*, *>
-            val groups = saved?.takeIf { it.containsKey(SmartSidebarTargets.SCHEMA) }?.mapNotNull { (name, value) ->
+            val restored = saved?.takeIf { it.containsKey(SmartSidebarTargets.SCHEMA) }?.mapNotNull { (name, value) ->
                 (name as? String)?.let { it to ((value as? Array<*>)?.filterIsInstance<Method>()?.toTypedArray() ?: emptyArray()) }
-            }?.toMap() ?: HostDexMetadata.methods(loader, apkPath, "smart-sidebar", SmartSidebarTargets.SCHEMA) {
-                SmartSidebarTargets.resolve(it, loader)
+            }?.toMap().orEmpty()
+            val groups = if (restored["apps"].orEmpty().size >= 2 && restored["display"].orEmpty().size >= 2) {
+                restored
+            } else {
+                // A partially resolved previous generation may still own working hooks.
+                val resolved = runCatching {
+                    HostDexMetadata.methods(loader, apkPath, "smart-sidebar", SmartSidebarTargets.SCHEMA) {
+                        SmartSidebarTargets.resolve(it, loader)
+                    }
+                }.getOrElse { error ->
+                    if (restored.isEmpty()) throw error
+                    HookLog.w(TAG, "Could not retry missing sidebar interfaces", error)
+                    emptyMap()
+                }
+                restored + resolved.filterValues { it.isNotEmpty() } + (SmartSidebarTargets.SCHEMA to emptyArray<Method>())
             }
             fun install(name: String, count: Int, action: (Array<Method>) -> Unit) {
                 val methods = groups[name] ?: return
@@ -37,8 +50,9 @@ internal object SmartSidebarHooker {
                     HookLog.w(TAG, "Sidebar $name hooks unavailable; native behavior retained", it)
                 }
             }
-            install("apps", 3) { methods ->
-                val loaded = methods[2].declaringClass.getDeclaredField("hasLoadedAllApp").apply { isAccessible = true }
+            val hiddenMethod = groups["apps"]?.getOrNull(2)?.takeIf { it.name == "isHiddenFromLauncherIconList" }
+            install("apps", if (hiddenMethod == null) 2 else 3) { methods ->
+                val loaded = methods[1].declaringClass.getDeclaredField("hasLoadedAllApp").apply { isAccessible = true }
                 require(loaded.type == Boolean::class.javaPrimitiveType && Modifier.isStatic(loaded.modifiers))
                 val lastEnabled = AtomicReference<Boolean?>(null)
                 ModernHookRegistry.installFast("$prefix:apps:available", methods[0], XposedInterface.Hooker { chain ->
@@ -47,10 +61,10 @@ internal object SmartSidebarHooker {
                         runCatching { !(chain.getArg(0) as? LauncherActivityInfo)?.label.isNullOrBlank() }.getOrDefault(false)) true
                     else native
                 })
-                ModernHookRegistry.installFast("$prefix:apps:hidden", methods[1], XposedInterface.Hooker { chain ->
+                if (hiddenMethod != null) ModernHookRegistry.installFast("$prefix:apps:hidden", hiddenMethod, XposedInterface.Hooker { chain ->
                     if (SmartSidebarSettings.active(SmartSidebarSettings.ALLOW_APPS)) false else chain.proceed()
                 })
-                ModernHookRegistry.installFast("$prefix:apps:reload", methods[2], XposedInterface.Hooker { chain ->
+                ModernHookRegistry.installFast("$prefix:apps:reload", methods[1], XposedInterface.Hooker { chain ->
                     val enabled = SmartSidebarSettings.active(SmartSidebarSettings.ALLOW_APPS)
                     if (lastEnabled.getAndSet(enabled) != enabled) loaded.setBoolean(null, false)
                     chain.proceed()

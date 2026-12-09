@@ -418,6 +418,7 @@
     <string name="feature_mobile_network_title">行動網絡</string>
     <string name="feature_group_mobile_network_privacy">隱私保護</string>
     <string name="feature_mobile_network_hide_phone_number_title">一鍵隱藏携帯號碼</string>
+    <string name="oxygen15_mobile_number_summary">遮蓋行動網絡首頁及 SIM 卡詳細資料中之携帯號碼</string>
     <string name="feature_mobile_network_hide_phone_number_summary">遮蓋行動網絡、SIM 卡詳細資料及快速設定中之携帯號碼，防止隱私洩露</string>
     <string name="feature_group_mobile_network_carrier">電信業者網絡</string>
     <string name="feature_mobile_network_force_carrier_options_title">強制表示全部電信業者網絡選項</string>
@@ -658,6 +659,7 @@
     <string name="keyguard_aod_screenshot_title">AOD 截図</string>
     <string name="keyguard_aod_screenshot_summary">常時表示中可電源鍵与音量下鍵截図，系統再起動必要</string>
     <string name="keyguard_screen_off_recording_title">鎖屏録屏</string>
+    <string name="oxygen15_recording_summary">開始錄影後，螢幕關閉時继续錄影，遵循系統錄影權限</string>
     <string name="keyguard_screen_off_recording_summary">鎖屏時系統録屏使用許可，消灯時不暫停不停止，系統再起動必要</string>
     <string name="config_sync_failed">設定未完全適用、Root 権限與可用容量確認後再試行</string>
     <string name="config_import_partial_success">設定已読込，但部分系統設定未同期</string>
@@ -1797,11 +1799,13 @@
     <string name="multiapp_remove_restrictions">解除應用分身限制</string>
     <string name="multiapp_remove_restrictions_summary">開放更多可分身應用，解除應用列表和總數量限制</string>
     <string name="custom_folder_layout">自定義文件夾展開佈局</string>
-    <string name="custom_folder_layout_summary">調整展開後的文件夾行列，不改變文件夾預覽，重啓桌面後生效</string>
+    <string name="custom_folder_layout_summary">調整展開後的文件夾行列，不改變文件夾預覽</string>
+    <string name="custom_folder_layout_restart_summary">調整展開後的文件夾行列，不改變文件夾預覽，重啓桌面後生效</string>
     <string name="custom_folder_columns">列数</string>
     <string name="custom_folder_rows">行数</string>
     <string name="custom_desktop_icon_size">自定義桌面圖標大小</string>
-    <string name="custom_desktop_icon_size_summary">調整桌面應用圖標大小，不改變文字大小，重啓桌面後生效</string>
+    <string name="custom_desktop_icon_size_summary">調整桌面應用圖標大小，不改變文字大小</string>
+    <string name="custom_desktop_icon_size_restart_summary">調整桌面應用圖標大小，不改變文字大小，重啓桌面後生效</string>
     <string name="custom_icon_size">圖標大小</string>
     <string name="custom_volume_steps">音量階數調整</string>
     <string name="custom_volume_steps_summary">分別調整各類音量的最大階數，修改後重啓手機生效</string>
@@ -2395,6 +2399,7 @@
 
     <string name="launcher_folder_icon_size">文件夾内図標寸法</string>
     <string name="launcher_folder_return_home">文件夾内応用終了後帰還桌面</string>
+    <string name="launcher_folder_follow_icon_corners">フォルダーの角をホーム画面のアイコンに合わせる</string>
     <string name="launcher_hide_folder_background">文件夾背景非表示</string>
     <string name="launcher_hide_folder_indicator">文件夾分頁指示器非表示</string>
     <string name="launcher_block_folder_indicator_touch">インジケーターのタッチ操作を無効化</string>
@@ -2560,4 +2565,6 @@
     <string name="np_state_on">オン</string>
     <string name="np_state_off">オフ</string>
     <string name="setting_feature_catalog_version">選擇版本</string>
+    <string name="settings_oneplus_direct_account">阻止一加會員攔截帳號入口</string>
+    <string name="settings_oneplus_direct_account_summary">點選設定首頁的帳號卡片時，直接開啟一加帳號中心。</string>
 </resources>

@@ -3,6 +3,8 @@ package com.mi.onextbox.ui.screens
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
+import com.mi.onextbox.ui.common.rememberSystemAdaptationVersion
+import com.mi.onextbox.lsp.SystemAdaptationVersion
 import com.mi.onextbox.R
 import com.mi.onextbox.ui.settings.SettingsCardRow
 import com.mi.onextbox.ui.settings.SettingsDivider
@@ -16,6 +18,7 @@ private data class FeatureCategoryLink(
 
 @Composable
 internal fun DesktopCategoriesPage(onOpen: (FeaturePageMode) -> Unit) {
+    val oxygen15 = rememberSystemAdaptationVersion() == SystemAdaptationVersion.OxygenOs15
     FeatureCategoryLinks(
         entries = listOf(
             FeatureCategoryLink(FeaturePageMode.DesktopLayout, R.string.desktop_category_layout, R.string.desktop_layout_entry_summary),
@@ -23,7 +26,7 @@ internal fun DesktopCategoriesPage(onOpen: (FeaturePageMode) -> Unit) {
             FeatureCategoryLink(FeaturePageMode.DesktopRecent, R.string.feature_group_recent_tasks, R.string.desktop_recent_entry_summary),
             FeatureCategoryLink(FeaturePageMode.DesktopPages, R.string.desktop_category_pages, R.string.desktop_pages_entry_summary),
             FeatureCategoryLink(FeaturePageMode.DesktopIosMotion, R.string.launcher_ios_motion_title, R.string.launcher_ios_motion_summary),
-        ),
+        ).filter { !oxygen15 || it.page in oxygen15AppPages },
         onOpen = onOpen,
     )
 }

@@ -43,6 +43,7 @@ internal fun CaptureFeaturesPage(feature: KeyguardFeature) {
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
     val screenshot = feature == KeyguardFeature.AodScreenshot
+    val oxygen15Recorder = !screenshot && com.mi.onextbox.ui.common.rememberSystemAdaptationVersion() == com.mi.onextbox.lsp.SystemAdaptationVersion.OxygenOs15
     if (screenshot) {
         SettingsSection(title = stringResource(R.string.capture_group_screenshot_options))
     }
@@ -53,7 +54,11 @@ internal fun CaptureFeaturesPage(feature: KeyguardFeature) {
         row(feature) { above, below ->
             SettingsToggleRow(
                 title = stringResource(if (screenshot) R.string.keyguard_aod_screenshot_title else R.string.keyguard_screen_off_recording_title),
-                summary = stringResource(if (screenshot) R.string.keyguard_aod_screenshot_summary else R.string.keyguard_screen_off_recording_summary),
+                summary = stringResource(when {
+                    screenshot -> R.string.keyguard_aod_screenshot_summary
+                    oxygen15Recorder -> R.string.oxygen15_recording_summary
+                    else -> R.string.keyguard_screen_off_recording_summary
+                }),
                 checked = enabled,
                 onCheckedChange = { checked ->
                     enabled = checked

@@ -22,12 +22,55 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun ColorOs16FeatureCategories(mode: FeaturePageMode, onOpen: (FeaturePageMode) -> Unit) {
+    val oxygen15 = com.mi.onextbox.ui.common.rememberSystemAdaptationVersion() == com.mi.onextbox.lsp.SystemAdaptationVersion.OxygenOs15
     FeatureAnimatedGroup {
-        ColorOs16FeaturePolicy.categories[mode].orEmpty().forEach { page ->
+        (if (oxygen15) ColorOs16FeaturePolicy.candidateCategories[mode].orEmpty().filter { it in oxygen15SystemUiPages }
+            else ColorOs16FeaturePolicy.categories[mode].orEmpty()).forEach { page ->
             row(page) { above, below ->
                 SettingsCardRow(title = featurePageTitle(page), summary = "", showArrow = true,
                     onClick = { onOpen(page) }, hasDividerAbove = above, hasDividerBelow = below)
             }
+        }
+    }
+}
+
+@Composable
+internal fun Oxygen15SystemUiFeatures(mode: FeaturePageMode, onOpen: (FeaturePageMode) -> Unit) {
+    when (mode) {
+        FeaturePageMode.SystemUiBackGesture, FeaturePageMode.SystemUiBackGestureArea -> BackGestureFeaturesPage(areaPage = mode == FeaturePageMode.SystemUiBackGestureArea,
+            onOpenArea = { onOpen(FeaturePageMode.SystemUiBackGestureArea) }, showStyles = false)
+        FeaturePageMode.SystemUiVolume -> {
+            SideVolumePercentageSettingsGroup { onOpen(FeaturePageMode.SystemUiSideVolumePercentageSettings) }
+            com.mi.onextbox.ui.settings.SettingsGroup { VolumeSafetyWarningSettingsRow() }
+            com.mi.onextbox.ui.settings.SettingsGroup {
+                SystemCustomizationRows(com.mi.onextbox.lsp.SystemCustomizationSettings.Feature.VolumeSteps)
+            }
+        }
+        FeaturePageMode.SystemUiNotificationCenter -> {
+            com.mi.onextbox.ui.settings.SettingsGroup {
+                SettingsCardRow(title = stringResource(R.string.notification_removal_title),
+                    summary = stringResource(R.string.notification_removal_entry_summary), showArrow = true,
+                    onClick = { onOpen(FeaturePageMode.NotificationRemoval) })
+            }
+            SystemUiAppearanceGroup(statusBar = false)
+            com.mi.onextbox.ui.settings.SettingsGroup {
+                SystemCustomizationRows(com.mi.onextbox.lsp.SystemCustomizationSettings.Feature.NotificationClearSize, hasDividerBelow = true)
+                NotificationClearButtonSettingsRow()
+                HideNotificationClearSettingsRow(hasDividerAbove = true, hasDividerBelow = true)
+                RetainLockscreenNotificationsSettingsRow(hasDividerAbove = true, hasDividerBelow = false)
+            }
+        }
+        FeaturePageMode.SystemUiStatusBarLayout -> StatusBarLayoutSettingsGroup { onOpen(FeaturePageMode.SystemUiIconOrder) }
+        FeaturePageMode.SystemUiIconOrder -> StatusBarIconOrderPage()
+        FeaturePageMode.SystemUiCornerSettings -> QsTileCornerSettingsPage()
+        FeaturePageMode.SystemUiPercentageSettings -> QsSliderPercentageSettingsPage()
+        FeaturePageMode.SystemUiNavigationBar -> NavigationBarFeaturesPage()
+        FeaturePageMode.SystemUi, FeaturePageMode.SystemUiStatusBar -> ColorOs16FeatureCategories(mode, onOpen)
+        FeaturePageMode.SystemUiSideVolumePercentageSettings -> QsSliderPercentageSettingsPage(sideVolume = true)
+        else -> {
+            val supported = oxygen15SystemUiEntries.filter { mode in it.pages }.flatMap { it.titles }.toSet()
+            val handled = ColorOs16AdvancedFeatureGroups(mode, onOpen, supported)
+            ColorOs16CatalogRows(mode, handled, com.mi.onextbox.lsp.SystemAdaptationVersion.OxygenOs15)
         }
     }
 }
@@ -76,13 +119,13 @@ internal fun colorOs16CatalogEntries(page: FeaturePageMode, advancedTitles: Set<
         .filter { it.page == page && it.title !in advancedTitles }
 
 @Composable
-private fun ColorOs16CatalogRows(mode: FeaturePageMode, advancedTitles: Set<Int>) {
+private fun ColorOs16CatalogRows(mode: FeaturePageMode, advancedTitles: Set<Int>, version: com.mi.onextbox.lsp.SystemAdaptationVersion = com.mi.onextbox.lsp.SystemAdaptationVersion.ColorOs16) {
     val app = LocalContext.current.applicationContext
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val actions = remember { EnabledFeatureActions() }
-    val entries = remember(mode, advancedTitles) {
-        colorOs16CatalogEntries(mode, advancedTitles).filter { actions.supports(it.title) }
+    val entries = remember(mode, advancedTitles, version) {
+        enabledFeatureEntries(version).filter { it.page == mode && it.title !in advancedTitles && actions.supports(it.title) }
     }
     var revision by remember { mutableIntStateOf(0) }
     var configured by remember { mutableStateOf<Set<Int>>(emptySet()) }

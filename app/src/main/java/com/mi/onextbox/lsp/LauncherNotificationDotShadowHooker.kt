@@ -22,6 +22,7 @@ import kotlin.math.min
 // Two render paths exist: the regular icon dot (OplusDotRenderer.draw) and the big-folder preview
 // dot (BigFolderNumBadgeRender.draw). Each computes its dot center differently, so both are hooked.
 internal object LauncherNotificationDotShadowHooker {
+    private val oxygen15 get() = SystemAdaptationDetector.current() == SystemAdaptationVersion.OxygenOs15
     private const val TAG = "ONextBox-LauncherDotShadow"
     private const val OPLUS_DOT_RENDERER = "com.android.launcher3.icons.OplusDotRenderer"
     private const val BIG_FOLDER_NUM_BADGE = "com.android.launcher3.folder.big.BigFolderNumBadgeRender"
@@ -51,7 +52,7 @@ internal object LauncherNotificationDotShadowHooker {
 
     private fun installDotShadow(loader: ClassLoader) {
         val renderer = ModernReflect.findClass(OPLUS_DOT_RENDERER, loader)
-        val draw = renderer.declaredMethods.single { it.name == "draw" && it.parameterTypes.size == 3 }
+        val draw = renderer.declaredMethods.single { it.name == "draw" && it.parameterCount == (if (oxygen15) 2 else 3) }
         val nativePosition = ModernReflect.findClassIfExists("com.android.common.util.IconUtils", loader)
             ?.declaredMethods?.singleOrNull { it.name == "getPositionForDot" && it.parameterTypes.contentEquals(
                 arrayOf(Rect::class.java, Rect::class.java, Int::class.javaPrimitiveType,
@@ -64,7 +65,7 @@ internal object LauncherNotificationDotShadowHooker {
                 if (!enabled()) return
                 val canvas = param.args[0] as? Canvas ?: return
                 val drawParams = param.args[1] ?: return
-                val centeredScale = param.args[2] as? Boolean ?: false
+                val centeredScale = param.args.getOrNull(2) as? Boolean ?: false
                 drawDotShadow(canvas, param.thisObject ?: return, drawParams, centeredScale, nativePosition, fallen)
             }
         })
@@ -72,14 +73,18 @@ internal object LauncherNotificationDotShadowHooker {
 
     private fun installBigFolderShadow(loader: ClassLoader) {
         val render = ModernReflect.findClass(BIG_FOLDER_NUM_BADGE, loader)
-        val draw = render.declaredMethods.single { it.name == "draw" && it.parameterTypes.size == 4 }
+        val draw = render.declaredMethods.single { it.name == "draw" && it.parameterCount == (if (oxygen15) 3 else 4) }
         runCatching { ModernHookRuntime.requireModule().deoptimize(draw) }
         ModernHookRegistry.installCompat("$TAG:big-folder-dot-shadow", draw, object : ModernMethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 if (!enabled()) return
                 val canvas = param.args[0] as? Canvas ?: return
                 val drawParams = param.args[1] ?: return
-                val rectF = param.args[2] as? RectF
+                val rectF = when (val bounds = param.args[2]) {
+                    is Rect -> RectF(bounds)
+                    is RectF -> bounds
+                    else -> null
+                }
                 drawBigFolderShadow(canvas, param.thisObject ?: return, drawParams, rectF)
             }
         })
@@ -94,7 +99,7 @@ internal object LauncherNotificationDotShadowHooker {
         val offset = (ModernReflect.getObjectField(renderer, "mNumBadgeBGOffsetByDesign") as? Number)?.toInt() ?: 0
         if (nativePosition != null) {
             val position = nativePosition.invoke(null, bounds, canvas.clipBounds, dotSize / 2, offset, !leftAlign) as? Rect ?: return
-            val host = ModernReflect.getObjectField(renderer, "drawDotView")
+            val host = if (fallen == null) null else ModernReflect.getObjectField(renderer, "drawDotView")
             fun shift(horizontal: Boolean): Float {
                 if (fallen == null) return 0f
                 val value = if (fallen.parameterTypes[0] == Boolean::class.javaPrimitiveType)

@@ -15,6 +15,12 @@ class LargeNetworkRowsTest {
                 largeNetworkRows(true, true, font))
         }
     }
+    @Test fun nativeDrawableLabelsOfferOnlyImageOptions() {
+        assertEquals(listOf(LargeNetworkRow.Main, LargeNetworkRow.Position, LargeNetworkRow.Artwork),
+            largeNetworkRows(true, false, true, drawableLabels = true))
+        assertEquals(listOf(LargeNetworkRow.Main, LargeNetworkRow.Position, LargeNetworkRow.Artwork, LargeNetworkRow.Lte),
+            largeNetworkRows(true, true, true, drawableLabels = true))
+    }
     @Test fun fontBranchHasExactlyOneLastRow() {
         val base = listOf(LargeNetworkRow.Main, LargeNetworkRow.Position, LargeNetworkRow.Artwork, LargeNetworkRow.Font)
         assertEquals(base, largeNetworkRows(true, false, false))

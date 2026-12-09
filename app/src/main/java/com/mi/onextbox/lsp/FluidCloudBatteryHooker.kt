@@ -1,5 +1,6 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernReflect
 import io.github.libxposed.api.XposedInterface
@@ -9,8 +10,39 @@ internal object FluidCloudBatteryHooker {
     private const val TAG = "ONextBox-FluidBattery"
     private const val BATTERY_PACKAGE = "com.oplus.systemui.statusbar.pipeline.battery"
 
+    fun hookOxygen15(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible("fluid-battery:o15", setOf("systemui_fluid_cloud_battery"),
+            LspConfig::isFluidCloudBatteryEnabledXposed) { late ->
+            install(loader)
+            bindOxygen15BatteryViews(loader, late)
+        }
+    }
+
+    private fun bindOxygen15BatteryViews(loader: ClassLoader, late: Boolean) {
+        runCatching {
+            val meter = loader.loadClass("$BATTERY_PACKAGE.ui.view.StatBatteryMeterView")
+            val hiddenAreas = meter.getDeclaredField("hiddenAreas").apply { isAccessible = true }
+            val onHiddenChanged = meter.getDeclaredMethod("onHiddenChanged", ArrayList::class.java)
+            fun refresh() {
+                SystemUiWindowViews.find(loader, meter::isInstance).forEach { view ->
+                    runCatching {
+                        val areas = hiddenAreas.get(view) as? List<*> ?: return@forEach
+                        // The host clears its list before adding the supplied rectangles.
+                        onHiddenChanged.invoke(view, ArrayList(areas))
+                    }.onFailure { HookLog.w(TAG, "Battery view refresh unavailable", it) }
+                }
+            }
+            HotReloadLifecycle.register("$TAG:o15:views", detach = ::refresh, resumeAfterRejection = ::refresh)
+            if (late || HotReloadLifecycle.isStaging) HotReloadLifecycle.afterCommit(::refresh)
+        }.onFailure { HookLog.w(TAG, "Battery views will refresh on the next status bar change", it) }
+    }
+
     fun hook(classLoader: ClassLoader) {
         if (!LspConfig.isFluidCloudBatteryEnabledXposed()) return
+        install(classLoader)
+    }
+
+    private fun install(classLoader: ClassLoader) {
         val key = "$TAG@${System.identityHashCode(classLoader)}:"
         runCatching {
             val modelClass = ModernReflect.findClass("$BATTERY_PACKAGE.data.model.BatteryStyleModel", classLoader)

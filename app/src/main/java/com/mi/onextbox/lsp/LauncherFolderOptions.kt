@@ -14,14 +14,14 @@ import java.util.WeakHashMap
 internal object LauncherFolderOptions {
     private const val TAG = "LauncherFolderOptions"
 
-    fun hook(loader: ClassLoader) {
-        runCatching { hookReturn(loader) }.onFailure { HookLog.w(TAG, "Folder return unavailable", it) }
-        runCatching { hookExpandedIndicator(loader) }
+    fun hook(loader: ClassLoader, enabledOnly: Boolean = false) {
+        if (!enabledOnly || enabled(LauncherFeature.FolderReturnHome)) runCatching { hookReturn(loader) }.onFailure { HookLog.w(TAG, "Folder return unavailable", it) }
+        if (!enabledOnly || enabled(LauncherFeature.HideFolderIndicator)) runCatching { hookExpandedIndicator(loader) }
             .onFailure { HookLog.w(TAG, "Expanded folder indicator unavailable", it) }
-        runCatching { hookAppearance(loader) }.onFailure { HookLog.w(TAG, "Folder appearance unavailable", it) }
+        if (!enabledOnly || enabled(LauncherFeature.HideFolderIndicator) || enabled(LauncherFeature.HideFolderBackground)) runCatching { hookAppearance(loader) }.onFailure { HookLog.w(TAG, "Folder appearance unavailable", it) }
     }
 
-    private fun hookReturn(loader: ClassLoader) {
+    internal fun hookReturn(loader: ClassLoader) {
         val launcher = loader.loadClass("com.android.launcher.Launcher")
         val folder = loader.loadClass("com.android.launcher3.folder.Folder")
         val item = loader.loadClass("com.android.launcher3.model.data.ItemInfo")
@@ -55,7 +55,7 @@ internal object LauncherFolderOptions {
         }
     }
 
-    private fun hookExpandedIndicator(loader: ClassLoader) {
+    internal fun hookExpandedIndicator(loader: ClassLoader) {
         val folder = loader.loadClass("com.android.launcher3.folder.OplusFolder")
         val indicator = folder.getDeclaredField("mIndicator").apply { isAccessible = true }
         val isFolderIndicator = { view: View ->
@@ -69,10 +69,11 @@ internal object LauncherFolderOptions {
             // Its renderer is also used by the workspace, so check the actual owning folder.
             if (isFolderIndicator(view)) null else chain.proceed()
         }
-        hookIndicatorTouch(indicator.type, "dispatchTouchEvent", isFolderIndicator)
+        val touch = if (SystemAdaptationDetector.current() == SystemAdaptationVersion.OxygenOs15) "onTouchEvent" else "dispatchTouchEvent"
+        hookIndicatorTouch(indicator.type, touch, isFolderIndicator)
     }
 
-    private fun hookAppearance(loader: ClassLoader) {
+    internal fun hookAppearance(loader: ClassLoader) {
         val preview = loader.loadClass("com.android.launcher3.folder.OplusPreviewBackground")
         val background = preview.getDeclaredField("mBgView").apply { isAccessible = true }
         val marker = loader.loadClass("com.android.launcher3.folder.FlexibleFolderIcon")

@@ -27,6 +27,7 @@ import com.mi.onextbox.lsp.compat.ModernMethodHook as Hook
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernReflect
 import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_READY_KEY
+import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_REVISION_KEY
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -49,9 +50,24 @@ internal object NetworkIdentityHooker {
     private val configurationDirty = AtomicBoolean(true)
     private var configured = inactive
     private val update = Runnable { HotReloadLifecycle.withInfrastructureHook({}, { refreshSafely() }) }
+    private val changes = SystemUiActivationChanges<Unit>(
+        setOf(MODERN_PREFERENCES_READY_KEY, SafeModePolicy.MANUAL, SafeModePolicy.AUTOMATIC),
+        MODERN_PREFERENCES_REVISION_KEY,
+    ).apply { add(Unit, NetworkIdentitySettings.keys, refresh = false) }
+    private val publication = Runnable {
+        HotReloadLifecycle.withInfrastructureHook({}) {
+            if (!registered) return@withInfrastructureHook
+            val source = preferences ?: return@withInfrastructureHook
+            val changed = runCatching { synchronized(changes) { changes.drain(source.all).isNotEmpty() } }
+                .getOrDefault(true)
+            if (changed) schedule(configurationChanged = true)
+        }
+    }
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key in NetworkIdentitySettings.keys || key == MODERN_PREFERENCES_READY_KEY ||
-            key == SafeModePolicy.MANUAL || key == SafeModePolicy.AUTOMATIC) schedule(configurationChanged = true)
+        if (synchronized(changes) { changes.changed(key) }) {
+            main.removeCallbacks(publication)
+            main.post(publication)
+        }
     }
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -267,6 +283,7 @@ internal object NetworkIdentityHooker {
     }
     private fun unregister() {
         main.removeCallbacks(update)
+        main.removeCallbacks(publication)
         if (!registered) return
         preferences?.unregisterOnSharedPreferenceChangeListener(listener)
         updateReceiver(false)
@@ -281,7 +298,9 @@ internal object NetworkIdentityHooker {
         // Resolve packages outside the property lock. A package or Telecom service lookup
         // can itself call back into telephony.
         val configuration = if (configurationDirty.getAndSet(false)) runCatching {
-            val values = preferences?.all.orEmpty()
+            val values = synchronized(changes) {
+                preferences?.all.orEmpty().also { changes.drain(it) }
+            }
             val profiles = NetworkIdentitySettings.activeProfiles(values, identityHooksActive())
             if (profiles.isEmpty()) inactive else NetworkIdentityRules.Publication(profiles,
                 if (values[NetworkIdentitySettings.PRESERVE_CALL_REGION] == true) attributionAppIds(checkNotNull(application)) else null)

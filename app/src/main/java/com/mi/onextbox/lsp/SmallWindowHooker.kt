@@ -52,6 +52,22 @@ internal object SmallWindowHooker {
     }
 
     fun hookSystemUi(loader: ClassLoader) = install(loader, Variant.Zoom)
+    fun hookOxygen15SystemUi(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible("small-window:o15-zoom-inset", setOf(Feature.SafeEdgeInset.key),
+            { enabled(Feature.SafeEdgeInset) }) {
+            installSafeInset(Reflect.findClass(Variant.Zoom.controllerClass, loader), Variant.Zoom)
+        }
+    }
+
+    fun hookOxygen15SystemServer(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible("small-window:o15-server-inset", setOf(Feature.SafeEdgeInset.key),
+            { enabled(Feature.SafeEdgeInset) }, { it.declaringClass.name == Variant.Flexible.controllerClass &&
+                it.name == "getMovingEdgeLimit" }) {
+            installSafeInset(Reflect.findClass(Variant.Flexible.controllerClass, loader), Variant.Flexible, migrate = true)
+        }
+        SmallWindowPolicyHooker.install(loader, colorOs16 = true, oxygen15 = true)
+    }
+
     fun hookSystemServer(loader: ClassLoader, colorOs16: Boolean = false) {
         install(loader, Variant.Flexible)
         SmallWindowPolicyHooker.install(loader, colorOs16)
@@ -102,14 +118,14 @@ internal object SmallWindowHooker {
             .onFailure { HookLog.w(TAG, "Handle interface not matched (${variant.name}); stock appearance kept", it) }
     }
 
-    private fun installSafeInset(target: Class<*>, variant: Variant) {
+    private fun installSafeInset(target: Class<*>, variant: Variant, migrate: Boolean = false) {
         // Validate all dependencies before installing a callback in a critical system process.
         target.getDeclaredField("mContext")
         Reflect.findDeclaredMethodExact(target, "getScreenHeight")
         Reflect.findDeclaredMethodExact(target, "getContainerHeight")
         val method = Reflect.findDeclaredMethodExact(target, "getMovingEdgeLimit")
         val failed = AtomicBoolean(false)
-        ModernHookRegistry.installCompat("small-window:${variant.name}:inset", method, object : ModernMethodHook() {
+        val callback = object : ModernMethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 if (param.throwable != null || failed.get() || !enabled(Feature.SafeEdgeInset)) return
                 val receiver = param.thisObject ?: return
@@ -130,7 +146,10 @@ internal object SmallWindowHooker {
                     param.result = original
                 }
             }
-        })
+        }
+        val key = "small-window:${variant.name}:inset"
+        if (migrate) ModernHookRegistry.installCompatMigrating(key, method, 0, callback)
+        else ModernHookRegistry.installCompat(key, method, callback)
         HookLog.i(TAG, "${variant.name} safe-inset hook installed")
     }
 

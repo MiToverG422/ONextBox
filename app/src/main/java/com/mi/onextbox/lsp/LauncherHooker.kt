@@ -1,5 +1,8 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookActivationScope
+import com.mi.onextbox.lsp.compat.ModernHookRegistry
+import io.github.libxposed.api.XposedInterface
 import android.content.Context
 import android.view.View
 import com.mi.onextbox.lsp.compat.ModernHookBridge as XposedBridge
@@ -33,10 +36,11 @@ object LauncherHooker {
     private const val TASKBAR_UTILS_CLASS = "com.android.launcher3.taskbar.TaskbarUtils"
 
     private val installedHookKeys = ConcurrentHashMap.newKeySet<String>()
-    private val guardedCardLabels = Collections.synchronizedMap(WeakHashMap<View, View.OnLayoutChangeListener>())
+    private data class HiddenLabel(val listener: View.OnLayoutChangeListener, val visibility: Int, val alpha: Float)
+    private val guardedCardLabels = Collections.synchronizedMap(WeakHashMap<View, HiddenLabel>())
     private val titleOwnerClasses = ConcurrentHashMap<Class<*>, Boolean>()
 
-    fun hook(classLoader: ClassLoader?, searchBarOnly: Boolean = false) {
+    fun hook(classLoader: ClassLoader?, searchBarOnly: Boolean = false, widgetLabelsOnly: Boolean = false) {
         if (searchBarOnly) {
             val searchBarMode = LspConfig.getLauncherSearchBarModeXposed()
             if (searchBarMode != LspConfig.LAUNCHER_SEARCH_BAR_MODE_OFF) {
@@ -48,7 +52,11 @@ object LauncherHooker {
             capture = { synchronized(guardedCardLabels) { guardedCardLabels.keys.toTypedArray() } },
             detach = {
                 synchronized(guardedCardLabels) {
-                    guardedCardLabels.forEach { (view, listener) -> view.removeOnLayoutChangeListener(listener) }
+                    guardedCardLabels.forEach { (view, saved) ->
+                        view.removeOnLayoutChangeListener(saved.listener)
+                        view.visibility = saved.visibility
+                        view.alpha = saved.alpha
+                    }
                     guardedCardLabels.clear()
                 }
             },
@@ -57,11 +65,11 @@ object LauncherHooker {
                     (saved as? Array<*>)?.filterIsInstance<View>()?.forEach(::keepCardLabelHidden)
                 }
             })
-        if (classLoader != null) {
+        if (classLoader != null && !widgetLabelsOnly) {
             runCatching { LauncherIndicatorTap.install(classLoader) }
                 .onFailure { HookLog.w(TAG, "Page indicator tap target unavailable", it) }
         }
-        val hideWidgetLabels = LspConfig.isLauncherHideWidgetLabelsEnabledXposed()
+        val hideWidgetLabels = widgetLabelsOnly || LspConfig.isLauncherHideWidgetLabelsEnabledXposed()
         val searchBarMode = LspConfig.getLauncherSearchBarModeXposed()
         if (!hideWidgetLabels && searchBarMode == LspConfig.LAUNCHER_SEARCH_BAR_MODE_OFF) return
 
@@ -152,7 +160,10 @@ object LauncherHooker {
             HookLog.i(TAG, "Widget label hook installed: $hookCount methods")
         }
 
-        if (searchBarMode != LspConfig.LAUNCHER_SEARCH_BAR_MODE_OFF) {
+        if (widgetLabelsOnly && classLoader != null) HotReloadLifecycle.afterCommit {
+            SystemUiWindowViews.find(classLoader, ::isCardLabel).forEach(::keepCardLabelHidden)
+        }
+        if (!widgetLabelsOnly && searchBarMode != LspConfig.LAUNCHER_SEARCH_BAR_MODE_OFF) {
             hookSearchBarMode(classLoader, searchBarMode)
         }
     }
@@ -495,6 +506,15 @@ object LauncherHooker {
         return handles.size
     }
 
+    private fun hookWidgetMethods(key: String, target: Class<*>, name: String,
+        callback: XC_MethodHook): Set<XposedInterface.HookHandle> {
+        val scope = HookActivationScope.current ?: return XposedBridge.hookAllMethods(target, name, callback)
+        scope.own { installedHookKeys.remove(key) }
+        return target.declaredMethods.filter { it.name == name }.mapTo(mutableSetOf()) {
+            ModernHookRegistry.installCompat("launcher:widget:$key:${it.toGenericString()}", it, callback)
+        }
+    }
+
     private fun hookCardClass(
         className: String,
         classLoader: ClassLoader?,
@@ -510,7 +530,7 @@ object LauncherHooker {
             if (!installedHookKeys.add(key)) return@sumOf 0
 
             val handles = runCatching {
-                XposedBridge.hookAllMethods(
+                hookWidgetMethods(key,
                     targetClass,
                     methodName,
                     object : XC_MethodHook() {
@@ -545,7 +565,7 @@ object LauncherHooker {
         if (!installedHookKeys.add(key)) return 0
 
         val handles = runCatching {
-            XposedBridge.hookAllMethods(
+            hookWidgetMethods(key,
                 targetClass,
                 methodName,
                 object : XC_MethodHook() {
@@ -608,7 +628,7 @@ object LauncherHooker {
             val key = "$className#$methodName#widgetLabelOnly"
             if (!installedHookKeys.add(key)) return@sumOf 0
             val handles = runCatching {
-                XposedBridge.hookAllMethods(
+                hookWidgetMethods(key,
                     labelClass,
                     methodName,
                     object : XC_MethodHook() {
@@ -669,6 +689,8 @@ object LauncherHooker {
 
     private fun keepCardLabelHidden(label: View) {
         if (HotReloadLifecycle.isRetiring) return
+        val originalVisibility = label.visibility
+        val originalAlpha = label.alpha
         if (label.visibility != View.GONE) label.visibility = View.GONE
         if (label.alpha != 0f) label.alpha = 0f
 
@@ -680,7 +702,7 @@ object LauncherHooker {
         }
         synchronized(guardedCardLabels) {
             if (guardedCardLabels.containsKey(label)) return
-            guardedCardLabels[label] = listener
+            guardedCardLabels[label] = HiddenLabel(listener, originalVisibility, originalAlpha)
         }
         label.addOnLayoutChangeListener(listener)
     }

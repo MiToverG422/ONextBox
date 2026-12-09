@@ -418,6 +418,7 @@
     <string name="feature_mobile_network_title">Мобильная сеть</string>
     <string name="feature_group_mobile_network_privacy">Защита конфиденциальности</string>
     <string name="feature_mobile_network_hide_phone_number_title">Скрыть номера телефонов одним нажатием</string>
+    <string name="oxygen15_mobile_number_summary">Скрывать номера телефонов на экране мобильной сети и в сведениях о SIM-картах</string>
     <string name="feature_mobile_network_hide_phone_number_summary">Маскируйте номера телефонов в мобильной сети, сведениях о SIM-карте и быстрых настройках, чтобы защитить вашу конфиденциальность</string>
     <string name="feature_group_mobile_network_carrier">Операторская сеть</string>
     <string name="feature_mobile_network_force_carrier_options_title">Принудительно показать все параметры сети оператора связи</string>
@@ -658,6 +659,7 @@
     <string name="keyguard_aod_screenshot_title">Снимки AOD</string>
     <string name="keyguard_aod_screenshot_summary">Снимок экрана AOD кнопками питания и уменьшения громкости, требуется перезагрузка системы</string>
     <string name="keyguard_screen_off_recording_title">Запись экрана блокировки</string>
+    <string name="oxygen15_recording_summary">Продолжать начатую запись при выключении экрана с учётом системных разрешений</string>
     <string name="keyguard_screen_off_recording_summary">Разрешить системную запись при блокировке, не приостанавливать и не завершать её при выключении экрана, требуется перезагрузка системы</string>
     <string name="config_sync_failed">Настройки применены не полностью, проверьте Root-доступ и свободное место, затем повторите попытку</string>
     <string name="config_import_partial_success">Настройки импортированы, но некоторые системные параметры не синхронизированы</string>
@@ -1824,11 +1826,13 @@
     <string name="multiapp_remove_restrictions">Снять ограничения клонирования</string>
     <string name="multiapp_remove_restrictions_summary">Разрешить клонирование большего числа приложений и снять ограничения списка и общего количества</string>
     <string name="custom_folder_layout">Своя сетка открытой папки</string>
-    <string name="custom_folder_layout_summary">Настроить столбцы и строки открытой папки, не меняя её предпросмотр; для применения перезапустите рабочий стол</string>
+    <string name="custom_folder_layout_summary">Настроить столбцы и строки открытой папки, не меняя её предпросмотр</string>
+    <string name="custom_folder_layout_restart_summary">Настроить столбцы и строки открытой папки, не меняя её предпросмотр; для применения перезапустите рабочий стол</string>
     <string name="custom_folder_columns">Столбцы</string>
     <string name="custom_folder_rows">Строки</string>
     <string name="custom_desktop_icon_size">Размер значков рабочего стола</string>
-    <string name="custom_desktop_icon_size_summary">Изменить размер значков приложений на рабочем столе без изменения размера текста; для применения перезапустите рабочий стол</string>
+    <string name="custom_desktop_icon_size_summary">Изменить размер значков приложений на рабочем столе без изменения размера текста</string>
+    <string name="custom_desktop_icon_size_restart_summary">Изменить размер значков приложений на рабочем столе без изменения размера текста; для применения перезапустите рабочий стол</string>
     <string name="custom_icon_size">Размер значков</string>
     <string name="custom_volume_steps">Количество ступеней громкости</string>
     <string name="custom_volume_steps_summary">Настроить максимальное количество ступеней для каждого типа громкости; после изменения перезагрузите телефон</string>
@@ -2402,6 +2406,7 @@
 
     <string name="launcher_folder_icon_size">Размер значков в папке</string>
     <string name="launcher_folder_return_home">Возвращаться на главный экран при выходе из приложения в папке</string>
+    <string name="launcher_folder_follow_icon_corners">Скругление папок как у значков рабочего стола</string>
     <string name="launcher_hide_folder_background">Скрывать фон папок</string>
     <string name="launcher_hide_folder_indicator">Скрывать индикаторы страниц папок</string>
     <string name="launcher_block_folder_indicator_touch">Отключить касания индикатора</string>
@@ -2567,4 +2572,6 @@
     <string name="np_state_on">Вкл.</string>
     <string name="np_state_off">Выкл.</string>
     <string name="setting_feature_catalog_version">Выбор версии</string>
+    <string name="settings_oneplus_direct_account">Не открывать OnePlus Membership</string>
+    <string name="settings_oneplus_direct_account_summary">Карточка аккаунта на главном экране настроек будет открывать центр аккаунта OnePlus.</string>
 </resources>

@@ -69,6 +69,11 @@ internal object SettingsHomeEntryHooker {
                     chain.proceed()
                 })
             }
+            HostPagePreferenceRefresh(STATE_KEY, SettingsHomeEntrySettings.keys) {
+                fragments.toMap().forEach { (fragment, hostLoader) ->
+                    if (call(fragment, "getView") != null) update(fragment, hostLoader)
+                }
+            }.install()
             HookLog.i(TAG, "Settings home entry lifecycle hooks installed")
         }.onFailure {
             ModernHookRegistry.unhookPrefix(prefix)

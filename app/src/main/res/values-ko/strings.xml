@@ -418,6 +418,7 @@
     <string name="feature_mobile_network_title">모바일 네트워크</string>
     <string name="feature_group_mobile_network_privacy">개인 정보 보호</string>
     <string name="feature_mobile_network_hide_phone_number_title">한 번의 탭으로 전화번호 숨기기</string>
+    <string name="oxygen15_mobile_number_summary">모바일 네트워크 화면과 SIM 세부정보에서 전화번호를 숨깁니다</string>
     <string name="feature_mobile_network_hide_phone_number_summary">모바일 네트워크의 전화번호, SIM 세부정보 및 빠른 설정을 마스크하여 개인정보를 보호하세요</string>
     <string name="feature_group_mobile_network_carrier">캐리어 네트워크</string>
     <string name="feature_mobile_network_force_carrier_options_title">모든 이동통신사 네트워크 옵션 강제 표시</string>
@@ -658,6 +659,7 @@
     <string name="keyguard_aod_screenshot_title">AOD 스크린샷</string>
     <string name="keyguard_aod_screenshot_summary">상시 표시 화면에서 전원 키와 볼륨 낮추기 키로 촬영, 시스템 재시작 필요</string>
     <string name="keyguard_screen_off_recording_title">잠금 화면 녹화</string>
+    <string name="oxygen15_recording_summary">시스템 녹화 권한에 따라 화면이 꺼져도 진행 중인 녹화를 계속합니다</string>
     <string name="keyguard_screen_off_recording_summary">잠금 화면에서 기본 녹화 사용 허용, 화면이 꺼져도 일시 중지하거나 종료하지 않음, 시스템 재시작 필요</string>
     <string name="config_sync_failed">설정을 완전히 적용하지 못했습니다, Root 권한과 저장 공간을 확인하고 다시 시도하세요</string>
     <string name="config_import_partial_success">설정을 가져왔지만 일부 시스템 설정은 동기화되지 않았습니다</string>
@@ -1822,11 +1824,13 @@
     <string name="multiapp_remove_restrictions">앱 복제 제한 해제</string>
     <string name="multiapp_remove_restrictions_summary">더 많은 앱의 복제를 허용하고 앱 목록 및 전체 개수 제한을 해제합니다</string>
     <string name="custom_folder_layout">펼친 폴더 레이아웃 설정</string>
-    <string name="custom_folder_layout_summary">폴더 미리보기는 유지하고 펼친 폴더의 열과 행 수를 조절합니다. 변경 후 런처를 다시 시작하세요</string>
+    <string name="custom_folder_layout_summary">폴더 미리보기는 유지하고 펼친 폴더의 열과 행 수를 조절합니다</string>
+    <string name="custom_folder_layout_restart_summary">폴더 미리보기는 유지하고 펼친 폴더의 열과 행 수를 조절합니다. 변경 후 런처를 다시 시작하세요</string>
     <string name="custom_folder_columns">열 수</string>
     <string name="custom_folder_rows">행 수</string>
     <string name="custom_desktop_icon_size">홈 화면 아이콘 크기 설정</string>
-    <string name="custom_desktop_icon_size_summary">글자 크기를 유지하면서 홈 화면 앱 아이콘의 크기를 조절합니다. 변경 후 런처를 다시 시작하세요</string>
+    <string name="custom_desktop_icon_size_summary">글자 크기를 유지하면서 홈 화면 앱 아이콘의 크기를 조절합니다</string>
+    <string name="custom_desktop_icon_size_restart_summary">글자 크기를 유지하면서 홈 화면 앱 아이콘의 크기를 조절합니다. 변경 후 런처를 다시 시작하세요</string>
     <string name="custom_icon_size">아이콘 크기</string>
     <string name="custom_volume_steps">볼륨 단계 설정</string>
     <string name="custom_volume_steps_summary">유형별 최대 볼륨 단계를 조절합니다. 변경 후 휴대전화를 다시 시작하세요</string>
@@ -2397,6 +2401,7 @@
 
     <string name="launcher_folder_icon_size">폴더 안의 아이콘 크기</string>
     <string name="launcher_folder_return_home">폴더에서 실행한 앱 종료 시 홈 화면으로 돌아가기</string>
+    <string name="launcher_folder_follow_icon_corners">폴더 모서리를 홈 화면 아이콘에 맞추기</string>
     <string name="launcher_hide_folder_background">폴더 배경 숨기기</string>
     <string name="launcher_hide_folder_indicator">폴더 페이지 표시기 숨기기</string>
     <string name="launcher_block_folder_indicator_touch">표시기 터치 끄기</string>
@@ -2562,4 +2567,6 @@
     <string name="np_state_on">켜짐</string>
     <string name="np_state_off">꺼짐</string>
     <string name="setting_feature_catalog_version">버전 선택</string>
+    <string name="settings_oneplus_direct_account">OnePlus 멤버십으로 연결 방지</string>
+    <string name="settings_oneplus_direct_account_summary">설정 홈의 계정 카드를 누르면 OnePlus 계정 센터가 바로 열립니다.</string>
 </resources>

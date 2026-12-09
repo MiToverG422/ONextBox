@@ -22,6 +22,7 @@ internal object BackGestureHooker {
     private const val TAG = "ONextBox-BackGesture"
     private const val DETECTOR = "com.oplus.systemui.navigationbar.gesture.sidegesture.SideGestureDetector"
     private const val MANAGER = "com.oplus.systemui.navigationbar.gesture.sidegesture.view.SideGestureViewManager"
+    private const val O15_MANAGER = "com.oplus.systemui.navigationbar.gesture.sidegesture.SideGestureViewManager"
     private const val CONFIG = "com.oplus.systemui.navigationbar.gesture.sidegesture.SideGestureConfiguration"
     private const val NAV_VIEW = "com.oplus.systemui.navigationbar.gesture.sidegesture.view.SideGestureNavView"
     private const val VIBRATION = "com.oplus.systemui.navigationbar.gesture.VibrationHelper"
@@ -87,6 +88,36 @@ internal object BackGestureHooker {
 
     private fun field(type: Class<*>, name: String): Field = type.getDeclaredField(name).apply { isAccessible = true }
 
+    fun hookOxygen15Area(loader: ClassLoader) {
+        val motion = MotionRouting(loader, { BackGestureSettings.xposed().copy(aosp = false) }, oxygen15 = true)
+        SystemUiHookActivation.installReversible(
+            "$TAG:o15-motion", setOf(BackGestureSettings.AREA, BackGestureSettings.RELEASE),
+            { BackGestureSettings.xposed().gestureHooks }, canDeactivate = motion::canDetach,
+        ) { motion.install(0) }
+        SystemUiHookActivation.installReversible(
+            "$TAG:o15-area", setOf(BackGestureSettings.AREA), { BackGestureSettings.xposed().area },
+        ) { installArea(loader) }
+        SystemUiHookActivation.installReversible(
+            "$TAG:o15-release", setOf(BackGestureSettings.RELEASE), { BackGestureSettings.xposed().release },
+            canDeactivate = motion::canDetach,
+        ) { installRelease(loader, 0, O15_MANAGER) }
+        SystemUiHookActivation.installReversible(
+            "$TAG:o15-haptics", setOf(BackGestureSettings.HAPTICS),
+            { BackGestureSettings.xposed().haptics == 0 },
+        ) {
+            val side = loader.loadClass("com.oplus.systemui.navigationbar.gesture.sidegesture.SideGestureNavView")
+            val update = side.getDeclaredMethod("onUpdateGestureView", loader.loadClass(POINT))
+            val perform = loader.loadClass(VIBRATION).getDeclaredMethod("onPerformHapticFeedback")
+            install(update) { chain ->
+                withFeedback(chain.thisObject as View, { true }) { chain.proceed() }
+            }
+            install(perform) { chain ->
+                val view = feedback.get()
+                if (view == null || emitting.get() == true || !emit(view, 0, false)) chain.proceed() else null
+            }
+        }
+    }
+
     private fun installArea(loader: ClassLoader) {
         val detector = loader.loadClass(DETECTOR)
         val config = loader.loadClass(CONFIG)
@@ -114,8 +145,8 @@ internal object BackGestureHooker {
         val side = type.getDeclaredMethod("getSide")
     }
 
-    private fun installRelease(loader: ClassLoader, legacySlot: Int) {
-        val finished = loader.loadClass(MANAGER).getDeclaredMethod("onGestureFinished", loader.loadClass(POINT))
+    private fun installRelease(loader: ClassLoader, legacySlot: Int, manager: String = MANAGER) {
+        val finished = loader.loadClass(manager).getDeclaredMethod("onGestureFinished", loader.loadClass(POINT))
         install(finished, legacySlot) { chain ->
             recordFinished(chain.thisObject, chain.args.firstOrNull())
             chain.proceed()
@@ -133,14 +164,15 @@ internal object BackGestureHooker {
         }.onFailure { frame.session.accepted = false }
     }
 
-    private class MotionRouting(private val loader: ClassLoader, private val current: () -> BackGestureSettings.State) {
+    private class MotionRouting(private val loader: ClassLoader, private val current: () -> BackGestureSettings.State,
+                                private val oxygen15: Boolean = false) {
         private val sessions = WeakHashMap<Any, Session>()
         private val detector by lazy { loader.loadClass(DETECTOR) }
-        private val manager by lazy { loader.loadClass(MANAGER) }
+        private val manager by lazy { loader.loadClass(if (oxygen15) O15_MANAGER else MANAGER) }
         private val owner by lazy { field(detector, "mSideGestureViewManager") }
         private val allowed by lazy { field(detector, "mAllowGesture") }
-        private val leftNav by lazy { field(manager, "navLeftView") }
-        private val rightNav by lazy { field(manager, "navRightView") }
+        private val leftNav by lazy { field(manager, if (oxygen15) "mNavLeftView" else "navLeftView") }
+        private val rightNav by lazy { field(manager, if (oxygen15) "mNavRightView" else "navRightView") }
         private val nativePoint by lazy {
             runCatching { NativePoint(loader) }
                 .onFailure { HookLog.w(TAG, "Gesture release contract unavailable", it) }.getOrNull()
@@ -149,7 +181,8 @@ internal object BackGestureHooker {
         private var lastReleaseInput = 0L
 
         fun install(legacySlot: Int) {
-            val input = detector.getDeclaredMethod("onMotionEventImpl", MotionEvent::class.java, Map::class.java)
+            val input = if (oxygen15) detector.getDeclaredMethod("onMotionEventImpl", MotionEvent::class.java)
+                else detector.getDeclaredMethod("onMotionEventImpl", MotionEvent::class.java, Map::class.java)
             BackGestureHooker.install(input, legacySlot) { chain ->
                 val host = chain.thisObject ?: return@install chain.proceed()
                 val event = chain.args.firstOrNull() as? MotionEvent ?: return@install chain.proceed()

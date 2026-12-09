@@ -128,6 +128,13 @@ object C15AboutOtaHooker {
                         HookLog.w("C15AboutOta", "updateFindNewer unavailable; bind state remains active")
                     }
                 }.onFailure { HookLog.w("C15AboutOta", "updateFindNewer hook failed", it) }
+                HostPagePreferenceRefresh("settings:c15-ota",
+                    setOf(LspConfig.KEY_SETTINGS_C15_ABOUT_LAYOUT, OtaArtwork.KEY, OtaArtwork.HIDE)) {
+                    val enabled = LspConfig.isSettingsC15AboutLayoutEnabledXposed()
+                    boundRoots.toMap().forEach { (root, loader) ->
+                        if (root.isAttachedToWindow) bindCard(root, loader, enabled)
+                    }
+                }.install()
                 hookedLoaders.add(loaderKey)
                 HookLog.i("C15AboutOta", "OTA card layout hook installed")
             }.onFailure { HookLog.w("C15AboutOta", "OTA card hook installation failed", it) }

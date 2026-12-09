@@ -34,7 +34,11 @@ internal object StatusBarLayoutHooker {
         hook(loader, "status_bar_system_icons_height", false)
     }
 
-    private fun hook(loader: ClassLoader, iconHeightResource: String, mergedLayout: Boolean) {
+    fun hookOxygen15(loader: ClassLoader) {
+        hook(loader, "status_bar_system_icons_height", true, oxygen15 = true)
+    }
+
+    private fun hook(loader: ClassLoader, iconHeightResource: String, mergedLayout: Boolean, oxygen15: Boolean = false) {
         SystemUiHookActivation.installReversible(
             "status-bar:order", setOf(StatusBarLayoutSettings.ORDER_ENABLED),
             StatusBarLayoutSettings::orderEnabledXposed,
@@ -51,7 +55,7 @@ internal object StatusBarLayoutHooker {
                 it.declaringClass.name == PADDING_PROVIDER && it.name == GET_HOME_PADDING &&
                     it.parameterTypes.map { type -> type.name } == listOf("java.lang.String", "kotlin.Pair", "kotlin.Pair")
             },
-        ) { hookMargins(loader, iconHeightResource, keys, insets::current) }
+        ) { hookMargins(loader, iconHeightResource, keys, oxygen15, insets::current) }
     }
 
     private data class Insets(val horizontal: Pair<Int, Int>?, val vertical: Pair<Int, Int>?, val mirror: Boolean) {
@@ -96,13 +100,14 @@ internal object StatusBarLayoutHooker {
         HookLog.i(TAG, "Native icon-order hook installed")
     }
 
-    private fun hookMargins(loader: ClassLoader, iconHeightResource: String, keys: Set<String>, resolve: () -> Insets) {
+    private fun hookMargins(loader: ClassLoader, iconHeightResource: String, keys: Set<String>, oxygen15: Boolean, resolve: () -> Insets) {
         val type = ModernReflect.findClass(PADDING_PROVIDER, loader)
-        val pair = ModernReflect.findClass("kotlin.Pair", loader)
-        val method = type.getDeclaredMethod(GET_HOME_PADDING, String::class.java, pair, pair)
+        val pair = if (oxygen15) android.util.Pair::class.java else ModernReflect.findClass("kotlin.Pair", loader)
+        val method = if (oxygen15) type.getDeclaredMethod("getHomeStatusBarPadding", pair)
+            else type.getDeclaredMethod(GET_HOME_PADDING, String::class.java, pair, pair)
         val context = type.getDeclaredField("context").apply { isAccessible = true }
-        val first = pair.getMethod("getFirst")
-        val second = pair.getMethod("getSecond")
+        val first = if (oxygen15) null else pair.getMethod("getFirst")
+        val second = if (oxygen15) null else pair.getMethod("getSecond")
         val reached = AtomicBoolean()
         val verticalReached = AtomicBoolean()
         val verticalFailure = AtomicBoolean()
@@ -120,10 +125,10 @@ internal object StatusBarLayoutHooker {
                 // on a View, and the separate keyguard padding path is untouched.
                 val result = Rect(original)
                 if (offsets != null) {
-                    val cutouts = param.args[2]
+                    val cutouts = param.args[if (oxygen15) 0 else 2]
                     if (cutouts != null) {
-                        val leftSafe = (first.invoke(cutouts) as Number).toInt()
-                        val rightSafe = (second.invoke(cutouts) as Number).toInt()
+                        val leftSafe = ((if (cutouts is android.util.Pair<*, *>) cutouts.first else first!!.invoke(cutouts)) as Number).toInt()
+                        val rightSafe = ((if (cutouts is android.util.Pair<*, *>) cutouts.second else second!!.invoke(cutouts)) as Number).toInt()
                         val reversed = insets.mirror &&
                             ownerContext.resources.configuration.layoutDirection != View.LAYOUT_DIRECTION_RTL
                         result.left = StatusBarLayoutRules.padding(original.left, if (reversed) offsets.second else offsets.first, density, leftSafe)

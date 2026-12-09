@@ -7,6 +7,54 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ColorOs16FeaturePolicyTest {
+    @Test fun oxygen15SystemUiExposesOnlySupportedControlsAndSizes() {
+        val profile = SystemAdaptationVersion.OxygenOs15
+        val cases = mapOf(
+            FeaturePageMode.SystemUiControlCenter to R.string.qs_slider_percentage_title,
+            FeaturePageMode.SystemUiCornerSettings to R.string.qs_tile_corner_title,
+            FeaturePageMode.SystemUiNotificationCenter to R.string.shade_hide_notification_settings,
+            FeaturePageMode.NotificationRemoval to R.string.notification_removal_flashlight,
+            FeaturePageMode.SystemUiBackGesture to R.string.back_gesture_haptics,
+            FeaturePageMode.SystemUiSmallWindow to R.string.small_window_unlimited_count,
+            FeaturePageMode.SystemUiLockScreen to R.string.keyguard_face_tap_title,
+        )
+        for ((page, title) in cases) {
+            assertTrue(page in oxygen15SystemUiPages)
+            assertTrue(ColorOs16FeaturePolicy.isFeatureAvailable(profile, page, title))
+        }
+        assertFalse(oxygen15SystemUiEntries.any { R.string.feature_only_data_sim_independent_title in it.titles })
+        assertFalse(oxygen15SystemUiEntries.any { R.string.back_gesture_style in it.titles })
+    }
+
+    @Test fun oxygen15SystemUiPagesHaveVisibleParentsAndRecommendationsResolveWithinProfile() {
+        val profile = SystemAdaptationVersion.OxygenOs15
+        assertTrue(FeaturePageMode.SystemUi in oxygen15AppPages)
+        assertTrue(FeaturePageMode.SmartSidebar in oxygen15AppPages)
+        assertTrue(FeaturePageMode.AndroidSystem in oxygen15AppPages)
+        assertFalse(FeaturePageMode.SystemUiNative in oxygen15AppPages)
+        for (entry in oxygen15SystemUiEntries) {
+            for (page in entry.pages) for (title in entry.titles) {
+                assertTrue(page in oxygen15AppPages)
+                assertTrue(ColorOs16FeaturePolicy.isFeatureAvailable(profile, page, title))
+            }
+        }
+        assertTrue(FeatureRecommendations.destinations(FeaturePageMode.Screenshot, profile)
+            .any { it.page == FeaturePageMode.AndroidSystem && it.title == R.string.feature_screen_capture_title })
+        assertFalse(ColorOs16FeaturePolicy.isFeatureAvailable(profile, FeaturePageMode.AndroidSystem,
+            R.string.feature_settings_gms_region_bypass_title))
+    }
+
+    @Test fun oxygen15ExposesRecentTasksAndOnlyTheCommonMinusOneTool() {
+        val profile = SystemAdaptationVersion.OxygenOs15
+        for (entry in LauncherFeatureItems.recent) {
+            assertTrue(ColorOs16FeaturePolicy.isFeatureAvailable(profile, FeaturePageMode.DesktopRecent, entry.title))
+        }
+        assertTrue(ColorOs16FeaturePolicy.isFeatureAvailable(profile, FeaturePageMode.DesktopPages, R.string.event_page_tool_title))
+        for (entry in LauncherFeatureItems.pages) {
+            assertFalse(ColorOs16FeaturePolicy.isFeatureAvailable(profile, FeaturePageMode.DesktopPages, entry.title))
+        }
+    }
+
     @Test fun unsupportedFeaturesAreAbsentFromEveryCatalog() {
         val c16 = SystemAdaptationVersion.ColorOs16
         val title = R.string.keyguard_swipe_pin_title
@@ -39,7 +87,17 @@ class ColorOs16FeaturePolicyTest {
         val battery = search.filter { it.page == FeaturePageMode.Battery }
         assertEquals(6, battery.size)
         assertTrue(search.any { it.page == FeaturePageMode.SettingsAppearance })
-        assertTrue(search.all { it.page == FeaturePageMode.Battery || it.page == FeaturePageMode.SoftwareUpdate || it.page in oxygen15SettingsPages })
+        assertEquals(oxygen15MobileNetworkTitles, search.filter { it.page == FeaturePageMode.MobileNetwork }.map { it.title }.toSet())
+        assertEquals(listOf("com.android.phone"), featureRestartPackages(FeaturePageMode.MobileNetwork, oos))
+        assertEquals(setOf(R.string.engineer_show_hidden, R.string.engineer_spoof_keys),
+            search.filter { it.page == FeaturePageMode.EngineerMode }.map { it.title }.toSet())
+        assertEquals(listOf(R.string.phone_manager_skip_countdown_title), search.filter { it.page == FeaturePageMode.PhoneManager }.map { it.title })
+        assertEquals(listOf(R.string.secure_pay_hide_risk_cloud_title), search.filter { it.page == FeaturePageMode.SecurePay }.map { it.title })
+        assertEquals(setOf(R.string.weather_block_browser, R.string.weather_hide_forecast, R.string.weather_fifteen_days),
+            search.filter { it.page == FeaturePageMode.Weather }.map { it.title }.toSet())
+        assertFalse(search.any { it.title == R.string.feature_aod_all_day_unlock_title })
+        assertEquals(listOf("com.android.systemui"), featureRestartPackages(FeaturePageMode.Aod, oos))
+        assertTrue(search.all { it.page in oxygen15AppPages || it.page in oxygen15SettingsPages })
         assertEquals(setOf(R.string.feature_settings_app_info_card_title), search.filter { it.page == FeaturePageMode.SettingsApps }.map { it.title }.toSet())
         assertEquals(setOf(R.string.ota_art_choose, R.string.ota_art_hide), search.filter { it.page == FeaturePageMode.SettingsAboutDevice }.map { it.title }.toSet())
         assertFalse(search.any { it.title in setOf(R.string.settings_realme_heart_rate, R.string.settings_realme_multiple_faces,

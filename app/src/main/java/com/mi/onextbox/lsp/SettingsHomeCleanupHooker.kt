@@ -1,11 +1,9 @@
 package com.mi.onextbox.lsp
 
-import android.content.SharedPreferences
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
-import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_READY_KEY
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernReflect
@@ -35,7 +33,6 @@ internal object SettingsHomeCleanupHooker {
         private val controllers = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
         private val visibility = Collections.synchronizedMap(WeakHashMap<Any, SettingsHomeVisibility>())
         private val writingVisibility = ThreadLocal<Any?>()
-        private var preferences: SharedPreferences? = null
         private var messageRefresh: Method? = null
         @Volatile private var detached = false
         private val active get() = !detached && !HotReloadLifecycle.isRetiring
@@ -52,9 +49,7 @@ internal object SettingsHomeCleanupHooker {
                 }
             })
         }
-        private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key in SettingsHomeCleanupSettings.keys || key == MODERN_PREFERENCES_READY_KEY) schedule()
-        }
+        private val preferenceRefresh = HostPagePreferenceRefresh(STATE, SettingsHomeCleanupSettings.keys, refresh::run)
 
         fun install(): Boolean {
             val account = runCatching {
@@ -196,8 +191,7 @@ internal object SettingsHomeCleanupHooker {
         )
 
         fun detach() {
-            preferences?.unregisterOnSharedPreferenceChangeListener(listener)
-            preferences = null
+            preferenceRefresh.detach()
             detached = true
             main.removeCallbacksAndMessages(null)
             val original = synchronized(visibility) { visibility.entries.map { it.key to it.value.nativeVisible } }
@@ -223,10 +217,7 @@ internal object SettingsHomeCleanupHooker {
                 val visible = values.getOrNull(1) as? Boolean ?: return@forEach
                 visibility[preference] = SettingsHomeVisibility(visible)
             }
-            if (preferences == null) ModernHookRuntime.remotePreferences("lsp_features")?.let {
-                it.registerOnSharedPreferenceChangeListener(listener)
-                preferences = it
-            }
+            preferenceRefresh.attach()
             schedule()
         }
     }

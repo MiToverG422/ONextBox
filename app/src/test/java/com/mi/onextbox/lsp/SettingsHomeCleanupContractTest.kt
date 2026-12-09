@@ -26,12 +26,13 @@ class SettingsHomeCleanupContractTest {
         val hook = source("lsp/SettingsHomeCleanupHooker")
         listOf("capture = session::capture, detach = session::detach", "resumeAfterRejection = session::schedule",
             "arrayOf(preference, state.nativeVisible)", "writeVisibility(preference, visible)",
-            "preferences?.unregisterOnSharedPreferenceChangeListener(listener)", "main.removeCallbacksAndMessages(null)",
+            "preferenceRefresh.detach()", "main.removeCallbacksAndMessages(null)",
             "HotReloadLifecycle.restoredState(STATE)", "HotReloadLifecycle.afterCommit", "writingVisibility.get() === owner")
             .forEach { assertTrue(it, hook.contains(it)) }
         assertFalse(hook.contains("setOnPreferenceClickListener"))
         assertFalse(hook.contains("postDelayed"))
         assertTrue(hook.contains("SettingsHomeCleanupRules.shouldHideAccountCategory"))
+        assertTrue(source("lsp/HostPagePreferenceRefresh").contains("preferences?.unregisterOnSharedPreferenceChangeListener(listener)"))
     }
 
     @Test fun switchesAreIndependentDefaultOffAndConfirmedBeforeUiSuccess() {

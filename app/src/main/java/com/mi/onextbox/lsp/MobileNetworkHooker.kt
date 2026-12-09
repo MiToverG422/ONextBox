@@ -3,6 +3,7 @@ package com.mi.onextbox.lsp
 import android.view.View
 import android.widget.TextView
 import com.mi.onextbox.lsp.compat.ModernHookBridge as XposedBridge
+import com.mi.onextbox.lsp.compat.ModernHotReloadSession
 import com.mi.onextbox.lsp.compat.ModernMethodHook as XC_MethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as XposedHelpers
 import java.util.concurrent.ConcurrentHashMap
@@ -51,14 +52,14 @@ internal object MobileNetworkHooker {
 
     private val hookedLoaders = ConcurrentHashMap.newKeySet<Int>()
 
-    fun hook(classLoader: ClassLoader, colorOs16: Boolean = false) {
+    fun hook(classLoader: ClassLoader, colorOs16: Boolean = false, oxygen15: Boolean = false) {
         if (!hookedLoaders.add(System.identityHashCode(classLoader))) return
 
         val report = HookInstallReport()
         fun target(name: String): Class<*>? = XposedHelpers.findClassIfExists(name, classLoader).also {
             if (it == null) report.missing("class:$name")
         }
-        fun install(owner: Class<*>, name: String, callback: XC_MethodHook) {
+        fun install(owner: Class<*>, name: String, callback: XC_MethodHook): Int {
             val target = "${owner.name}#$name"
             var installed = 0
             // Count each success immediately; a failed overload must not hide earlier handles.
@@ -68,69 +69,93 @@ internal object MobileNetworkHooker {
                     .onFailure { report.missing(method.toGenericString()); log("hook $target overload failed", it) }
             }
             report.record(target, installed)
+            return installed
         }
-        val preferenceClass = target(PREFERENCE_CLASS)
-        if (preferenceClass != null) {
-            runCatching {
-                install(
-                    preferenceClass,
-                    "setVisible",
-                    object : XC_MethodHook() {
+        val oxygenPage = if (oxygen15) Oxygen15MobileNetworkPage() else null
+        if (oxygenPage != null) {
+            target(FRAGMENT_CLASS)?.let { fragment ->
+                runCatching {
+                    val method = fragment.getDeclaredMethod("U", Int::class.javaPrimitiveType,
+                        Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+                    XposedBridge.hookMethod(method, object : XC_MethodHook() {
                         override fun beforeHookedMethod(param: MethodHookParam) {
-                            val preference = param.thisObject ?: return
-                            if (shouldHide(preference)) {
-                                param.args[0] = false
+                            // The OEM uses type 1 to add or remove the roaming preference.
+                            if (param.args[0] == 1) {
+                                val host = param.thisObject ?: return
+                                param.args[1] = oxygenPage.trackRoaming(host, param.args[1] as Boolean,
+                                    param.args[2] as Boolean, LspConfig.isMobileNetworkHideRoamingServiceEnabledXposed())
                             }
                         }
-                    },
-                )
-            }.onFailure { log("hook Preference.setVisible failed", it) }
-        }
-
-        val preferenceGroupClass =
-            target(PREFERENCE_GROUP_CLASS)
-        if (preferenceGroupClass != null) {
-            // ColorOS 17 shades AndroidX PreferenceGroup.addPreference() to e(). Hiding after
-            // insertion also covers entries that the page adds asynchronously.
-            runCatching {
-                install(
-                    preferenceGroupClass,
-                    "e",
-                    object : XC_MethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
-                            param.args.firstOrNull()?.let(::hideIfNeeded)
-                        }
-                    },
-                )
-            }.onFailure { log("hook PreferenceGroup.e failed", it) }
-        }
-
-        val fragmentClass = target(FRAGMENT_CLASS)
-        if (fragmentClass != null) {
-            listOf("onCreate", "onResume").forEach { methodName ->
+                    })
+                    oxygenPage.setRoamingUpdate(method)
+                }.onFailure { log("hook OxygenOS 15 roaming entry failed", it) }
+            }
+        } else {
+            val preferenceClass = target(PREFERENCE_CLASS)
+            if (preferenceClass != null) {
                 runCatching {
                     install(
-                        fragmentClass,
-                        methodName,
+                        preferenceClass,
+                        "setVisible",
                         object : XC_MethodHook() {
-                            override fun afterHookedMethod(param: MethodHookParam) {
-                                param.thisObject?.let(::applyHiddenEntries)
+                            override fun beforeHookedMethod(param: MethodHookParam) {
+                                val preference = param.thisObject ?: return
+                                if (shouldHide(preference)) {
+                                    param.args[0] = false
+                                }
                             }
                         },
                     )
-                }.onFailure { log("hook $FRAGMENT_CLASS.$methodName failed", it) }
+                }.onFailure { log("hook Preference.setVisible failed", it) }
+            }
+
+            val preferenceGroupClass =
+                target(PREFERENCE_GROUP_CLASS)
+            if (preferenceGroupClass != null) {
+                // ColorOS 17 shades AndroidX PreferenceGroup.addPreference() to e(). Hiding after
+                // insertion also covers entries that the page adds asynchronously.
+                runCatching {
+                    install(
+                        preferenceGroupClass,
+                        "e",
+                        object : XC_MethodHook() {
+                            override fun afterHookedMethod(param: MethodHookParam) {
+                                param.args.firstOrNull()?.let(::hideIfNeeded)
+                            }
+                        },
+                    )
+                }.onFailure { log("hook PreferenceGroup.e failed", it) }
+            }
+
+            val fragmentClass = target(FRAGMENT_CLASS)
+            if (fragmentClass != null) {
+                listOf("onCreate", "onResume").forEach { methodName ->
+                    runCatching {
+                        install(
+                            fragmentClass,
+                            methodName,
+                            object : XC_MethodHook() {
+                                override fun afterHookedMethod(param: MethodHookParam) {
+                                    param.thisObject?.let(::applyHiddenEntries)
+                                }
+                            },
+                        )
+                    }.onFailure { log("hook $FRAGMENT_CLASS.$methodName failed", it) }
+                }
             }
         }
 
-        val simCardPreferenceClass =
-            target(SIM_CARD_PREFERENCE_CLASS)
-        if (simCardPreferenceClass != null) {
+        val simCardClasses = if (oxygen15) listOf(SIM_CARD_PREFERENCE_CLASS,
+            "com.android.simsettings.activity.preference.SimSettingInfoPreferenceWithTraffic")
+        else listOf(SIM_CARD_PREFERENCE_CLASS)
+        simCardClasses.mapNotNull(::target).forEach { simCardPreferenceClass ->
             runCatching {
                 install(
                     simCardPreferenceClass,
                     "onBindViewHolder",
                     object : XC_MethodHook() {
                         override fun afterHookedMethod(param: MethodHookParam) {
+                            if (oxygenPage != null) param.thisObject?.let(oxygenPage::trackNumber)
                             if (!LspConfig.isMobileNetworkHidePhoneNumberEnabledXposed()) return
                             param.args.firstOrNull()?.let(::maskPhoneNumbers)
                         }
@@ -142,7 +167,7 @@ internal object MobileNetworkHooker {
         // SystemUI owns the dialog shell, while ColorOS renders its SIM rows in an embedded
         // com.android.phone surface. Mask the C17 inline adapter output in that process.
         val inlineSimAdapterClass =
-            target(INLINE_SIM_ADAPTER_CLASS)
+            if (oxygen15) null else target(INLINE_SIM_ADAPTER_CLASS)
         if (inlineSimAdapterClass != null) {
             runCatching {
                 install(
@@ -160,7 +185,26 @@ internal object MobileNetworkHooker {
 
         val couiPreferenceClass =
             target(COUI_PREFERENCE_CLASS)
-        if (couiPreferenceClass != null) {
+        if (oxygenPage != null && couiPreferenceClass != null) {
+            val bound = install(couiPreferenceClass, "onBindViewHolder", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val row = param.thisObject ?: return
+                    if (preferenceKey(row) != KEY_SIM_NUMBER) return
+                    oxygenPage.trackNumber(row)
+                    if (!LspConfig.isMobileNetworkHidePhoneNumberEnabledXposed()) return
+                    val holder = param.args.firstOrNull() ?: return
+                    val view = XposedHelpers.getObjectField(holder, "itemView") as? View ?: return
+                    val id = view.resources.getIdentifier("assignment", "id", view.context.packageName)
+                    val assignment = if (id == 0) null else view.findViewById<TextView>(id)
+                    if (assignment != null && isLikelyPhoneNumber(assignment.text)) assignment.text = MASKED_PHONE_NUMBER
+                }
+            })
+            // Earlier OxygenOS builds masked the preference model in this setter.
+            if (bound > 0) {
+                val setter = runCatching { couiPreferenceClass.getDeclaredMethod("setAssignment", CharSequence::class.java) }.getOrNull()
+                setter?.let { ModernHotReloadSession.current?.retireLegacyFirstSlot(it) }
+            }
+        } else if (couiPreferenceClass != null) {
             runCatching {
                 install(
                     couiPreferenceClass,
@@ -179,6 +223,10 @@ internal object MobileNetworkHooker {
             }.onFailure { log("hook SIM detail number assignment failed", it) }
         }
 
+        if (oxygenPage != null) {
+            oxygenPage.install()
+            return
+        }
         SIM_INFO_FRAGMENT_CLASSES.forEach { className ->
             val simInfoFragment = target(className)
                 ?: return@forEach

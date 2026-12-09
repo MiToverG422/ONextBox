@@ -36,7 +36,7 @@ internal object ClockSpacingHooker {
             val refreshWidth = runCatching { stat.getDeclaredMethod("refreshWidth").apply { isAccessible = true } }.getOrNull()
             val fixedWidth = runCatching { type.getDeclaredMethod("getSecondsFixedWidth") }.getOrNull()
             val minutes = runCatching { stat.getDeclaredField("cachedMinutesLayoutWidth").apply { isAccessible = true } }.getOrNull()
-            val legacyWidth = if (refreshWidth == null) stat.getDeclaredField("actualWidth").apply { isAccessible = true } else null
+            val legacyWidth = if (refreshWidth == null) stat.declaredFields.firstOrNull { it.name == "actualWidth" }?.apply { isAccessible = true } else null
             check(refreshWidth == null || (fixedWidth != null && minutes != null))
             fun enabled() = !restoring && !HotReloadLifecycle.isRetiring && ClockPeriodSettings.compactXposed()
             fun compact(view: TextView, width: Int, text: CharSequence = view.text) =

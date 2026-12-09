@@ -51,13 +51,15 @@ internal object FaceAuthCapsuleHooker {
     private val tick = Runnable { guarded { reconcile() } }
     private val feature = LspConfig.KeyguardFeature.FaceAuthCapsule
 
-    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
+    private var oxygen15Host = false
+    fun hook(loader: ClassLoader, oxygen15: Boolean = false) = SystemUiHookActivation.installReversible(
         OWNER, setOf(feature.key), ::configured,
         legacyTarget = { target ->
             target is Method && target.declaringClass.name == MONITOR && target.name == "onFaceAuthenticated" &&
                 target.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType))
         },
     ) {
+        oxygen15Host = oxygen15
         installHooks(loader)
     }
 
@@ -74,11 +76,12 @@ internal object FaceAuthCapsuleHooker {
         val callback = type.getDeclaredField("mFaceAuthenticationListener").type
         val int = Int::class.javaPrimitiveType!!
         val bool = Boolean::class.javaPrimitiveType!!
-        val runChanged = Reflect.findDeclaredMethodExact(callback, "onRunningStateChanged")
+        val runChanged = if (oxygen15Host) null else Reflect.findDeclaredMethodExact(callback, "onRunningStateChanged")
         // This native entry is reached after the current user/sleep checks, before keyguard is dismissed.
         val success = Reflect.findDeclaredMethodExact(type, "onFaceAuthenticated", int, bool)
         val failure = Reflect.findDeclaredMethodExact(type, "handleFaceAuthFailed")
-        val error = Reflect.findDeclaredMethodExact(type, "handleFaceError", int, String::class.java)
+        val error = if (oxygen15Host) Reflect.findDeclaredMethodExact(type, "-\$\$Nest\$mhandleFaceError", type, int, String::class.java)
+            else Reflect.findDeclaredMethodExact(type, "handleFaceError", int, String::class.java)
         val fingerprint = Reflect.findDeclaredMethodExact(type, "onFingerprintAuthenticated", int, bool)
         val viewManager = Reflect.findClass("com.android.systemui.statusbar.phone.StatusBarKeyguardViewManager", loader)
         val monitorField = viewManager.getDeclaredField("mKeyguardUpdateManager").apply { isAccessible = true }
@@ -90,7 +93,7 @@ internal object FaceAuthCapsuleHooker {
         val securityMonitor = security.getDeclaredField("mUpdateMonitor").apply { isAccessible = true }
         listOf("mKeyguardShowing", "mKeyguardOccluded", "mGoingToSleep", "mSwitchingUser", "mContext")
             .forEach(type::getDeclaredField)
-        Reflect.findDeclaredMethodExact(type, "isFaceAuthRunning")
+        Reflect.findDeclaredMethodExact(type, if (oxygen15Host) "isFaceDetectionRunning" else "isFaceAuthRunning")
         Reflect.findDeclaredMethodExact(type, "getUserUnlockedWithBiometric", int)
         Reflect.findDeclaredMethodExact(type, "getCurrentUser")
         val outer = callback.declaredFields.single { type.isAssignableFrom(it.type) }.apply { isAccessible = true }
@@ -101,7 +104,7 @@ internal object FaceAuthCapsuleHooker {
             if (method == waking && state.phase == FaceAuthCapsuleState.Phase.Hidden) main.postDelayed(tick, 100L)
         } }
         observeCredential(credential, securityMonitor)
-        after(runChanged) { p -> onMain {
+        if (runChanged != null) after(runChanged) { p -> onMain {
             remember(outer.get(p.thisObject) ?: return@onMain)
             if (running()) {
                 if (enabled() && locked()) start()
@@ -136,8 +139,8 @@ internal object FaceAuthCapsuleHooker {
             reconcile()
         } }
         after(error) { p -> onMain {
-            p.thisObject?.let(::remember)
-            val code = p.args[0] as? Int
+            (if (oxygen15Host) p.args[0] else p.thisObject)?.let(::remember)
+            val code = p.args[if (oxygen15Host) 1 else 0] as? Int
             if (code == 5 || code == 10) state.stopped(SystemClock.uptimeMillis())
             else if (enabled() && locked()) state.finish(false, SystemClock.uptimeMillis())
             reconcile()
@@ -156,7 +159,7 @@ internal object FaceAuthCapsuleHooker {
                 reconcile()
             } }
         }
-        runCatching { native.hook(loader) }.onFailure {
+        runCatching { native.hook(loader, oxygen15Host) }.onFailure {
             HookLog.w(TAG, "Native face glyph adapter unavailable; other lockscreen tips retained", it)
         }
         avoidance.hook(loader)
@@ -201,7 +204,7 @@ internal object FaceAuthCapsuleHooker {
         return locked && !flag("mKeyguardOccluded")
     }
     private fun running() = monitor.get()?.let {
-        Reflect.callMethod(it, "isFaceAuthRunning") == true
+        Reflect.callMethod(it, if (oxygen15Host) "isFaceDetectionRunning" else "isFaceAuthRunning") == true
     } == true
 
     private fun fingerprintAccepted() = monitor.get()?.let { owner ->

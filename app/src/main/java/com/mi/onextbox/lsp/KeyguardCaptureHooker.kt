@@ -40,6 +40,18 @@ internal object KeyguardCaptureHooker {
         install("recorder quick panel") { installRecorderQuickPanel() }
     }
 
+    fun hookOxygen15ScreenshotPolicy(loader: ClassLoader) {
+        if (LspConfig.isKeyguardFeatureEnabledXposed(KeyguardFeature.AodScreenshot)) {
+            install("OOS15 hardware-key AOD screenshot") { installAodScreenshot(loader) }
+        }
+    }
+
+    fun hookOxygen15Recorder(loader: ClassLoader) {
+        if (recordingEnabled()) install("OOS15 recorder screen-off events") {
+            installRecorderEvents(loader, "x3.i", setOf("x3.b", "x3.g", "x3.k"))
+        }
+    }
+
     fun hookColorOs16Recorder(loader: ClassLoader) {
         if (!recordingEnabled()) return
         install("C16 recorder screen-off events") {

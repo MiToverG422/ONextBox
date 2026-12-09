@@ -11,6 +11,7 @@ import android.util.TypedValue
 import android.view.View
 import com.mi.onextbox.lsp.compat.HookConfigSnapshot
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
+import com.mi.onextbox.lsp.compat.ModernHotReloadSession
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Executable
 import java.util.WeakHashMap
@@ -40,16 +41,22 @@ internal object ImmersiveNavigationHooker {
         "com.android.systemui.navigationbar.gestural.NavigationHandle",
     )
 
-    fun hookSystemUi(loader: ClassLoader) {
+    fun hookSystemUi(loader: ClassLoader, oxygen15: Boolean = false) {
+        if (oxygen15) retireOxygen15ColorHooks()
         val immersive = LspConfig.KEY_IMMERSIVE_NAVIGATION
         val dimensions = LspConfig.KEY_NAVIGATION_HANDLE_CUSTOM_LENGTH
         val autoHide = LspConfig.KEY_NAVIGATION_HANDLE_AUTO_HIDE
         SystemUiHookActivation.installReversible("navigation:dimensions", setOf(immersive, dimensions),
-            ::dimensionsEnabled, ::isLegacyResourceTarget) { installHooks("dimen") }
+            ::dimensionsEnabled, ::isLegacyResourceTarget) {
+            installHooks("dimen")
+            if (oxygen15) Oxygen15HandleDimensions.install(loader)
+        }
         SystemUiHookActivation.installReversible("navigation:booleans", setOf(immersive),
             LspConfig::isImmersiveNavigationEnabledXposed, ::isLegacyResourceTarget) { installHooks("bool") }
         SystemUiHookActivation.installReversible("navigation:colors", setOf(autoHide),
-            LspConfig::isNavigationHandleAutoHideEnabledXposed, ::isLegacyResourceTarget) { installHooks("color") }
+            LspConfig::isNavigationHandleAutoHideEnabledXposed, ::isLegacyResourceTarget) {
+            if (oxygen15) Oxygen15HandleAutoHide.install(loader) else installHooks("color")
+        }
         SystemUiHookActivation.installReversible("navigation:opacity", setOf(dimensions),
             LspConfig::isNavigationHandleCustomLengthEnabledXposed,
             legacyTarget = { it.name == "onDraw" && it.declaringClass.name in handleClasses }) {
@@ -57,9 +64,39 @@ internal object ImmersiveNavigationHooker {
         }
     }
 
+    // OOS 15 now fades the handle at draw time. A running older generation can
+    // still own the previous resource hooks even after the preference is switched off.
+    private fun retireOxygen15ColorHooks() {
+        val plan = ModernHotReloadSession.current ?: return
+        for (target in plan.previousTargets) {
+            val group = retiredOxygen15ColorGroup(target) ?: continue
+            plan.retireStableHook(target, "onextbox.systemui.v1:immersive-navigation:$group:${target.toGenericString()}")
+        }
+    }
+
+    internal fun retiredOxygen15ColorGroup(target: Executable): String? {
+        if (target.name !in colorMethods || target.parameterTypes.firstOrNull() != Integer.TYPE) return null
+        val parameters = target.parameterTypes
+        return when (target.declaringClass) {
+            Resources::class.java -> if (parameters.size == 1 ||
+                (parameters.size == 2 && parameters[1] == Resources.Theme::class.java)) "resources" else null
+            TypedArray::class.java -> if ((target.name == "getColor" && parameters.contentEquals(arrayOf(Integer.TYPE, Integer.TYPE))) ||
+                (target.name == "getColorStateList" && parameters.size == 1)) "typed-array" else null
+            else -> null
+        }
+    }
+
     fun isLegacyResourceTarget(target: Executable) =
         target.declaringClass == TypedArray::class.java && target.name == "getLayoutDimension" &&
             target.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType, String::class.java))
+
+    fun hookOxygen15SystemServer() {
+        SystemUiHookActivation.installReversible("navigation:o15-server", setOf(LspConfig.KEY_IMMERSIVE_NAVIGATION),
+            LspConfig::isImmersiveNavigationEnabledXposed, ::isLegacyResourceTarget) {
+            // Replay the same resource overloads as the preceding system_server generation.
+            installHooks(migrateServerHooks = true)
+        }
+    }
 
     fun hook(classLoader: ClassLoader? = null) {
         if (!LspConfig.isImmersiveNavigationEnabledXposed() &&
@@ -105,7 +142,11 @@ internal object ImmersiveNavigationHooker {
         }
     }
 
-    private fun installHooks(only: String? = null) {
+    private fun installHooks(only: String? = null, migrateServerHooks: Boolean = false) {
+        fun install(key: String, executable: Executable, hooker: XposedInterface.Hooker) {
+            if (migrateServerHooks) ModernHookRegistry.installFastMigrating(key, executable, 0, hooker)
+            else ModernHookRegistry.installFast(key, executable, hooker)
+        }
         Resources::class.java.declaredMethods.filter { method ->
             method.parameterTypes.firstOrNull() == Int::class.javaPrimitiveType && when {
                 method.name in colorMethods -> method.parameterTypes.size == 1 ||
@@ -119,7 +160,7 @@ internal object ImmersiveNavigationHooker {
                 else -> "dimen"
             }
             if (only != null && type != only) return@forEach
-            ModernHookRegistry.installFast(
+            install(
                 key = "immersive-navigation:resources:${method.toGenericString()}",
                 executable = method,
                 hooker = XposedInterface.Hooker { chain ->
@@ -140,7 +181,7 @@ internal object ImmersiveNavigationHooker {
         }.forEach { method ->
             val type = if (method.name in colorMethods) "color" else "dimen"
             if (only != null && type != only) return@forEach
-            ModernHookRegistry.installFast(
+            install(
                 key = "immersive-navigation:typed-array:${method.toGenericString()}",
                 executable = method,
                 hooker = XposedInterface.Hooker { chain ->

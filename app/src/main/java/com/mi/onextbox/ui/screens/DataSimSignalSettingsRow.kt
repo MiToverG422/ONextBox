@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun DataSimSignalSettingsRow() {
+    val hasStackedPipeline = com.mi.onextbox.ui.common.rememberSystemAdaptationVersion() != com.mi.onextbox.lsp.SystemAdaptationVersion.OxygenOs15
     val context = LocalContext.current
     val application = context.applicationContext
     val owner = LocalLifecycleOwner.current
@@ -71,7 +72,7 @@ internal fun DataSimSignalSettingsRow() {
                 onCheckedChange = { save(DataSimSignalSettings.KEY, it) },
             )
         }
-        row("independent-only", visible = enabled) { above, below ->
+        row("independent-only", visible = enabled && hasStackedPipeline) { above, below ->
             SettingsToggleRow(
                 title = stringResource(R.string.feature_only_data_sim_independent_title), summary = "",
                 checked = independentOnly, interactionEnabled = savingKey != DataSimSignalSettings.INDEPENDENT_ONLY,

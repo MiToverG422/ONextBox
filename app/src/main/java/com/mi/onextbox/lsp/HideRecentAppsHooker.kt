@@ -25,10 +25,15 @@ internal object HideRecentAppsHooker {
             val packageGetter = task.getDeclaredMethod("getPackageName")
             check(packageGetter.returnType == String::class.java)
             installRunningCardGate(loader, task, packageGetter)
+            val owner = com.mi.onextbox.lsp.compat.HookActivationScope.current
             val replay = RecentTaskHookReplay(base) { concrete -> install(concrete, base, task, packageGetter) }
             HotReloadLifecycle.registerReplay("$TAG:types@${System.identityHashCode(loader)}",
                 capture = replay::capture, replay = { replay.restore(it) })
             replay.restore(null, ModernHotReloadSession.current?.previousTargets.orEmpty())
+            if (SystemAdaptationDetector.current() == SystemAdaptationVersion.OxygenOs15) {
+                listOf("com.android.quickstep.OplusRecentTasksListImpl", "com.android.quickstep.OplusRecentTasksListTaskBarImpl")
+                    .mapNotNull { ModernReflect.findClassIfExists(it, loader) }.forEach(replay::discover)
+            }
             if (base.name == "com.android.quickstep.g") {
                 runCatching {
                     LauncherDexResolver.type(loader, "recent-task-list") { dex ->
@@ -45,7 +50,7 @@ internal object HideRecentAppsHooker {
                         override fun afterHookedMethod(param: MethodHookParam) {
                             if (param.throwable != null) return
                             val concrete = param.thisObject?.javaClass ?: return
-                            runCatching { replay.discover(concrete) }
+                            runCatching { if (owner == null) replay.discover(concrete) else owner.run { replay.discover(concrete) } }
                                 .onFailure { HookLog.w(TAG, "Unsupported recent-task presentation; stock list retained", it) }
                         }
                     })

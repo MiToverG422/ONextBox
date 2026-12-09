@@ -69,20 +69,18 @@ internal object DisplayDensityHooker {
                 }
             }
         }
-        private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == DisplayDensitySettings.KEY) schedule()
-        }
+        private val publications = HostPagePreferenceRefresh(HOOK, setOf(DisplayDensitySettings.KEY), ::schedule)
 
         fun attach() {
             if (attached) return
-            preferences.registerOnSharedPreferenceChangeListener(listener)
             attached = true
+            publications.attach()
             schedule()
         }
 
         fun detach() {
             attached = false
-            preferences.unregisterOnSharedPreferenceChangeListener(listener)
+            publications.detach()
             handler.removeCallbacks(reconcile)
         }
 

@@ -50,6 +50,7 @@ internal object EngineerKeySettings {
         Key("rkp_widevine", "RkpWidevineKey", "RKP widevine"), Key("strongbox", "StrongBoxKey", "StrongBox key"),
         Key("dp_hdcp", "DPHDCPKey", "DP HDCP V2 key"), Key("rkp_avf", "RkpAvfKey", "RKP AVF"),
     )
+    val oxygen15Entries = entries.filterNot { it.id in setOf("dp_hdcp", "rkp_avf") }
     fun pref(key: Key) = "engineer_key_${key.id}"
     val keys = entries.map(::pref).toSet()
     fun mode(context: Context, key: Key) = LspPreferenceStore.prefs(context).getInt(pref(key), 0).coerceIn(0, 3)

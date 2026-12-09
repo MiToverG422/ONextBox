@@ -109,7 +109,7 @@ internal class SystemUiAppearanceHooker private constructor(
             }
         }
         after(barClass, setOf("onAttachedToWindow", "updateLayout"))
-        after(headerClass, setOf("onAttachedToWindow", "onInit", "updateClickAbilities"))
+        after(headerClass, setOf("onAttachedToWindow", "onInit", "updateClickAbilities", "resetSettingsBtn"))
         if (corners != null) after(rowClass, setOf("onAttachedToWindow", "setOnKeyguard", "setHeadsUp",
             "setHeadsUpAnimatingAway", "setPinnedStatus", "initialize", "onDensityOrFontScaleChanged", "reInflateViews"))
         if (customCards != null && corners != null) {
@@ -296,7 +296,7 @@ internal class SystemUiAppearanceHooker private constructor(
         private val setMax = state.returnType.getMethod("setMaxRadius", Float::class.javaPrimitiveType)
         private val stateView = state.returnType.getDeclaredField("targetView").apply { isAccessible = true }
         private val currentMax = outline.getMethod("getMaxRadius")
-        private val stock = outline.getMethod("calculateMaxRadius")
+        private val stock = outline.methods.firstOrNull { it.name == "calculateMaxRadius" && it.parameterCount == 0 }
         private val popup = type.getMethod("isHeadsUpState")
         private val canShowPopup = type.methods.firstOrNull {
             (it.name == "canShowHeadsUp" || it.name.startsWith("canShowHeadsUp$")) &&
@@ -341,7 +341,16 @@ internal class SystemUiAppearanceHooker private constructor(
         }
 
         fun apply(view: View, dp: Float) {
-            val resting = stock.invoke(view) as Float
+            val resting = stock?.invoke(view) as? Float ?: run {
+                // OxygenOS 15 selects the resting radius directly in its outline initializer.
+                val res = view.resources
+                val clip = res.getIdentifier("config_clipNotificationsToOutline", "bool", "com.android.systemui")
+                val shadow = clip != 0 && res.getBoolean(clip)
+                val id = res.getIdentifier(if (shadow) "notification_shadow_radius" else "notification_corner_radius",
+                    "dimen", "com.android.systemui")
+                if (id == 0) return
+                if (shadow) res.getDimension(id) else res.getDimensionPixelSize(id).toFloat()
+            }
             var selected = (dp * view.resources.displayMetrics.density).coerceAtLeast(.001f)
             if (rowClass?.isInstance(view) == true && bundle?.getBoolean(view) == true) {
                 val header = view.resources.getIdentifier("notification_bundle_header_height", "dimen", "com.android.systemui")

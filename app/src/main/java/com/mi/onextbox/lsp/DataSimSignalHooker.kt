@@ -23,19 +23,19 @@ internal object DataSimSignalHooker {
     private const val OWNER = "$TAG:owner"
     private const val DATA_CHANGED = "android.intent.action.ACTION_DEFAULT_DATA_SUBSCRIPTION_CHANGED"
 
-    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
+    fun hook(loader: ClassLoader, stackedPipeline: Boolean = true) = SystemUiHookActivation.installReversible(
         OWNER,
         setOf(DataSimSignalSettings.KEY, StatusBarLayoutSettings.ORDER_ENABLED, StatusBarLayoutSettings.SIM_ENABLED),
         { DataSimSignalSettings.enabledXposed() || StatusBarLayoutSettings.simEnabledXposed() },
-    ) { install(loader) }
+    ) { install(loader, stackedPipeline) }
 
-    private fun install(loader: ClassLoader) {
+    private fun install(loader: ClassLoader, stackedPipeline: Boolean) {
         runCatching {
             val controller = HostClassLookup.load("com.android.systemui.statusbar.phone.ui.StatusBarIconControllerImpl", false, loader)
             val update = controller.getDeclaredMethod("setNewMobileIconSubIds", List::class.java)
             val contextField = controller.getDeclaredField("mContext").apply { isAccessible = true }
-            val stack = HostClassLookup.load("com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.MobileIconsViewModel\$isStackable\$1", false, loader)
-            val calculateStack = stack.getDeclaredMethod("invokeSuspend", Any::class.java)
+            val stack = if (stackedPipeline) HostClassLookup.load("com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.MobileIconsViewModel\$isStackable\$1", false, loader) else null
+            val calculateStack = stack?.getDeclaredMethod("invokeSuspend", Any::class.java)
             val owner = Owner(update)
             ModernHookRegistry.installCompatMigrating("$TAG:icons", update, 0, object : ModernMethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
@@ -50,7 +50,7 @@ internal object DataSimSignalHooker {
                     HotReloadLifecycle.afterCommit { owner.attach(context.applicationContext) }
                 }
             })
-            ModernHookRegistry.installCompatMigrating("$TAG:stack", calculateStack, 0, object : ModernMethodHook() {
+            if (calculateStack != null) ModernHookRegistry.installCompatMigrating("$TAG:stack", calculateStack, 0, object : ModernMethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (param.throwable == null && param.result is Boolean &&
                         (DataSimSignalRules.forceIndependent(DataSimSignalSettings.enabledXposed(),
@@ -59,7 +59,7 @@ internal object DataSimSignalHooker {
             })
             HotReloadLifecycle.register(OWNER, capture = owner::capture, detach = owner::detach,
                 restore = owner::restore, resumeAfterRejection = owner::scheduleRefresh)
-            stack.declaredMethods.filter { it.name == "invoke" }.forEach {
+            stack?.declaredMethods.orEmpty().filter { it.name == "invoke" }.forEach {
                 runCatching { ModernHookRuntime.requireModule().deoptimize(it) }
                     .onFailure { error -> HookLog.w(TAG, "Could not deoptimize stacked-layout caller", error) }
             }

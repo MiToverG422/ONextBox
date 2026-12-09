@@ -3,12 +3,13 @@ package com.mi.onextbox.lsp
 /** Scope eligibility is separate from the resource owners' runtime readiness checks. */
 internal object ModuleHotReloadPolicy {
     val supportedPackages: Set<String> = setOf(
+        RegionalAppPackages.PHONE_MANAGER_GLOBAL, RegionalAppPackages.SECURE_PAY_GLOBAL,
         RegionalAppPackages.ESIM_GLOBAL, RegionalAppPackages.APP_INSTALLER_GLOBAL,
-        "com.coloros.weather2", "com.android.photopicker", "com.oplus.engineermode",
+        "com.coloros.weather2", RegionalAppPackages.WEATHER_GLOBAL, "com.android.photopicker", "com.oplus.engineermode",
         "com.heytap.pictorial", "com.heytap.browser",
         "system", "com.android.systemui", "com.oplus.screenshot", "com.oplus.screenrecorder",
         "com.android.settings", "com.oplus.securitypermission", "com.oplus.safecenter", "com.android.permissioncontroller",
-        "com.coloros.phonemanager", "com.coloros.colordirectservice", "com.oplus.metis", "com.oplus.ota", "com.oplus.sau",
+        "com.coloros.phonemanager", "com.coloros.colordirectservice", "com.oplus.metis", Oxygen15FluidMedia.PACKAGE, "com.oplus.ota", "com.oplus.sau",
         "com.android.launcher", "com.oplus.notificationmanager", "com.oplus.aod",
         "com.oplus.athena", "com.oplus.euicc", "com.oplus.wallpapers", "com.android.phone", "com.oplus.multiapp",
         "com.google.android.googlequicksearchbox", "com.google.android.apps.messaging",

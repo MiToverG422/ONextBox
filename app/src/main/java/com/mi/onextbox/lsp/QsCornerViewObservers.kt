@@ -1,13 +1,9 @@
 package com.mi.onextbox.lsp
 
-import android.content.SharedPreferences
-import android.os.Handler
-import android.os.Looper
 import android.view.View
 import android.view.ViewTreeObserver
 import com.mi.onextbox.diagnostics.SafeModePolicy
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
-import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
@@ -22,8 +18,6 @@ internal class QsCornerViewObservers(
     private val update: (View) -> Boolean,
 ) {
     private val guards = WeakHashMap<View, Guard>()
-    private val main = Handler(Looper.getMainLooper())
-    private var preferences: SharedPreferences? = null
     @Volatile private var active = false
     private val refresh = Runnable {
         if (active && !HotReloadLifecycle.isRetiring) {
@@ -31,36 +25,23 @@ internal class QsCornerViewObservers(
             onRefresh()
         }
     }
-    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (active && (key == null || key in settingsKeys || key == SafeModePolicy.MANUAL || key == SafeModePolicy.AUTOMATIC)) {
-            main.removeCallbacks(refresh)
-            main.post(refresh)
-        }
-    }
+    private val publications = HostPagePreferenceRefresh(key,
+        settingsKeys + setOf(SafeModePolicy.MANUAL, SafeModePolicy.AUTOMATIC), refresh::run)
 
     init {
         HotReloadLifecycle.register(key, detach = {
             active = false
-            preferences?.unregisterOnSharedPreferenceChangeListener(listener)
-            preferences = null
-            main.removeCallbacks(refresh)
             synchronized(guards) { guards.values.toList() }.forEach { it.dispose() }
         }, resumeAfterRejection = ::activate)
         HotReloadLifecycle.registerReplay("$key:views",
             capture = { synchronized(guards) { guards.keys.toTypedArray() } },
             replay = { saved -> (saved as? Array<*>)?.filterIsInstance<View>()?.forEach(::watch) })
         HotReloadLifecycle.afterCommit(::activate)
+        publications.install()
     }
 
     private fun activate() {
         active = true
-        if (preferences == null) preferences = ModernHookRuntime.remotePreferences("lsp_features")?.also {
-            it.registerOnSharedPreferenceChangeListener(listener)
-        }
-        // Existing drawables should be restored after the new generation has
-        // taken ownership, with the replacement callbacks available.
-        main.removeCallbacks(refresh)
-        main.post(refresh)
     }
 
     fun watch(view: View) {

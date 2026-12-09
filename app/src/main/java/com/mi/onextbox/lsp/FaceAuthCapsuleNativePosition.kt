@@ -7,7 +7,7 @@ import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 
 /** Reads layout parameters even when an empty native capsule is GONE and has never been measured. */
 internal object FaceAuthCapsuleNativePosition {
-    fun read(view: View): FaceAuthCapsuleNativeLayout? = runCatching {
+    fun read(view: View, oxygen15: Boolean = false): FaceAuthCapsuleNativeLayout? = runCatching {
         val height = (Reflect.callMethod(view, "getMaxHeight") as? Int)?.takeIf { it > 0 } ?: return null
         val parent = view.parent as? FrameLayout ?: return null
         if (!parent.isLaidOut || parent.width <= 0 || parent.height <= 0) return null
@@ -31,7 +31,7 @@ internal object FaceAuthCapsuleNativePosition {
         val resources = view.resources
         fun dimension(name: String): Float? = resources.getIdentifier(name, "dimen", "com.oplus.systemui.plugins")
             .takeIf { it != 0 }?.let(resources::getDimension)
-        val minWidth = dimension("capsule_view_min_width") ?: return null
+        val minWidth = dimension(if (oxygen15) "capsule_appear_init_width_height" else "capsule_view_min_width") ?: return null
         val radius = dimension("capsule_corner_radius") ?: return null
         val blankWidth = runCatching { (Reflect.callMethod(view, "getBlankWidth") as? Int)?.toFloat() }.getOrNull()
         val blank = runCatching {

@@ -31,14 +31,30 @@ internal object SmallWindowPolicyHooker {
     private val floatType = Float::class.javaPrimitiveType!!
     private fun enabled(feature: Feature) = LspConfig.isSmallWindowFeatureEnabledXposed(feature)
 
-    fun install(loader: ClassLoader, colorOs16: Boolean = false) {
+    fun install(loader: ClassLoader, colorOs16: Boolean = false, oxygen15: Boolean = false) {
+        if (oxygen15) {
+            fun activate(feature: Feature, owner: String, method: String, install: () -> Unit) {
+                SystemUiHookActivation.installReversible("small-window:o15-server-${feature.key}", setOf(feature.key),
+                    { enabled(feature) }, { it.declaringClass.name == "com.android.server.$owner" && it.name == method }) {
+                    install()
+                }
+            }
+            activate(Feature.HideRecents, "wm.RecentTasks", "getRecentTasksImpl") { installRecents(loader) }
+            activate(Feature.LandscapeRatio, "wm.FlexibleTaskController", "getFlexibleTaskAvailableRatio") { installOxygen15Landscape(loader) }
+            activate(Feature.LargerSize, "wm.OplusZoomSmallScreenParameter", "getCurrentRatioMaxVisualWidth") { installSize(loader) }
+            activate(Feature.CompactCaption, "wm.FlexibleTaskCaptionView", "initCaptionView") { installCaption(loader) }
+            activate(Feature.MuteStashed, "audio.PlaybackActivityMonitor", "releasePlayer") { installMute(loader, true) }
+            activate(Feature.UnlimitedCount, "wm.FlexibleWindowManagerService", "getMaxWinNum") { installOxygen15Count(loader) }
+            activate(Feature.UnlimitedFrameRate, "wm.FlexibleTaskPerformanceManager", "setAppFpsByCoverPro") { installOxygen15FrameRate(loader) }
+            return
+        }
         val groups = listOf(
             Feature.HideRecents to { installRecents(loader) },
             Feature.KeepRunning to { installKeepRunning(loader) },
             Feature.LandscapeRatio to { installLandscape(loader, colorOs16) },
             Feature.LargerSize to { installSize(loader) },
             Feature.CompactCaption to { installCaption(loader) },
-            Feature.MuteStashed to { installMute(loader) },
+            Feature.MuteStashed to { installMute(loader, false) },
             Feature.UnlimitedCount to { installCount(loader) },
         )
         groups.forEach { (feature, install) ->
@@ -72,11 +88,65 @@ internal object SmallWindowPolicyHooker {
             override fun beforeHookedMethod(param: MethodHookParam) { if (before) run(param) }
             override fun afterHookedMethod(param: MethodHookParam) { if (!before) run(param) }
         }
-        ModernHookRegistry.installCompat("small-window-policy:${method.toGenericString()}", method, callback)
+        val key = "small-window-policy:${method.toGenericString()}"
+        if (com.mi.onextbox.lsp.compat.HookActivationScope.current != null) {
+            ModernHookRegistry.installCompatMigrating(key, method, 0, callback)
+        } else ModernHookRegistry.installCompat(key, method, callback)
     }
 
     private fun phone(context: Context?) = context != null &&
         context.resources.configuration.smallestScreenWidthDp in 1..599
+
+    private fun installOxygen15Count(loader: ClassLoader) {
+        val target = wm(loader, "FlexibleWindowManagerService")
+        val atms = target.getDeclaredField("mAtms").apply { isAccessible = true }
+        hook(exact(target, "getMaxWinNum", intType)) { param ->
+            if (!enabled(Feature.UnlimitedCount) || param.args[0] != 1) return@hook
+            val original = param.result as? Int ?: return@hook
+            val manager = atms.get(param.thisObject) ?: return@hook
+            if (!phone(Reflect.getObjectField(manager, "mContext") as? Context)) return@hook
+            val lock = Reflect.getObjectField(manager, "mGlobalLock") ?: return@hook
+            // The host preallocates ArrayLists with this limit. Size it from the real task tree.
+            val count = synchronized(lock) {
+                val root = Reflect.getObjectField(manager, "mRootWindowContainer") ?: return@hook
+                var leaves = 0
+                Reflect.callMethod(root, "forAllLeafTasks", Consumer<Any> { leaves++ }, true)
+                leaves
+            }
+            param.result = SmallWindowRules.growingWindowCapacity(original, count)
+        }
+    }
+
+    private fun installOxygen15FrameRate(loader: ClassLoader) {
+        val target = wm(loader, "FlexibleTaskPerformanceManager")
+        val method = exact(target, "setAppFpsByCoverPro", floatType, String::class.java, intType,
+            wm(loader, "WindowProcessController"))
+        hook(method, before = true) { param ->
+            if (!enabled(Feature.UnlimitedFrameRate)) return@hook
+            val ctx = Reflect.getObjectField(param.thisObject!!, "mContext") as? Context ?: return@hook
+            val power = ctx.getSystemService(android.os.PowerManager::class.java) ?: return@hook
+            if (phone(ctx) && power.currentThermalStatus < android.os.PowerManager.THERMAL_STATUS_MODERATE) {
+                // Zero coverage selects the OEM path that releases its own FPS request.
+                param.args[0] = 0f
+            }
+        }
+    }
+
+    private fun installOxygen15Landscape(loader: ClassLoader) {
+        val target = wm(loader, "FlexibleTaskController")
+        val display = wm(loader, "OplusZoomDisplay")
+        hook(exact(target, "getFlexibleTaskAvailableRatio", wm(loader, "Task"))) { param ->
+            if (!enabled(Feature.LandscapeRatio) || !phone(Reflect.getObjectField(param.thisObject!!, "mContext") as? Context)) return@hook
+            val task = param.args[0] ?: return@hook
+            val activity = Reflect.callMethod(task, "getTopVisibleActivity") ?: return@hook
+            if (!SmallWindowRules.isLandscapeOrientation(Reflect.callMethod(activity, "getRequestedOrientation") as Int)) return@hook
+            val native = param.result as? List<*> ?: return@hook
+            val info = Reflect.callStaticMethod(display, "getInstance") ?: return@hook
+            val ratio = SmallWindowRules.landscapeRatio(Reflect.callMethod(info, "getScreenWidth") as Int,
+                Reflect.callMethod(info, "getScreenHeight") as Int) ?: return@hook
+            if (native.any { it is Float && abs(it - ratio) < 0.01f }) param.result = arrayListOf(ratio)
+        }
+    }
 
     private fun installCount(loader: ClassLoader) {
         val service = wm(loader, "FlexibleWindowManagerService")
@@ -392,9 +462,10 @@ internal object SmallWindowPolicyHooker {
     }
 
     /** A separate shaper multiplies media gain; removing it never sets another policy's volume to 1. */
-    private fun installMute(loader: ClassLoader) {
+    private fun installMute(loader: ClassLoader, oxygen15: Boolean) {
         val target = type(loader, "com.android.server.audio.PlaybackActivityMonitor")
-        val event = exact(target, "playerEvent", intType, intType, IntArray::class.java, intType)
+        val event = if (oxygen15) exact(target, "playerEvent", intType, intType, intType, intType)
+            else exact(target, "playerEvent", intType, intType, IntArray::class.java, intType)
         val release = exact(target, "releasePlayer", intType, intType)
         val controller = wm(loader, "FloatHandleController")
         val add = exact(controller, "updateInfoMapForAdd", wm(loader, "floathandle.FloatHandleInfo"))

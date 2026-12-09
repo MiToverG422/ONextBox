@@ -28,6 +28,7 @@ internal fun PhoneManagerFeaturesPage() {
     val context = LocalContext.current
     val appContext = context.applicationContext
     val owner = LocalLifecycleOwner.current
+    val showRiskCloud = com.mi.onextbox.ui.common.rememberSystemAdaptationVersion() != com.mi.onextbox.lsp.SystemAdaptationVersion.OxygenOs15
     val scope = rememberCoroutineScope()
     var enabled by remember(appContext) { mutableStateOf(PhoneManagerSettings.isEnabled(appContext)) }
     var applying by remember { mutableStateOf(false) }
@@ -58,7 +59,7 @@ internal fun PhoneManagerFeaturesPage() {
             title = stringResource(R.string.phone_manager_skip_countdown_title),
             summary = stringResource(R.string.phone_manager_skip_countdown_summary),
             checked = enabled,
-            hasDividerBelow = true,
+            hasDividerBelow = showRiskCloud,
             interactionEnabled = !applying,
             onCheckedChange = { checked ->
                 if (!applying) {
@@ -83,7 +84,9 @@ internal fun PhoneManagerFeaturesPage() {
                 }
             },
         )
-        com.mi.onextbox.ui.settings.SettingsDivider()
-        PhoneManagerRiskCloudSettingsRow()
+        if (showRiskCloud) {
+            com.mi.onextbox.ui.settings.SettingsDivider()
+            PhoneManagerRiskCloudSettingsRow()
+        }
     }
 }

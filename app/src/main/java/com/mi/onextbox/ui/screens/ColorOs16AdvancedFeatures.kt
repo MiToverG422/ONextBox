@@ -20,8 +20,9 @@ import kotlinx.coroutines.runBlocking
 
 /** Reuse each audited feature's full editor, keeping sliders, selectors and app lists available. */
 @Composable
-internal fun ColorOs16AdvancedFeatureGroups(mode: FeaturePageMode, onOpen: (FeaturePageMode) -> Unit): Set<Int> {
-    val supported = ColorOs16FeatureRegistry.titlesForPage(mode)
+internal fun ColorOs16AdvancedFeatureGroups(mode: FeaturePageMode, onOpen: (FeaturePageMode) -> Unit,
+    supported: Set<Int> = ColorOs16FeatureRegistry.titlesForPage(mode),
+): Set<Int> {
     val handled = mutableSetOf<Int>()
     when (mode) {
         FeaturePageMode.AndroidSystem -> {
@@ -86,6 +87,11 @@ internal fun ColorOs16AdvancedFeatureGroups(mode: FeaturePageMode, onOpen: (Feat
             }
         }
         FeaturePageMode.SystemUiStatusBarNetwork -> {
+            if (R.string.feature_large_network_type_title in supported) {
+                SettingsGroup { LargeNetworkTypeSettingsRow(drawableLabels = true) }
+                handled += setOf(R.string.feature_large_network_type_title, R.string.feature_large_network_position_title,
+                    R.string.feature_large_network_artwork_title, R.string.feature_large_network_lte_title)
+            }
             if (R.string.carrier_name_title in supported) {
                 CarrierNameSettingsGroup()
                 handled += R.string.carrier_name_title
@@ -120,12 +126,12 @@ internal fun ColorOs16AdvancedFeatureGroups(mode: FeaturePageMode, onOpen: (Feat
             val setting = rememberColorOs16Setting(FluidCloudMediaSettings.ENABLED,
                 FluidCloudMediaSettings::isEnabled, FluidCloudMediaSettings::setEnabled)
             if (setting.value) SettingsGroup {
-                SettingsCardRow(title = stringResource(R.string.fluid_media_blacklist_title),
+                SettingsCardRow(title = stringResource(R.string.fluid_media_apps_title),
                     summary = FluidCloudMediaSettings.packages(context).size.toString(), showArrow = true,
                     onClick = { onOpen(FeaturePageMode.SystemUiFluidCloudMediaBlacklist) })
             }
         }
-        FeaturePageMode.SystemUiNotificationCenter -> if (ColorOs16FeaturePolicy.isPageAvailable(FeaturePageMode.NotificationRemoval)) {
+        FeaturePageMode.SystemUiNotificationCenter -> if (com.mi.onextbox.ui.common.rememberSystemAdaptationVersion() == com.mi.onextbox.lsp.SystemAdaptationVersion.ColorOs16 && ColorOs16FeaturePolicy.isPageAvailable(FeaturePageMode.NotificationRemoval)) {
             SettingsGroup {
                 SettingsCardRow(title = stringResource(R.string.notification_removal_title),
                     summary = stringResource(R.string.notification_removal_entry_summary), showArrow = true,

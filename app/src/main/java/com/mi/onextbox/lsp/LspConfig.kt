@@ -651,6 +651,7 @@ object LspConfig {
         AllNumberBadge("launcher_all_number_badge"),
         UnlimitedFolderInput("launcher_unlimited_folder_input"),
         FolderReturnHome("launcher_folder_return_home"),
+        FolderFollowIconCorners("launcher_folder_follow_icon_corners"),
         HideFolderBackground("launcher_hide_folder_background"),
         HideFolderIndicator("launcher_hide_folder_indicator"),
         BlockFolderIndicatorTouch("launcher_block_folder_indicator_touch"),
@@ -914,7 +915,7 @@ object LspConfig {
         "settings_restore_domestic_auxiliary_functions"
     private const val KEY_SETTINGS_RESTORE_SMART_LOCK = "settings_restore_smart_lock"
     private const val KEY_SETTINGS_FORCE_GOOGLE_ENTRY = "settings_force_google_entry"
-    private const val KEY_SETTINGS_C15_ABOUT_LAYOUT = "settings_c15_about_layout"
+    internal const val KEY_SETTINGS_C15_ABOUT_LAYOUT = "settings_c15_about_layout"
     private const val KEY_SETTINGS_SKIP_SPECIAL_PERMISSION_RISK_CONFIRM = "settings_skip_special_permission_risk_confirm"
     private const val KEY_SETTINGS_RESTORE_APP_OPEN_BUTTON = "settings_restore_app_open_button"
     private const val KEY_WALLPAPERS_RED_ONE_ENTRY = "wallpapers_red_one_entry"
@@ -929,13 +930,13 @@ object LspConfig {
     private const val KEY_ESIM_PROFILE_LIMIT_BYPASS = "esim_profile_limit_bypass"
     private const val KEY_MOBILE_NETWORK_HIDE_AI_LINK_BOOST =
         "mobile_network_hide_ai_link_boost"
-    private const val KEY_MOBILE_NETWORK_HIDE_ROAMING_SERVICE =
+    internal const val KEY_MOBILE_NETWORK_HIDE_ROAMING_SERVICE =
         "mobile_network_hide_roaming_service"
     private const val KEY_MOBILE_NETWORK_HIDE_HIGH_DATA_SIM_CARD =
         "mobile_network_hide_high_data_sim_card"
     private const val KEY_MOBILE_NETWORK_HIDE_SMART_CLOUD_ACCELERATION =
         "mobile_network_hide_smart_cloud_acceleration"
-    private const val KEY_MOBILE_NETWORK_HIDE_PHONE_NUMBER =
+    internal const val KEY_MOBILE_NETWORK_HIDE_PHONE_NUMBER =
         "mobile_network_hide_phone_number"
     private const val KEY_MOBILE_NETWORK_FORCE_CARRIER_OPTIONS =
         "mobile_network_force_carrier_options"
