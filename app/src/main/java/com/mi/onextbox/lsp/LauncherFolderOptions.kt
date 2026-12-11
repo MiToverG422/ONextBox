@@ -1,5 +1,6 @@
 package com.mi.onextbox.lsp
 
+import android.app.Activity
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.drawable.GradientDrawable
@@ -31,10 +32,15 @@ internal object LauncherFolderOptions {
         val container = item.getDeclaredField("container").apply { isAccessible = true }
         val start = launcher.getDeclaredMethod("startActivitySafely", View::class.java, Intent::class.java, item)
         val close = launcher.getMethod("closeOpenFolder", Boolean::class.javaPrimitiveType)
-        val pending = WeakHashMap<Any, WeakReference<View>>()
+        val resume = runCatching { launcher.getMethod("onDeferredResumed") }
+            .getOrElse { launcher.getDeclaredMethod("onResume") }
+        val focus = launcher.getMethod("onWindowFocusChanged", Boolean::class.javaPrimitiveType)
+        val resumed = launcher.getMethod("hasBeenResumed")
+        val pending = WeakHashMap<Activity, WeakReference<View>>()
         ModernHookRegistry.installFast("$TAG:start", start) { chain ->
             if (!enabled(LauncherFeature.FolderReturnHome)) return@installFast chain.proceed()
-            val activity = chain.thisObject ?: return@installFast chain.proceed()
+            val activity = chain.thisObject as? Activity ?: return@installFast chain.proceed()
+            pending.remove(activity)
             val opened = open.invoke(null, activity) as? View
             val app = chain.getArg(2)
             val owner = opened?.let(info::get)
@@ -43,14 +49,24 @@ internal object LauncherFolderOptions {
             if (result == true && fromFolder && opened != null) pending[activity] = WeakReference(opened)
             result
         }
-        for (name in listOf("onStop", "onResume")) {
-            ModernHookRegistry.installFast("$TAG:$name", launcher.getDeclaredMethod(name)) { chain ->
-                val activity = chain.thisObject
-                val origin = pending.remove(activity)?.get()
-                if (origin != null && enabled(LauncherFeature.FolderReturnHome) && open.invoke(null, activity) === origin) {
-                    close.invoke(activity, false)
-                }
-                chain.proceed()
+        // The app launch may be interrupted before onStop. Let Launcher finish its own
+        // return callbacks before asking the original folder to animate its blur away.
+        for (method in listOf(resume, focus)) {
+            ModernHookRegistry.installFast("$TAG:${method.name}", method) { chain ->
+                val result = chain.proceed()
+                val activity = chain.thisObject as? Activity ?: return@installFast result
+                if (method == focus && chain.getArg(0) != true) return@installFast result
+                if (!pending.containsKey(activity) || !activity.hasWindowFocus()) return@installFast result
+                runCatching {
+                    if (resumed.invoke(activity) == true) {
+                        val origin = pending.remove(activity)?.get()
+                        if (origin != null && origin.isAttachedToWindow && enabled(LauncherFeature.FolderReturnHome) &&
+                            open.invoke(null, activity) === origin) {
+                            close.invoke(activity, true)
+                        }
+                    }
+                }.onFailure { HookLog.w(TAG, "Unable to close folder on return", it) }
+                result
             }
         }
     }
