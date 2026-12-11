@@ -48,7 +48,7 @@ internal object FluidCloudBrowserRules {
             !target.host.isNullOrBlank()
         if (isWeb(uri)) return value
         if (!uri.scheme.equals("heytapbrowser", true) || !uri.host.equals("webpage", true) ||
-            uri.rawUserInfo != null || uri.port != -1 || uri.rawPath !in listOf("", "/")) return null
+            uri.rawUserInfo != null || uri.port != -1 || uri.rawPath !in listOf("", "/", "/view")) return null
         fun decode(part: String) = URLDecoder.decode(part, "UTF-8")
         return runCatching {
             val urls = uri.rawQuery.orEmpty().split('&').mapNotNull { entry ->

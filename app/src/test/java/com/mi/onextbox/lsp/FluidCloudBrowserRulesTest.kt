@@ -113,6 +113,15 @@ class FluidCloudBrowserRulesTest {
     }
 
     @Test
+    fun colorOs17ViewRoutePreservesTheNestedUrl() {
+        val wrapper = "heytapbrowser://webpage/view?launchScene=0&url=https%3A%2F%2Fexample.com%2Fa%3Fx%3D%252B%23part"
+        assertEquals("https://example.com/a?x=%2B#part",
+            FluidCloudBrowserRules.launchUrl("android.intent.action.VIEW", wrapper, null, null))
+        assertEquals(null, FluidCloudBrowserRules.webUrl(wrapper.replace("/view?", "/view/other?")))
+        assertEquals(null, FluidCloudBrowserRules.webUrl(wrapper + "&url=https://other.example/"))
+    }
+
+    @Test
     fun invalidAndNonWebBrowserRoutesRemainUntouched() {
         listOf(null, "", "heytapbrowser://webpage", "heytapbrowser://search?url=https://example.com",
             "heytapbrowser://webpage?url=javascript%3Aalert(1)",
