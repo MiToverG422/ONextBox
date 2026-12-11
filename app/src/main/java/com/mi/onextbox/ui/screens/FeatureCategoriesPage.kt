@@ -32,7 +32,7 @@ internal fun DesktopCategoriesPage(onOpen: (FeaturePageMode) -> Unit) {
 }
 
 @Composable
-internal fun SystemUiCategoriesPage(onOpen: (FeaturePageMode) -> Unit) {
+internal fun SystemUiCategoriesPage(onOpen: (FeaturePageMode) -> Unit, oxygen15: Boolean = false) {
     FeatureCategoryLinks(
         entries = listOf(
             FeatureCategoryLink(
@@ -91,13 +91,13 @@ internal fun SystemUiCategoriesPage(onOpen: (FeaturePageMode) -> Unit) {
                 R.string.feature_group_native,
                 R.string.feature_system_ui_native_entry_summary,
             ),
-        ),
+        ).filter { !oxygen15 || it.page in oxygen15SystemUiPages },
         onOpen = onOpen,
     )
 }
 
 @Composable
-internal fun StatusBarCategoriesPage(onOpen: (FeaturePageMode) -> Unit) {
+internal fun StatusBarCategoriesPage(onOpen: (FeaturePageMode) -> Unit, oxygen15: Boolean = false) {
     FeatureCategoryLinks(
         entries = listOf(
             FeatureCategoryLink(FeaturePageMode.SystemUiStatusBarLayout, R.string.statusbar_layout_group, R.string.statusbar_category_layout_summary),
@@ -106,7 +106,7 @@ internal fun StatusBarCategoriesPage(onOpen: (FeaturePageMode) -> Unit) {
             FeatureCategoryLink(FeaturePageMode.SystemUiStatusBarPower, R.string.power_indicator_title, R.string.statusbar_category_power_summary),
             FeatureCategoryLink(FeaturePageMode.SystemUiStatusBarBattery, R.string.status_bar_group_battery, R.string.statusbar_category_battery_summary),
             FeatureCategoryLink(FeaturePageMode.SystemUiStatusBarInteraction, R.string.status_bar_group_interaction, R.string.statusbar_category_interaction_summary),
-        ),
+        ).filter { !oxygen15 || it.page in oxygen15SystemUiPages },
         onOpen = onOpen,
     )
 }

@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun SystemUiFeaturesPage(
     mode: FeaturePageMode,
+    oxygen15: Boolean,
     onOpenSubPage: (FeaturePageMode) -> Unit,
     nativeNotifyIconEnabled: Boolean,
     onNativeNotifyIconEnabledChange: (Boolean) -> Unit,
@@ -145,7 +146,7 @@ internal fun SystemUiFeaturesPage(
         FeaturePageMode.SystemUiClock -> {
             ClockPeriodSettingsGroup()
         }
-        FeaturePageMode.SystemUiStatusBar -> StatusBarCategoriesPage(onOpenSubPage)
+        FeaturePageMode.SystemUiStatusBar -> StatusBarCategoriesPage(onOpenSubPage, oxygen15)
         FeaturePageMode.SystemUiStatusBarLayout -> {
             StatusBarLayoutSettingsGroup { onOpenSubPage(FeaturePageMode.SystemUiIconOrder) }
         }
@@ -155,20 +156,22 @@ internal fun SystemUiFeaturesPage(
             CarrierNameSettingsGroup()
             SettingsSection(title = stringResource(R.string.feature_large_network_type_title))
             SettingsGroup {
-                LargeNetworkTypeSettingsRow()
+                LargeNetworkTypeSettingsRow(drawableLabels = oxygen15)
             }
             SettingsSection(title = stringResource(R.string.status_bar_group_network))
             SettingsGroup {
                 DataSimSignalSettingsRow()
-                SettingsToggleRow(
-                    title = stringResource(R.string.feature_international_network_display_title),
-                    summary = stringResource(R.string.feature_international_network_display_summary),
-                    checked = systemUiInternationalNetworkDisplayEnabled,
-                    onCheckedChange = onSystemUiInternationalNetworkDisplayEnabledChange,
-                    hasDividerAbove = true,
-                    hasDividerBelow = true,
-                )
-                SettingsDivider()
+                if (!oxygen15) {
+                    SettingsToggleRow(
+                        title = stringResource(R.string.feature_international_network_display_title),
+                        summary = stringResource(R.string.feature_international_network_display_summary),
+                        checked = systemUiInternationalNetworkDisplayEnabled,
+                        onCheckedChange = onSystemUiInternationalNetworkDisplayEnabledChange,
+                        hasDividerAbove = true,
+                        hasDividerBelow = true,
+                    )
+                    SettingsDivider()
+                }
                 SettingsToggleRow(
                     title = stringResource(R.string.feature_hide_mobile_roaming_indicator_title),
                     summary = stringResource(R.string.feature_hide_mobile_roaming_indicator_summary),
@@ -206,24 +209,28 @@ internal fun SystemUiFeaturesPage(
         }
         FeaturePageMode.SystemUiStatusBarInteraction -> {
             SettingsGroup {
-                StatusBarInteractionSettingsRows(hasFollowingRow = true)
-                SettingsDivider()
-                StatusBarKeepSettingsRow(hasDividerAbove = true)
+                StatusBarInteractionSettingsRows(hasFollowingRow = !oxygen15, oxygen15 = oxygen15)
+                if (!oxygen15) {
+                    SettingsDivider()
+                    StatusBarKeepSettingsRow(hasDividerAbove = true)
+                }
             }
         }
         FeaturePageMode.SystemUiNotificationCenter -> {
             SystemUiAppearanceGroup(statusBar = false)
             SettingsSection(title = stringResource(R.string.custom_group_notification_display))
             SettingsGroup {
-                SettingsToggleRow(
-                    title = stringResource(R.string.feature_international_notification_style_title),
-                    summary = stringResource(R.string.feature_international_notification_style_summary),
-                    checked = systemUiInternationalNotificationStyleEnabled,
-                    onCheckedChange = onSystemUiInternationalNotificationStyleEnabledChange,
-                    hasDividerBelow = true,
-                )
-                SettingsDivider()
-                RetainLockscreenNotificationsSettingsRow(hasDividerAbove = true, hasDividerBelow = false)
+                if (!oxygen15) {
+                    SettingsToggleRow(
+                        title = stringResource(R.string.feature_international_notification_style_title),
+                        summary = stringResource(R.string.feature_international_notification_style_summary),
+                        checked = systemUiInternationalNotificationStyleEnabled,
+                        onCheckedChange = onSystemUiInternationalNotificationStyleEnabledChange,
+                        hasDividerBelow = true,
+                    )
+                    SettingsDivider()
+                }
+                RetainLockscreenNotificationsSettingsRow(hasDividerAbove = !oxygen15, hasDividerBelow = false)
             }
             SettingsSection(title = stringResource(R.string.custom_group_notification_clear))
             SettingsGroup {

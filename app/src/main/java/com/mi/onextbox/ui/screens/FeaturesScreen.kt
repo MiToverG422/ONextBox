@@ -1660,11 +1660,9 @@ private fun FeatureSubPage(
     onOpenSubPage: (FeaturePageMode) -> Unit,
     pushMonitorRefresh: Int,
 ) {
-    if (rememberSystemAdaptationVersion() == SystemAdaptationVersion.OxygenOs15 && mode in oxygen15SystemUiPages) {
-        Oxygen15SystemUiFeatures(mode, onOpenSubPage)
-        return
-    }
-    if (rememberSystemAdaptationVersion() == SystemAdaptationVersion.ColorOs16 &&
+    val version = rememberSystemAdaptationVersion()
+    val oxygen15 = version == SystemAdaptationVersion.OxygenOs15
+    if (version == SystemAdaptationVersion.ColorOs16 &&
         mode != FeaturePageMode.Coui && mode != FeaturePageMode.SoftLightGlass && mode != FeaturePageMode.LiquidGlass && mode != FeaturePageMode.Aod && mode != FeaturePageMode.SystemMessages) {
         ColorOs16Features(mode, onOpenSubPage)
         return
@@ -1699,20 +1697,21 @@ private fun FeatureSubPage(
             onOpenSubPage = onOpenSubPage,
         )
         FeaturePageMode.DesktopIosMotion -> LauncherIosMotionPage()
-        FeaturePageMode.NotificationRemoval -> NotificationRemovalPage()
-        FeaturePageMode.SystemUi -> SystemUiCategoriesPage(onOpenSubPage)
+        FeaturePageMode.NotificationRemoval -> NotificationRemovalPage(oxygen15)
+        FeaturePageMode.SystemUi -> SystemUiCategoriesPage(onOpenSubPage, oxygen15)
         FeaturePageMode.SystemUiIconOrder -> StatusBarIconOrderPage()
         FeaturePageMode.SystemUiCornerSettings -> QsTileCornerSettingsPage()
         FeaturePageMode.SystemUiPercentageSettings -> QsSliderPercentageSettingsPage()
         FeaturePageMode.SystemUiSideVolumePercentageSettings -> QsSliderPercentageSettingsPage(sideVolume = true)
-        FeaturePageMode.SystemUiFluidCloud -> FluidCloudFeaturesPage(onOpenSubPage)
+        FeaturePageMode.SystemUiFluidCloud -> FluidCloudFeaturesPage(onOpenSubPage, oxygen15)
         FeaturePageMode.SystemUiFluidCloudMediaBlacklist -> Unit
         FeaturePageMode.DesktopHiddenApps -> Unit
-        FeaturePageMode.SystemUiSmallWindow -> SmallWindowFeaturesPage()
-        FeaturePageMode.SystemUiLockScreen -> KeyguardInteractionSettings()
+        FeaturePageMode.SystemUiSmallWindow -> SmallWindowFeaturesPage(oxygen15)
+        FeaturePageMode.SystemUiLockScreen -> KeyguardInteractionSettings(oxygen15)
         FeaturePageMode.SystemUiNavigationBar -> NavigationBarFeaturesPage()
         FeaturePageMode.SystemUiBackGesture, FeaturePageMode.SystemUiBackGestureArea -> BackGestureFeaturesPage(
             areaPage = mode == FeaturePageMode.SystemUiBackGestureArea,
+            showStyles = !oxygen15,
             onOpenArea = { onOpenSubPage(FeaturePageMode.SystemUiBackGestureArea) },
         )
         FeaturePageMode.Screenshot -> CaptureFeaturesPage(LspConfig.KeyguardFeature.AodScreenshot)
@@ -1746,6 +1745,7 @@ private fun FeatureSubPage(
         FeaturePageMode.SystemUiStatusBarInteraction,
         FeaturePageMode.SystemUiNotificationCenter,
         FeaturePageMode.SystemUiControlCenter -> SystemUiFeaturesPage(
+            oxygen15 = oxygen15,
             mode = mode,
             onOpenSubPage = onOpenSubPage,
             nativeNotifyIconEnabled = nativeNotifyIconEnabled,

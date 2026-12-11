@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun FluidCloudFeaturesPage(onOpen: (FeaturePageMode) -> Unit) {
+internal fun FluidCloudFeaturesPage(onOpen: (FeaturePageMode) -> Unit, oxygen15: Boolean = false) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -83,36 +83,38 @@ internal fun FluidCloudFeaturesPage(onOpen: (FeaturePageMode) -> Unit) {
             prefs.unregisterOnSharedPreferenceChangeListener(listener)
         }
     }
-    SettingsSection(title = stringResource(R.string.feature_fluid_cloud_card_group))
-    SettingsGroup {
-        SettingsToggleRow(
-            title = stringResource(R.string.feature_fluid_cloud_material_title),
-            summary = "",
-            checked = enabled,
-            onCheckedChange = { checked ->
-                if (applying) return@SettingsToggleRow
-                applying = true
-                enabled = checked
-                scope.launch {
-                    try {
-                        val success = withContext(Dispatchers.IO) {
-                            LspConfig.setFluidCloudMaterialEnabled(context, checked)
-                            LspConfig.isFluidCloudMaterialEnabled(context) == checked
-                        }
-                        if (!success) {
+    if (!oxygen15) {
+        SettingsSection(title = stringResource(R.string.feature_fluid_cloud_card_group))
+        SettingsGroup {
+            SettingsToggleRow(
+                title = stringResource(R.string.feature_fluid_cloud_material_title),
+                summary = "",
+                checked = enabled,
+                onCheckedChange = { checked ->
+                    if (applying) return@SettingsToggleRow
+                    applying = true
+                    enabled = checked
+                    scope.launch {
+                        try {
+                            val success = withContext(Dispatchers.IO) {
+                                LspConfig.setFluidCloudMaterialEnabled(context, checked)
+                                LspConfig.isFluidCloudMaterialEnabled(context) == checked
+                            }
+                            if (!success) {
+                                Toast.makeText(context, R.string.feature_fluid_cloud_material_failed, Toast.LENGTH_LONG).show()
+                            }
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
                             Toast.makeText(context, R.string.feature_fluid_cloud_material_failed, Toast.LENGTH_LONG).show()
+                        } finally {
+                            enabled = LspConfig.isFluidCloudMaterialEnabled(context)
+                            applying = false
                         }
-                    } catch (cancel: CancellationException) {
-                        throw cancel
-                    } catch (_: Exception) {
-                        Toast.makeText(context, R.string.feature_fluid_cloud_material_failed, Toast.LENGTH_LONG).show()
-                    } finally {
-                        enabled = LspConfig.isFluidCloudMaterialEnabled(context)
-                        applying = false
                     }
-                }
-            },
-        )
+                },
+            )
+        }
     }
     SettingsSection(title = stringResource(R.string.fluid_media_group))
     FeatureAnimatedGroup {
@@ -152,6 +154,7 @@ internal fun FluidCloudFeaturesPage(onOpen: (FeaturePageMode) -> Unit) {
             )
         }
     }
+    if (oxygen15) return
     SettingsSection(title = stringResource(R.string.fluid_browser_group))
     SettingsGroup {
         SettingsToggleRow(

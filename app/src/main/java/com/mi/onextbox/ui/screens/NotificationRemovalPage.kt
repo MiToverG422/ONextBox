@@ -24,7 +24,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun NotificationRemovalPage() {
+internal fun NotificationRemovalPage(oxygen15: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val writeLock = remember { Mutex() }
@@ -41,7 +41,8 @@ internal fun NotificationRemovalPage() {
         Triple(Feature.HotspotPowerConsumption, R.string.notification_removal_hotspot, 0),
         Triple(Feature.MuteNotifications, R.string.notification_removal_mute, 0),
         Triple(Feature.GtMode, R.string.notification_removal_gt, 0),
-    )
+    ).filter { !oxygen15 || ColorOs16FeaturePolicy.isFeatureAvailable(
+        com.mi.onextbox.lsp.SystemAdaptationVersion.OxygenOs15, FeaturePageMode.NotificationRemoval, it.second) }
 
     SettingsGroup {
         options.forEachIndexed { index, (feature, title, summary) ->

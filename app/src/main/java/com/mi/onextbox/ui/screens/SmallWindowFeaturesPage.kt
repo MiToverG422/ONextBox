@@ -26,7 +26,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun SmallWindowFeaturesPage() {
+internal fun SmallWindowFeaturesPage(oxygen15: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -74,7 +74,10 @@ internal fun SmallWindowFeaturesPage() {
             Triple(Feature.CompactCaption, R.string.small_window_compact_caption, R.string.small_window_compact_caption_summary),
         ),
     )
-    groups.forEach { (groupTitle, options) ->
+    groups.forEach { (groupTitle, rows) ->
+        val options = rows.filter { !oxygen15 || ColorOs16FeaturePolicy.isFeatureAvailable(
+            com.mi.onextbox.lsp.SystemAdaptationVersion.OxygenOs15, FeaturePageMode.SystemUiSmallWindow, it.second) }
+        if (options.isEmpty()) return@forEach
         SettingsSection(stringResource(groupTitle))
         SettingsGroup {
             options.forEachIndexed { index, (feature, title, summary) ->
