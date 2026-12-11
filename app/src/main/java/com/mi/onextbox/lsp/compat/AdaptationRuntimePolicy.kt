@@ -26,7 +26,7 @@ internal object AdaptationRuntimePolicy {
         com.mi.onextbox.lsp.Oxygen15FluidMedia.PACKAGE, com.mi.onextbox.lsp.SmartSidebarSettings.PACKAGE_NAME, "com.oplus.notificationmanager", "com.android.launcher", "com.oplus.battery", "com.android.settings", "com.android.phone",
         RegionalAppPackages.WEATHER_GLOBAL, "com.oplus.screenshot", "com.oplus.screenrecorder", "com.android.systemui",
         SystemExtrasSettings.ENGINEER, RegionalAppPackages.PHONE_MANAGER_GLOBAL, RegionalAppPackages.SECURE_PAY_GLOBAL,
-        SoftwareUpdateSettings.PACKAGE_NAME, SoftwareUpdateSettings.SYSTEM_FILES_PACKAGE_NAME,
+        SoftwareUpdateSettings.PACKAGE_NAME, SoftwareUpdateSettings.SYSTEM_FILES_PACKAGE_NAME, SoftwareUpdateSettings.DOWNLOAD_PROVIDER,
     )
 
     fun allowsPackage(version: SystemAdaptationVersion, packageName: String): Boolean =

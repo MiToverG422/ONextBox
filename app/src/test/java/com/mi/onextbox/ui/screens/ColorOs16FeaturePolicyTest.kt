@@ -83,7 +83,7 @@ class ColorOs16FeaturePolicyTest {
         val search = featureSearchEntries(oos)
         assertFalse(search.any { it.title == R.string.settings_home_hide_guide_title })
         assertFalse(enabledFeatureEntries(oos).any { it.title == R.string.settings_home_hide_guide_title })
-        assertEquals(8, search.count { it.page == FeaturePageMode.SoftwareUpdate })
+        assertEquals(9, search.count { it.page == FeaturePageMode.SoftwareUpdate })
         val battery = search.filter { it.page == FeaturePageMode.Battery }
         assertEquals(6, battery.size)
         assertTrue(search.any { it.page == FeaturePageMode.SettingsAppearance })

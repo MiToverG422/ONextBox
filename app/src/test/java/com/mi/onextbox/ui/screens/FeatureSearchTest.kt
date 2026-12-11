@@ -58,8 +58,8 @@ class FeatureSearchTest {
         }
     }
 
-    @Test fun softwareUpdateHasOneDestinationForAllTenFeatures() {
-        assertEquals(10, SoftwareUpdateFeatureItems.all.size)
+    @Test fun softwareUpdateHasOneDestinationForAllFeatures() {
+        assertEquals(11, SoftwareUpdateFeatureItems.all.size)
         SoftwareUpdateFeatureItems.all.forEach { item ->
             val entry = FeatureSearchIndex.entries.single { it.title == item.title }
             assertEquals(FeaturePageMode.SoftwareUpdate, entry.page)

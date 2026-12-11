@@ -9,10 +9,10 @@ import org.junit.Test
 class SoftwareUpdatePageContractTest {
     @Test fun everyFeatureHasExactlyOneRowAndFourJoinedGroups() {
         assertEquals(SoftwareUpdateFeature.entries.toSet(), SoftwareUpdateFeatureItems.all.map { it.feature }.toSet())
-        assertEquals(listOf(3, 2, 4, 1), listOf(SoftwareUpdateFeatureItems.checks.size, SoftwareUpdateFeatureItems.blocking.size,
+        assertEquals(listOf(3, 2, 5, 1), listOf(SoftwareUpdateFeatureItems.checks.size, SoftwareUpdateFeatureItems.blocking.size,
             SoftwareUpdateFeatureItems.automatic.size, SoftwareUpdateFeatureItems.information.size))
-        assertEquals(10, SoftwareUpdateFeatureItems.all.map { it.title }.distinct().size)
-        assertEquals(10, SoftwareUpdateFeatureItems.all.map { it.summary }.distinct().size)
+        assertEquals(11, SoftwareUpdateFeatureItems.all.map { it.title }.distinct().size)
+        assertEquals(11, SoftwareUpdateFeatureItems.all.map { it.summary }.distinct().size)
     }
 
     @Test fun sharedRowsProvideJoinedCardsAndDividersForBothUiStyles() {
@@ -39,7 +39,7 @@ class SoftwareUpdatePageContractTest {
 
     @Test fun translatedStringsAndFormatArgumentsMatchInAllExistingCoreLocales() {
         val baseline = strings("values")
-        assertEquals(46, baseline.size)
+        assertEquals(48, baseline.size)
         assertTrue(baseline.keys.containsAll(listOf("ota_details_source_links", "ota_details_link_failed_code",
             "ota_details_link_auth_unavailable", "ota_details_link_timeout", "ota_details_link_network", "ota_details_link_failed")))
         listOf("values-zh-rCN", "values-zh-rTW", "values-b+yue+Hant", "values-ja", "values-ja-rCN",

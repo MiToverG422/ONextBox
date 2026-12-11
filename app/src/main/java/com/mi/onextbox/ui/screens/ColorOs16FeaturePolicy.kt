@@ -143,7 +143,8 @@ internal object ColorOs16FeaturePolicy {
     )
 
     fun isFeatureAvailable(version: SystemAdaptationVersion, page: FeaturePageMode, title: Int): Boolean =
-        if (title == R.string.settings_oneplus_direct_account) version == SystemAdaptationVersion.OxygenOs15 && page == FeaturePageMode.SettingsAppearance
+        if (title == R.string.ota_vpn_files_title) version == SystemAdaptationVersion.OxygenOs15 && page == FeaturePageMode.SoftwareUpdate
+        else if (title == R.string.settings_oneplus_direct_account) version == SystemAdaptationVersion.OxygenOs15 && page == FeaturePageMode.SettingsAppearance
         else if (version == SystemAdaptationVersion.OxygenOs15) when (page) {
             in oxygen15SystemUiPages -> oxygen15SystemUiEntries.any { page in it.pages && title in it.titles }
             FeaturePageMode.AndroidSystem -> title in setOf(R.string.display_density_title, R.string.feature_system_root_detection_title, R.string.feature_screen_capture_title)
@@ -254,7 +255,8 @@ internal fun featureRestartPackages(mode: FeaturePageMode, version: SystemAdapta
         FeaturePageMode.Aod -> listOf("com.android.systemui")
         FeaturePageMode.PhoneManager -> listOf(com.mi.onextbox.lsp.RegionalAppPackages.PHONE_MANAGER_GLOBAL)
         FeaturePageMode.SecurePay -> listOf(com.mi.onextbox.lsp.RegionalAppPackages.SECURE_PAY_GLOBAL)
-        FeaturePageMode.EngineerMode, FeaturePageMode.MobileNetwork, FeaturePageMode.SoftwareUpdate -> featureRestartPackages(mode)
+        FeaturePageMode.SoftwareUpdate -> featureRestartPackages(mode) + com.mi.onextbox.lsp.SoftwareUpdateSettings.DOWNLOAD_PROVIDER
+        FeaturePageMode.EngineerMode, FeaturePageMode.MobileNetwork -> featureRestartPackages(mode)
         FeaturePageMode.Battery -> listOf("com.oplus.battery")
         FeaturePageMode.Settings, in oxygen15SettingsPages -> listOf("com.android.settings")
         else -> emptyList()

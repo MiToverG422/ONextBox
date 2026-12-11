@@ -1123,6 +1123,8 @@
     <string name="ota_blocking_group">更新のブロック</string>
     <string name="ota_block_system_title">システム更新をブロック</string>
     <string name="ota_block_system_summary">新しいシステム OTA バージョンの検出を停止</string>
+    <string name="ota_vpn_files_title">VPN 経由のシステムファイル更新を許可</string>
+    <string name="ota_vpn_files_summary">VPN が使用する Wi-Fi またはモバイル回線でダウンロード可否を判定します。</string>
     <string name="ota_block_files_title">システムファイル更新をブロック</string>
     <string name="ota_block_files_summary">システムファイル更新の確認を停止</string>
 

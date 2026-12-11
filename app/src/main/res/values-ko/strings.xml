@@ -1123,6 +1123,8 @@
     <string name="ota_blocking_group">업데이트 차단</string>
     <string name="ota_block_system_title">시스템 업데이트 차단</string>
     <string name="ota_block_system_summary">새 시스템 OTA 버전 검색을 차단</string>
+    <string name="ota_vpn_files_title">VPN으로 시스템 파일 업데이트 허용</string>
+    <string name="ota_vpn_files_summary">VPN이 사용하는 Wi-Fi 또는 모바일 네트워크에 따라 다운로드를 허용합니다.</string>
     <string name="ota_block_files_title">시스템 파일 업데이트 차단</string>
     <string name="ota_block_files_summary">시스템 파일 업데이트 확인을 차단</string>
 

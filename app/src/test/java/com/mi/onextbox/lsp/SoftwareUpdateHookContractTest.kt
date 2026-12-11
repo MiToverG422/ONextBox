@@ -5,9 +5,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SoftwareUpdateHookContractTest {
-    @Test fun allTenFeaturesHaveIndependentOffByDefaultPreferences() {
-        assertEquals(10, SoftwareUpdateFeature.entries.size)
-        assertEquals(10, SoftwareUpdateFeature.entries.map { it.key }.distinct().size)
+    @Test fun allFeaturesHaveIndependentOffByDefaultPreferences() {
+        assertEquals(11, SoftwareUpdateFeature.entries.size)
+        assertEquals(SoftwareUpdateFeature.entries.size, SoftwareUpdateFeature.entries.map { it.key }.distinct().size)
         val settings = source("lsp/SoftwareUpdateSettings.kt")
         assertTrue(settings.contains("getBoolean(feature.key, false)"))
         assertTrue(settings.contains("HookConfigSnapshot.boolean(feature.key, false)"))

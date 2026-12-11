@@ -1180,6 +1180,8 @@
     <string name="ota_blocking_group">Update blocking</string>
     <string name="ota_block_system_title">Block system updates</string>
     <string name="ota_block_system_summary">Prevent discovery of new system OTA versions</string>
+    <string name="ota_vpn_files_title">Allow system file updates over VPN</string>
+    <string name="ota_vpn_files_summary">Decide whether to download using the Wi-Fi or mobile network beneath the VPN.</string>
     <string name="ota_block_files_title">Block system file updates</string>
     <string name="ota_block_files_summary">Block system file update queries</string>
 

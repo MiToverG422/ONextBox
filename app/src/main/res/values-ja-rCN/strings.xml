@@ -1123,6 +1123,8 @@
     <string name="ota_blocking_group">更新屏蔽</string>
     <string name="ota_block_system_title">屏蔽系统更新</string>
     <string name="ota_block_system_summary">阻止获取新的系统 OTA 版本</string>
+    <string name="ota_vpn_files_title">允许通过 VPN 下载系统档案更新</string>
+    <string name="ota_vpn_files_summary">根据 VPN 使用的 Wi-Fi 或移动网络判断是否允许下载</string>
     <string name="ota_block_files_title">屏蔽系统文件更新</string>
     <string name="ota_block_files_summary">屏蔽系统文件更新查询</string>
 

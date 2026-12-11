@@ -1123,6 +1123,8 @@
     <string name="ota_blocking_group">Блокировка обновлений</string>
     <string name="ota_block_system_title">Блокировать обновления системы</string>
     <string name="ota_block_system_summary">Запретить поиск новых версий OTA системы</string>
+    <string name="ota_vpn_files_title">Разрешить обновление системных файлов через VPN</string>
+    <string name="ota_vpn_files_summary">Учитывать тип сети под VPN при проверке условий загрузки.</string>
     <string name="ota_block_files_title">Блокировать обновления системных файлов</string>
     <string name="ota_block_files_summary">Запретить проверку обновлений системных файлов</string>
 

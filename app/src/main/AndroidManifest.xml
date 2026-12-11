@@ -43,6 +43,7 @@
         <package android:name="com.coloros.oshare" />
         <package android:name="com.oplus.ota" />
         <package android:name="com.oplus.sau" />
+        <package android:name="com.android.providers.downloads" />
         <package android:name="com.coloros.colordirectservice" />
         <package android:name="com.oplus.metis" />
         <package android:name="com.oplus.mediacontroller" />

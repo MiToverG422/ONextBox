@@ -244,6 +244,12 @@ class OosLspModuleEntry : XposedModule() {
         // Recovery and genuine phone reads stay active when feature hooks enter safe mode.
         preparePhoneRecovery(target)
         if (!AdaptationHookGate.isActive(profile)) return
+        if (packageName == SoftwareUpdateSettings.DOWNLOAD_PROVIDER) {
+            if (profile == SystemAdaptationVersion.OxygenOs15 && processName == packageName) {
+                OpexVpnDownloadHook.install(classLoader)
+            }
+            return
+        }
         if (profile == SystemAdaptationVersion.OxygenOs15) {
             if (packageName == Oxygen15FluidMedia.PACKAGE && processName == packageName) {
                 runCatching { Oxygen15FluidMedia.hook(classLoader) }.onFailure { HookLog.w("Oxygen15FluidMedia", "Media card interface unavailable", it) }

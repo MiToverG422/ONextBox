@@ -1123,6 +1123,8 @@
     <string name="ota_blocking_group">Chặn cập nhật</string>
     <string name="ota_block_system_title">Chặn cập nhật hệ thống</string>
     <string name="ota_block_system_summary">Ngăn phát hiện phiên bản OTA hệ thống mới</string>
+    <string name="ota_vpn_files_title">Cho phép cập nhật tệp hệ thống qua VPN</string>
+    <string name="ota_vpn_files_summary">Xét điều kiện tải xuống theo mạng Wi-Fi hoặc di động bên dưới VPN.</string>
     <string name="ota_block_files_title">Chặn cập nhật tệp hệ thống</string>
     <string name="ota_block_files_summary">Chặn kiểm tra cập nhật tệp hệ thống</string>
 
