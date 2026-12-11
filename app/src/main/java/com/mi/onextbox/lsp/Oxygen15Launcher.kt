@@ -210,9 +210,56 @@ internal object Oxygen15Launcher {
     }
 
     private fun installStripFrame(loader: ClassLoader, folderInfo: Class<*>, spanX: java.lang.reflect.Field, spanY: java.lang.reflect.Field) {
+        val drag = loader.loadClass("com.android.launcher3.dragndrop.OplusDragView")
+        val canvasType = android.graphics.Canvas::class.java
+        val getItem = drag.getMethod("getItemInfo")
+        val dragBase = loader.loadClass("com.android.launcher3.dragndrop.DragView")
+        val origin = dragBase.getDeclaredField("mOriginView").apply { isAccessible = true }
+        val folder = loader.loadClass("com.android.launcher3.folder.FolderIcon")
+        val getFolder = folder.getMethod("getFolderInfo")
+        fun strip(info: Any?): Boolean {
+            if (!folderInfo.isInstance(info)) return false
+            val x = spanX.getInt(info)
+            val y = spanY.getInt(info)
+            return x == 1 && y > 1 || y == 1 && x > 1
+        }
+        val clip = android.graphics.Path()
+        // Clip the preview content only. OplusDragView paints its resize handle after super.draw.
+        ModernHookRegistry.installFast("o15:strip-folder-drag", dragBase.getDeclaredMethod("draw", canvasType)) { chain ->
+            val view = chain.thisObject as? View ?: return@installFast chain.proceed()
+            if (!drag.isInstance(view) || !enabled(LauncherFeature.FolderFollowIconCorners)) return@installFast chain.proceed()
+            val info = getItem.invoke(view) ?: origin.get(view)?.takeIf(folder::isInstance)?.let { getFolder.invoke(it) }
+            if (!strip(info) || view.width <= 0 || view.height <= 0) return@installFast chain.proceed()
+            val radius = minOf(view.width, view.height) / 2f
+            clip.rewind()
+            clip.addRoundRect(0f, 0f, view.width.toFloat(), view.height.toFloat(), radius, radius, android.graphics.Path.Direction.CW)
+            val canvas = chain.getArg(0) as android.graphics.Canvas
+            val save = canvas.save()
+            try {
+                canvas.clipPath(clip)
+                chain.proceed()
+            } finally {
+                canvas.restoreToCount(save)
+            }
+        }
+        val runtime = com.mi.onextbox.lsp.compat.ModernHookRuntime.requireModule()
+        val flexible = loader.loadClass("com.android.launcher3.folder.FlexibleFolderIcon")
+        for (caller in listOf(folder.getDeclaredMethod("dispatchDraw", canvasType),
+            flexible.getDeclaredMethod("dispatchDraw", canvasType), drag.getDeclaredMethod("draw", canvasType))) {
+            runCatching { runtime.deoptimize(caller) }
+        }
         val painter = loader.loadClass("com.android.launcher.layout.IResizeFramePainter")
         val drawFrame = painter.declaredMethods.single { it.name == "drawResizeFrame" }
         val bounds = painter.getMethod("getResizeFrameBounds")
+        // Some launcher drawing paths call the folder radius directly instead of the shared painter.
+        ModernHookRegistry.installFast("o15:strip-folder-frame-radius", folder.getDeclaredMethod("getResizeFrameRadius")) { chain ->
+            val view = chain.thisObject
+            if (!enabled(LauncherFeature.FolderFollowIconCorners) || !strip(getFolder.invoke(view)))
+                return@installFast chain.proceed()
+            val rect = bounds.invoke(view) as android.graphics.Rect
+            val shortSide = minOf(rect.width(), rect.height())
+            if (shortSide > 0) shortSide / 2f else chain.proceed()
+        }
         val stroke = painter.getMethod("getStrokeManager")
         val frameWidth = stroke.returnType.getMethod("getMFrameStrokeWidth")
         val handleWidth = stroke.returnType.getMethod("getMHandleStrokeWidth")
