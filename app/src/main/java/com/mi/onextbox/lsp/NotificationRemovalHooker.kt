@@ -48,9 +48,8 @@ internal object NotificationRemovalHooker {
         SystemUiHookActivation.installReversible("o15:systemui-notices", notices.map { it.key }.toSet(), { notices.any(::enabled) }) {
             val method = NotificationManager::class.java.getDeclaredMethod("notifyAsUser", String::class.java,
                 Integer.TYPE, Notification::class.java, android.os.UserHandle::class.java)
-            val context = NotificationManager::class.java.getDeclaredField("mContext").apply { isAccessible = true }
             com.mi.onextbox.lsp.compat.ModernHookRegistry.installFast("o15:post-notice", method) { chain ->
-                val feature = NotificationRemovalRules.match((context.get(chain.thisObject) as Context).packageName,
+                val feature = NotificationRemovalRules.match("com.android.systemui",
                     (chain.getArg(2) as? Notification)?.channelId, chain.getArg(1) as Int, chain.getArg(0) as? String)
                 if (feature != null && feature in notices && enabled(feature)) null else chain.proceed()
             }
