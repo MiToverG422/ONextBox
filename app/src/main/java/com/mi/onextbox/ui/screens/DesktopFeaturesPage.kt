@@ -205,7 +205,7 @@ internal fun DesktopFeaturesPage(
             SystemCustomizationRows(com.mi.onextbox.lsp.SystemCustomizationSettings.Feature.FolderIconSize,
                 hasDividerAbove = true, hasDividerBelow = true)
             LauncherFeatureRows(LauncherFeatureItems.folder.filter {
-                if (oxygen15) it.title in oxygen15DesktopIconTitles else it.title != R.string.launcher_folder_follow_icon_corners
+                !oxygen15 || it.title in oxygen15DesktopIconTitles
             }, hasDividerAbove = true)
         }
 

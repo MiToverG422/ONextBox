@@ -144,7 +144,6 @@ internal object ColorOs16FeaturePolicy {
 
     fun isFeatureAvailable(version: SystemAdaptationVersion, page: FeaturePageMode, title: Int): Boolean =
         if (title == R.string.settings_oneplus_direct_account) version == SystemAdaptationVersion.OxygenOs15 && page == FeaturePageMode.SettingsAppearance
-        else if (title == R.string.launcher_folder_follow_icon_corners) version == SystemAdaptationVersion.OxygenOs15 && page == FeaturePageMode.DesktopIcons
         else if (version == SystemAdaptationVersion.OxygenOs15) when (page) {
             in oxygen15SystemUiPages -> oxygen15SystemUiEntries.any { page in it.pages && title in it.titles }
             FeaturePageMode.AndroidSystem -> title in setOf(R.string.display_density_title, R.string.feature_system_root_detection_title, R.string.feature_screen_capture_title)

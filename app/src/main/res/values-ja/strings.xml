@@ -2401,7 +2401,6 @@
 
     <string name="launcher_folder_icon_size">フォルダ内のアイコンサイズ</string>
     <string name="launcher_folder_return_home">フォルダ内のアプリを閉じたらホームに戻る</string>
-    <string name="launcher_folder_follow_icon_corners">フォルダーの角をホーム画面のアイコンに合わせる</string>
     <string name="launcher_hide_folder_background">フォルダの背景を非表示</string>
     <string name="launcher_hide_folder_indicator">フォルダのページインジケーターを非表示</string>
     <string name="launcher_block_folder_indicator_touch">インジケーターのタッチ操作を無効化</string>

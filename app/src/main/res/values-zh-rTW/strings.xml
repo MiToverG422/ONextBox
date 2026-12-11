@@ -2400,7 +2400,6 @@
 
     <string name="launcher_folder_icon_size">資料夾內圖示大小</string>
     <string name="launcher_folder_return_home">離開資料夾內的應用程式後返回桌面</string>
-    <string name="launcher_folder_follow_icon_corners">資料夾跟隨桌面圖示圓角</string>
     <string name="launcher_hide_folder_background">隱藏資料夾背景</string>
     <string name="launcher_hide_folder_indicator">隱藏資料夾分頁指示器</string>
     <string name="launcher_block_folder_indicator_touch">停用指示器觸控</string>

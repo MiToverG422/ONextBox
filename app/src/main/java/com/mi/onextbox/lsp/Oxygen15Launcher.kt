@@ -1,20 +1,13 @@
 package com.mi.onextbox.lsp
 
-import android.graphics.Outline
-import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.LayerDrawable
-import android.widget.ImageView
 import android.content.Context
 import android.util.Pair
 import android.view.View
-import android.view.ViewOutlineProvider
 import com.mi.onextbox.lsp.LspConfig.LauncherFeature
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHotReloadSession
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import java.lang.reflect.Executable
-import java.util.WeakHashMap
 import java.util.stream.Stream
 import kotlin.math.roundToInt
 
@@ -24,7 +17,7 @@ internal object Oxygen15Launcher {
     val features = setOf(LauncherFeature.RecentMemory, LauncherFeature.DisablePreviousTaskAutoFocus, LauncherFeature.RecentIconAppDetails,
         LauncherFeature.OldClearButton, LauncherFeature.HideClearButton, LauncherFeature.HideShortcutBadge, LauncherFeature.HideWorkBadge,
         LauncherFeature.HideCloneBadge, LauncherFeature.HideUpdateDot, LauncherFeature.UnlimitedFolderInput,
-        LauncherFeature.FolderFollowIconCorners, LauncherFeature.FolderReturnHome, LauncherFeature.HideFolderBackground, LauncherFeature.HideFolderIndicator,
+        LauncherFeature.FolderReturnHome, LauncherFeature.HideFolderBackground, LauncherFeature.HideFolderIndicator,
         LauncherFeature.BlockFolderIndicatorTouch, LauncherFeature.ColorfulNotificationDot,
         LauncherFeature.NotificationDotShadow, LauncherFeature.AllNumberBadge)
     val keys = features.map { it.key }.toSet() + setOf("launcher_hide_widget_labels",
@@ -36,283 +29,6 @@ internal object Oxygen15Launcher {
         SystemCustomizationSettings.folderRows.key, SystemCustomizationSettings.folderIconPercent.key, "launcher_icon_size_percent")
 
     private fun enabled(feature: LauncherFeature) = LspConfig.isLauncherFeatureEnabledXposed(feature)
-    private fun folderCorners(loader: ClassLoader) {
-        val background = loader.loadClass("com.android.launcher3.folder.OplusPreviewBackground")
-        val folder = loader.loadClass("com.android.launcher3.folder.FolderIcon")
-        val setup = background.declaredMethods.single { it.name == "updateParamsBeforeSetup" && it.parameterCount == 8 }
-        val radius = background.getDeclaredField("mRadius").apply { isAccessible = true }
-        val profile = setup.parameterTypes[1].getMethod("getDeviceProfile")
-        val icon = profile.returnType.getMethod("icon")
-        val size = icon.returnType.getMethod("getIconSizePx")
-        val config = loader.loadClass("com.android.launcher.theme.LauncherIconConfig")
-        val instance = config.getMethod("getInstance")
-        val iconRadius = config.getMethod("getIconRadius", Float::class.javaPrimitiveType)
-        fun cornersFor(pixels: Float): Float? {
-            if (!pixels.isFinite() || pixels <= 0) return null
-            val corners = iconRadius.invoke(instance.invoke(null), pixels) as Float
-            return corners.takeIf { it.isFinite() && it >= 0 }?.coerceAtMost(pixels / 2)
-        }
-        val folderInfo = folder.getMethod("getFolderInfo")
-        val spanX = folderInfo.returnType.getField("spanX")
-        val spanY = folderInfo.returnType.getField("spanY")
-        val previewWidth = background.getField("mPreviewSizeX")
-        val previewHeight = background.getField("mPreviewSizeY")
-        fun isSingleRowOrColumn(view: Any?, pendingSpan: IntArray? = null): Boolean? {
-            val info = folderInfo.invoke(view)
-            val x = info?.let { spanX.getInt(it) } ?: pendingSpan?.getOrNull(0) ?: return null
-            val y = info?.let { spanY.getInt(it) } ?: pendingSpan?.getOrNull(1) ?: return null
-            if (x < 1 || y < 1) return null
-            return x == 1 || y == 1
-        }
-        val image = loader.loadClass("com.android.launcher3.folder.FolderRoundImageView")
-        val bind = image.getDeclaredMethod("setImageDrawable", Drawable::class.java)
-        val blur = loader.loadClass("com.android.launcher3.uioverrides.states.blurdrawable.LayerBlurDrawable")
-        val setBlurCorners = blur.getMethod("setCornerRadius", Float::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-        val blurRadius = blur.getMethod("getMRadius")
-        data class Material(val drawable: Drawable, val originalRadius: Float, val appliedRadius: Float)
-        val originalMaterials = WeakHashMap<View, List<Material>>()
-        fun restoreMaterial(layer: View) {
-            originalMaterials.remove(layer)?.forEach { (drawable, original, applied) ->
-                if (blur.isInstance(drawable)) {
-                    if (blurRadius.invoke(drawable) == applied) setBlurCorners.invoke(drawable, original, true)
-                } else if (drawable is GradientDrawable && drawable.cornerRadius == 0f) {
-                    drawable.cornerRadius = original
-                }
-            }
-        }
-        fun useCapsuleMaterial(layer: ImageView, owner: Any?) {
-            val info = folderInfo.invoke(owner) ?: return
-            if (spanX.getInt(info) == spanY.getInt(info)) return
-            val drawable = layer.drawable ?: return
-            val width = layer.layoutParams.width
-            val height = layer.layoutParams.height
-            if (width <= 0 || height <= 0) return
-            val changes = mutableListOf<Material>()
-            if (blur.isInstance(drawable)) {
-                val original = blurRadius.invoke(drawable) as Float
-                val half = minOf(width, height) / 2f
-                changes += Material(drawable, original, half)
-                setBlurCorners.invoke(drawable, half, false)
-            }
-            // OOS 15's stock XML enables smooth-weight even on a gradient with a capsule radius.
-            // Let the view outline shape solid fills so they reach the semicircular ends.
-            fun fillToOutline(fill: Drawable) {
-                if (fill is GradientDrawable && fill.cornerRadius > 0f && fill.cornerRadii == null) {
-                    changes += Material(fill, fill.cornerRadius, 0f)
-                    fill.cornerRadius = 0f
-                }
-            }
-            if (drawable is LayerDrawable) {
-                for (index in 0 until drawable.numberOfLayers) fillToOutline(drawable.getDrawable(index))
-            } else fillToOutline(drawable)
-            if (changes.isNotEmpty()) originalMaterials[layer] = changes
-        }
-        val originalClip = WeakHashMap<View, kotlin.Pair<ViewOutlineProvider?, Boolean>>()
-        val capsule = object : ViewOutlineProvider() {
-            override fun getOutline(view: View, outline: Outline) {
-                outline.setRoundRect(0, 0, view.width, view.height, minOf(view.width, view.height) / 2f)
-            }
-        }
-        fun releaseClip(view: View) {
-            restoreMaterial(view)
-            val original = originalClip.remove(view) ?: return
-            if (view.outlineProvider === capsule) {
-                view.outlineProvider = original.first
-                view.clipToOutline = original.second
-                view.invalidateOutline()
-            }
-        }
-        fun updateClip(layer: View, owner: Any?) {
-            if (!enabled(LauncherFeature.FolderFollowIconCorners) || !folder.isInstance(owner) ||
-                isSingleRowOrColumn(owner) != true) {
-                releaseClip(layer)
-                return
-            }
-            if (layer.outlineProvider !== capsule) {
-                originalClip[layer] = layer.outlineProvider to layer.clipToOutline
-                layer.outlineProvider = capsule
-            }
-            restoreMaterial(layer)
-            if (layer is ImageView) useCapsuleMaterial(layer, owner)
-            layer.clipToOutline = true
-            layer.invalidateOutline()
-        }
-        val nativeRadii = WeakHashMap<Any, kotlin.Pair<Float, Float>>()
-        val preview = folder.getMethod("getPreviewBackground")
-        val context = folder.getField("mActivity")
-        val setRadius = background.getMethod("setRadius", Float::class.javaPrimitiveType)
-        fun applyRadius(owner: Any, view: Any, activity: Any, span: IntArray?, bound: Boolean) {
-            val target = when (isSingleRowOrColumn(view, span)) {
-                true -> minOf(previewWidth.getInt(owner), previewHeight.getInt(owner)).takeIf { it > 0 }?.let { it / 2f }
-                false -> cornersFor((size.invoke(icon.invoke(profile.invoke(activity))) as Number).toFloat())
-                null -> null
-            } ?: return
-            val current = radius.getFloat(owner)
-            val previous = nativeRadii[owner]
-            val native = if (previous != null && previous.second == current) previous.first else current
-            nativeRadii[owner] = native to target
-            if (bound) setRadius.invoke(owner, target) else radius.setFloat(owner, target)
-        }
-        fun refreshFolders() {
-            if (!enabled(LauncherFeature.FolderFollowIconCorners)) return
-            SystemUiWindowViews.find(loader, folder::isInstance).forEach { view ->
-                val owner = preview.invoke(view)
-                val activity = context.get(view)
-                if (owner != null && activity != null && background.isInstance(owner)) {
-                    applyRadius(owner, view, activity, null, bound = true)
-                    view.invalidate()
-                }
-            }
-            SystemUiWindowViews.find(loader, image::isInstance).forEach { updateClip(it, it.parent) }
-        }
-        HotReloadLifecycle.afterCommit(::refreshFolders)
-        HotReloadLifecycle.register("o15:folder-background-clip", capture = { originalClip.keys.toList() },
-            detach = {
-                originalClip.keys.toList().forEach(::releaseClip)
-                nativeRadii.forEach { (owner, values) ->
-                    if (radius.getFloat(owner) == values.second) setRadius.invoke(owner, values.first)
-                }
-                nativeRadii.clear()
-            },
-            restore = { state -> (state as? List<*>)?.filterIsInstance<View>()?.forEach { updateClip(it, it.parent) } })
-        ModernHookRegistry.installFast("o15:folder-bind-background", bind) { chain ->
-            val result = chain.proceed()
-            val layer = chain.thisObject as ImageView
-            updateClip(layer, layer.parent)
-            result
-        }
-        val transitionRadius = loader.loadClass("com.android.common.util.IconUtils").getDeclaredMethod(
-            "getIconOrFolderRadius", Context::class.java, Float::class.javaPrimitiveType, View::class.java)
-        ModernHookRegistry.installFast("o15:folder-transition-corners", transitionRadius) { chain ->
-            val view = chain.getArg(2)
-            if (!folder.isInstance(view) || !enabled(LauncherFeature.FolderFollowIconCorners)) return@installFast chain.proceed()
-            val pixels = chain.getArg(1) as Float
-            when (isSingleRowOrColumn(view)) {
-                true -> if (pixels.isFinite() && pixels > 0) pixels / 2 else chain.proceed()
-                false -> cornersFor(pixels) ?: chain.proceed()
-                null -> chain.proceed()
-            }
-        }
-        runCatching { installStripFrame(loader, folderInfo.returnType, spanX, spanY) }
-            .onFailure { HookLog.w("Oxygen15Launcher", "Folder resize frame unavailable", it) }
-        ModernHookRegistry.installFast("o15:folder-icon-corners", setup) { chain ->
-            val result = chain.proceed()
-            val view = chain.getArg(2)
-            if (folder.isInstance(view) && enabled(LauncherFeature.FolderFollowIconCorners)) {
-                val owner = chain.thisObject
-                val activity = chain.getArg(1)
-                if (owner != null && view != null && activity != null) {
-                    applyRadius(owner, view, activity, chain.getArg(7) as? IntArray, bound = false)
-                }
-            }
-            result
-        }
-    }
-
-    private fun installStripFrame(loader: ClassLoader, folderInfo: Class<*>, spanX: java.lang.reflect.Field, spanY: java.lang.reflect.Field) {
-        val drag = loader.loadClass("com.android.launcher3.dragndrop.OplusDragView")
-        val canvasType = android.graphics.Canvas::class.java
-        val getItem = drag.getMethod("getItemInfo")
-        val dragBase = loader.loadClass("com.android.launcher3.dragndrop.DragView")
-        val origin = dragBase.getDeclaredField("mOriginView").apply { isAccessible = true }
-        val folder = loader.loadClass("com.android.launcher3.folder.FolderIcon")
-        val getFolder = folder.getMethod("getFolderInfo")
-        fun strip(info: Any?): Boolean {
-            if (!folderInfo.isInstance(info)) return false
-            val x = spanX.getInt(info)
-            val y = spanY.getInt(info)
-            return x == 1 && y > 1 || y == 1 && x > 1
-        }
-        val clip = android.graphics.Path()
-        // Clip the preview content only. OplusDragView paints its resize handle after super.draw.
-        ModernHookRegistry.installFast("o15:strip-folder-drag", dragBase.getDeclaredMethod("draw", canvasType)) { chain ->
-            val view = chain.thisObject as? View ?: return@installFast chain.proceed()
-            if (!drag.isInstance(view) || !enabled(LauncherFeature.FolderFollowIconCorners)) return@installFast chain.proceed()
-            val info = getItem.invoke(view) ?: origin.get(view)?.takeIf(folder::isInstance)?.let { getFolder.invoke(it) }
-            if (!strip(info) || view.width <= 0 || view.height <= 0) return@installFast chain.proceed()
-            val radius = minOf(view.width, view.height) / 2f
-            clip.rewind()
-            clip.addRoundRect(0f, 0f, view.width.toFloat(), view.height.toFloat(), radius, radius, android.graphics.Path.Direction.CW)
-            val canvas = chain.getArg(0) as android.graphics.Canvas
-            val save = canvas.save()
-            try {
-                canvas.clipPath(clip)
-                chain.proceed()
-            } finally {
-                canvas.restoreToCount(save)
-            }
-        }
-        val runtime = com.mi.onextbox.lsp.compat.ModernHookRuntime.requireModule()
-        val flexible = loader.loadClass("com.android.launcher3.folder.FlexibleFolderIcon")
-        for (caller in listOf(folder.getDeclaredMethod("dispatchDraw", canvasType),
-            flexible.getDeclaredMethod("dispatchDraw", canvasType), drag.getDeclaredMethod("draw", canvasType))) {
-            runCatching { runtime.deoptimize(caller) }
-        }
-        val painter = loader.loadClass("com.android.launcher.layout.IResizeFramePainter")
-        val drawFrame = painter.declaredMethods.single { it.name == "drawResizeFrame" }
-        val bounds = painter.getMethod("getResizeFrameBounds")
-        // Some launcher drawing paths call the folder radius directly instead of the shared painter.
-        ModernHookRegistry.installFast("o15:strip-folder-frame-radius", folder.getDeclaredMethod("getResizeFrameRadius")) { chain ->
-            val view = chain.thisObject
-            if (!enabled(LauncherFeature.FolderFollowIconCorners) || !strip(getFolder.invoke(view)))
-                return@installFast chain.proceed()
-            val rect = bounds.invoke(view) as android.graphics.Rect
-            val shortSide = minOf(rect.width(), rect.height())
-            if (shortSide > 0) shortSide / 2f else chain.proceed()
-        }
-        val stroke = painter.getMethod("getStrokeManager")
-        val frameWidth = stroke.returnType.getMethod("getMFrameStrokeWidth")
-        val handleWidth = stroke.returnType.getMethod("getMHandleStrokeWidth")
-        val opacity = stroke.returnType.getMethod("getMStrokeAlpha")
-        val host = stroke.returnType.getMethod("getHostView")
-        val visible = painter.getMethod("shouldDrawResizeFrame")
-        val frameColor = painter.getDeclaredMethod("getItemFrameColor", Context::class.java).apply { isAccessible = true }
-        val handleColor = painter.getDeclaredMethod("getHandleColor", Context::class.java).apply { isAccessible = true }
-        val infoType = drawFrame.parameterTypes[2]
-        val launcherType = drawFrame.parameterTypes[1]
-        val supported = loader.loadClass("com.android.launcher.layout.ItemResizeFrame")
-            .getMethod("isSupportReSizeItemIcon", Context::class.java, infoType)
-        val handleRadius = loader.loadClass("com.android.launcher.layout.resizeframeanim.ItemResizeFrameAnimUtils")
-            .getMethod("getHandleRadius", launcherType, infoType)
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE }
-        ModernHookRegistry.installFast("o15:strip-folder-resize-frame", drawFrame) { chain ->
-            val info = chain.getArg(2)
-            if (!enabled(LauncherFeature.FolderFollowIconCorners) || !folderInfo.isInstance(info))
-                return@installFast chain.proceed()
-            val x = spanX.getInt(info)
-            val y = spanY.getInt(info)
-            if (!(x == 1 && y > 1 || y == 1 && x > 1)) return@installFast chain.proceed()
-            val launcher = chain.getArg(1) as Context
-            val self = chain.thisObject
-            val manager = stroke.invoke(self) ?: return@installFast chain.proceed()
-            if (visible.invoke(self) != true || supported.invoke(null, launcher, info) != true) return@installFast chain.proceed()
-            val view = host.invoke(manager) as View
-            val rect = android.graphics.RectF(bounds.invoke(self) as android.graphics.Rect)
-            if (rect.isEmpty) return@installFast chain.proceed()
-            val rtl = launcher.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
-            if (rtl) rect.offset(view.width - rect.right - rect.left, 0f)
-            val width = frameWidth.invoke(manager) as Float
-            rect.inset(-width / 2, -width / 2)
-            val radius = minOf(rect.width(), rect.height()) / 2
-            val alpha = (opacity.invoke(manager) as Float).coerceIn(0f, 1f)
-            val canvas = chain.getArg(0) as android.graphics.Canvas
-            paint.strokeWidth = width
-            paint.color = frameColor.invoke(self, launcher) as Int
-            paint.alpha = (paint.alpha * alpha).roundToInt()
-            canvas.drawRoundRect(rect, radius, radius, paint)
-            val arc = android.graphics.RectF(rect)
-            if (rtl) arc.right = arc.left + 2 * radius else arc.left = arc.right - 2 * radius
-            arc.top = arc.bottom - 2 * radius
-            val sweep = (90f * (handleRadius.invoke(null, launcher, info) as Number).toFloat() / radius).coerceIn(0f, 90f)
-            paint.color = handleColor.invoke(self, launcher) as Int
-            paint.alpha = (255 * alpha).roundToInt()
-            paint.strokeWidth = handleWidth.invoke(manager) as Float
-            paint.strokeCap = android.graphics.Paint.Cap.ROUND
-            canvas.drawArc(arc, (if (rtl) 135f else 45f) - sweep / 2, sweep, false, paint)
-            null
-        }
-    }
-
     private fun activate(
         name: String,
         keys: Set<String>,
@@ -331,6 +47,18 @@ internal object Oxygen15Launcher {
         HotReloadLifecycle.register(OWNERSHIP_STATE, capture = { true })
         ModernHotReloadSession.current?.let { plan ->
             plan.acceptEmptyHookSet()
+            for (state in listOf("systemui:activation:o15:launcher:launcher_folder_follow_icon_corners",
+                "o15:folder-background-clip", "o15:folder-shape-refresh")) {
+                if (HotReloadLifecycle.hasRestoredState(state)) HotReloadLifecycle.discardRestoredState(state)
+            }
+            // Retire old folder-rendering hooks, including versions skipped during an upgrade.
+            plan.retireStableHooks(setOf(
+                "strip-folder-frame-radius", "strip-folder-drag", "strip-folder-resize-frame",
+                "vertical-folder-inset", "round-strip-background", "folder-bind-background",
+                "folder-transition-corners", "folder-shape-change", "folder-icon-corners",
+                "strip-folder-drag-content", "folder-resize-target", "folder-resize-end",
+                "folder-frame:FolderIcon", "folder-frame:FlexibleFolderIcon", "folder-frame:OplusDragView",
+            ).mapTo(mutableSetOf()) { "onextbox.systemui.v1:o15:$it" })
             // Older OOS 15 builds clipped the preview before its ImageView bound the new material.
             // This exact host hook is obsolete even if the user subsequently disabled folder corners.
             if (!HotReloadLifecycle.hasRestoredState(OWNERSHIP_STATE)) {
@@ -379,8 +107,6 @@ internal object Oxygen15Launcher {
             LauncherNotificationDotShadowHooker.hook(loader)
         }
         activate(LauncherFeature.AllNumberBadge, { it.declaringClass.simpleName == "OplusDotInfo" }) { LauncherNumberBadgeHooker.hookLauncher(loader) }
-        activate(LauncherFeature.FolderFollowIconCorners, { it.name == "updateParamsBeforeSetup" ||
-            HotReloadLifecycle.hasRestoredState("o15:folder-background-clip") }) { folderCorners(loader) }
         activate(LauncherFeature.FolderReturnHome, { it.name == "startActivitySafely" }) { LauncherFolderOptions.hookReturn(loader) }
         activate(LauncherFeature.HideFolderIndicator, { it.name == "dispatchDraw" && it.declaringClass.simpleName.contains("Indicator") }) {
             LauncherFolderOptions.hookExpandedIndicator(loader)
@@ -432,7 +158,7 @@ internal object Oxygen15Launcher {
         val workspaceKeys = setOf("launcher_hide_widget_labels", LauncherGestureSettings.SPACING_ENABLED, LauncherGestureSettings.SPACING_OFFSET,
             SystemCustomizationSettings.iconAdjustment.key, SystemCustomizationSettings.folderIconPercent.key,
             SystemCustomizationSettings.folderColumns.key, SystemCustomizationSettings.folderRows.key, "launcher_icon_size_percent") +
-            customization.map { it.key } + badges.map { it.key } + listOf(LauncherFeature.FolderFollowIconCorners,
+            customization.map { it.key } + badges.map { it.key } + listOf(
                 LauncherFeature.HideFolderBackground, LauncherFeature.HideFolderIndicator, LauncherFeature.HideUpdateDot,
                 LauncherFeature.ColorfulNotificationDot, LauncherFeature.NotificationDotShadow, LauncherFeature.AllNumberBadge).map { it.key }
         HostPagePreferenceRefresh("o15:workspace", workspaceKeys, afterHookChangesOnly = true) {

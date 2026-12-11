@@ -2406,7 +2406,6 @@
 
     <string name="launcher_folder_icon_size">Размер значков в папке</string>
     <string name="launcher_folder_return_home">Возвращаться на главный экран при выходе из приложения в папке</string>
-    <string name="launcher_folder_follow_icon_corners">Скругление папок как у значков рабочего стола</string>
     <string name="launcher_hide_folder_background">Скрывать фон папок</string>
     <string name="launcher_hide_folder_indicator">Скрывать индикаторы страниц папок</string>
     <string name="launcher_block_folder_indicator_touch">Отключить касания индикатора</string>

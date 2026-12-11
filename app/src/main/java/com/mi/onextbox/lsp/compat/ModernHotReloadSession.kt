@@ -29,6 +29,10 @@ internal object ModernHotReloadSession {
             acceptsEmptyHookSet = true
         }
 
+        fun retireStableHooks(ids: Set<String>) {
+            precedingKeys.filterTo(retiredStableKeys) { it.id in ids }
+        }
+
         fun retireStableHook(target: Executable, id: String) {
             if (staging && target in precedingTargets) {
                 retiredStableKeys += HotReloadHookKey(target, id)

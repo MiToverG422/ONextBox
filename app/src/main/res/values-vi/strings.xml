@@ -2399,7 +2399,6 @@
 
     <string name="launcher_folder_icon_size">Kích thước biểu tượng trong thư mục</string>
     <string name="launcher_folder_return_home">Trở về màn hình chính khi thoát ứng dụng trong thư mục</string>
-    <string name="launcher_folder_follow_icon_corners">Khớp góc thư mục với biểu tượng màn hình chính</string>
     <string name="launcher_hide_folder_background">Ẩn nền thư mục</string>
     <string name="launcher_hide_folder_indicator">Ẩn chỉ báo trang của thư mục</string>
     <string name="launcher_block_folder_indicator_touch">Tắt thao tác chạm vào chỉ báo</string>

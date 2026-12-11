@@ -2401,7 +2401,6 @@
 
     <string name="launcher_folder_icon_size">폴더 안의 아이콘 크기</string>
     <string name="launcher_folder_return_home">폴더에서 실행한 앱 종료 시 홈 화면으로 돌아가기</string>
-    <string name="launcher_folder_follow_icon_corners">폴더 모서리를 홈 화면 아이콘에 맞추기</string>
     <string name="launcher_hide_folder_background">폴더 배경 숨기기</string>
     <string name="launcher_hide_folder_indicator">폴더 페이지 표시기 숨기기</string>
     <string name="launcher_block_folder_indicator_touch">표시기 터치 끄기</string>

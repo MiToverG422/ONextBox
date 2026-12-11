@@ -2478,7 +2478,6 @@
 
     <string name="launcher_folder_icon_size">Icon size inside folders</string>
     <string name="launcher_folder_return_home">Return to the home screen after leaving a folder app</string>
-    <string name="launcher_folder_follow_icon_corners">Match folder corners to home screen icons</string>
     <string name="launcher_hide_folder_background">Hide folder backgrounds</string>
     <string name="launcher_hide_folder_indicator">Hide folder page indicators</string>
     <string name="launcher_block_folder_indicator_touch">Disable indicator touches</string>

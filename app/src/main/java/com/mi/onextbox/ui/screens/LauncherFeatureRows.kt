@@ -54,7 +54,6 @@ internal object LauncherFeatureItems {
     )
     val folder = listOf(
         LauncherFeatureItem(LauncherFeature.FolderReturnHome, R.string.launcher_folder_return_home),
-        LauncherFeatureItem(LauncherFeature.FolderFollowIconCorners, R.string.launcher_folder_follow_icon_corners),
         LauncherFeatureItem(LauncherFeature.HideFolderBackground, R.string.launcher_hide_folder_background),
         LauncherFeatureItem(LauncherFeature.HideFolderIndicator, R.string.launcher_hide_folder_indicator),
         LauncherFeatureItem(LauncherFeature.BlockFolderIndicatorTouch, R.string.launcher_block_folder_indicator_touch,
