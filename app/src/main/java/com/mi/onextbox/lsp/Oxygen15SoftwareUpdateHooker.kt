@@ -14,29 +14,55 @@ import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Method
 import java.util.Collections
 import java.util.WeakHashMap
-import java.util.zip.ZipFile
+import java.lang.reflect.Modifier
 
 internal object Oxygen15SoftwareUpdateHooker {
     private const val TAG = "Oxygen15Update"
     private fun enabled(feature: SoftwareUpdateFeature) = SoftwareUpdateSettings.enabledXposed(feature)
 
     fun hook(pkg: String, loader: ClassLoader, apkPath: String) {
-        // Short obfuscated method names and handler message numbers are specific to these OEM builds.
         val ota = pkg == SoftwareUpdateSettings.PACKAGE_NAME
-        val expected = if (ota) listOf(230325909L, 3001561170L) else listOf(3254696223L, 1027164876L)
-        val matches = runCatching {
-            ZipFile(apkPath).use { zip ->
-                zip.getEntry("classes.dex")?.crc == expected[0] && zip.getEntry("classes2.dex")?.crc == expected[1] &&
-                    zip.getEntry("classes3.dex") == null
+        val targets = runCatching {
+            HostDexMetadata.methods(loader, apkPath, "o15-update-$pkg", "semantic-v1") { dex ->
+                val found = mutableMapOf<String, Array<Method>>()
+                fun resolve(key: String, result: String, args: List<String>, vararg markers: String) {
+                    runCatching {
+                        val data = dex.findMethod {
+                            matcher {
+                                usingStrings(markers.toList())
+                                returnType = result
+                                paramTypes(args)
+                            }
+                        }.single()
+                        val method = data.getMethodInstance(loader)
+                        check(Modifier.isStatic(method.modifiers) == (key == "opex"))
+                        if (key == "worker" || key == "tasks") {
+                            check(method.name == "handleMessage" && Handler::class.java.isAssignableFrom(method.declaringClass))
+                        }
+                        found[key] = arrayOf(method)
+                        found["callers:$key"] = data.callers.mapNotNull {
+                            runCatching { it.getMethodInstance(loader) }.getOrNull()
+                        }.toTypedArray()
+                    }.onFailure {
+                        HostDexMetadata.noteResolutionWarning()
+                        HookLog.w(TAG, "$key unavailable in $pkg", it)
+                    }
+                }
+                if (ota) {
+                    resolve("worker", "void", listOf("android.os.Message"), "MSG_OTA_START_QUERY_UPDATE",
+                        "MSG_OTA_START_AUTO_DOWNLOAD , state = ", "MSG_OTA_START_INSTALL")
+                    resolve("popup", "void", listOf("android.content.Context"), "There are no overlays right to showNotifyDownloadDialog, so return")
+                    resolve("opex", "boolean", emptyList(), "oplus.opex.merge")
+                } else {
+                    resolve("tasks", "void", listOf("android.os.Message"), "OpexWorkHandler", "handle_id")
+                }
+                found
             }
-        }.getOrDefault(false)
-        if (!matches) {
-            HookLog.w(TAG, "Unrecognized $pkg build; retaining stock behavior")
-            return
-        }
+        }.onFailure { HookLog.w(TAG, "Unable to resolve obfuscated targets in $pkg", it) }.getOrDefault(emptyMap())
         val prefix = "$TAG:$pkg@${System.identityHashCode(loader)}"
         fun install(name: String, method: Method, hook: (XposedInterface.Chain) -> Any?) {
             ModernHookRegistry.installFast("$prefix:$name", method, XposedInterface.Hooker { hook(it) })
+            targets["callers:$name"].orEmpty().forEach { runCatching { ModernHookRuntime.requireModule().deoptimize(it) } }
         }
         fun target(owner: String, name: String, vararg args: Class<*>) = loader.loadClass(owner).getDeclaredMethod(name, *args)
         fun group(name: String, block: () -> Unit) {
@@ -45,11 +71,13 @@ internal object Oxygen15SoftwareUpdateHooker {
 
         if (!ota) {
             group("system file checks") {
-                install("tasks", target("q2.a", "handleMessage", Message::class.java)) { chain ->
+                install("tasks", targets.getValue("tasks").single()) { chain ->
                     val message = chain.getArg(0) as Message
                     if (message.what == 2 && message.peekData()?.getInt("handle_id") == 10 &&
                         enabled(SoftwareUpdateFeature.BlockSystemFiles)) null else chain.proceed()
                 }
+            }
+            group("system file status") {
                 install("fileStatus", target("com.oplusos.sau.opex.db.OpexProvider", "call",
                     String::class.java, String::class.java, Bundle::class.java)) { chain ->
                     val result = chain.proceed() as? Bundle ?: return@install null
@@ -69,6 +97,8 @@ internal object Oxygen15SoftwareUpdateHooker {
             install("job", target("com.oplus.ota.download.AutoDownloadJobService", "onStartJob", JobParameters::class.java)) { chain ->
                 if (enabled(SoftwareUpdateFeature.DisableAutoDownload)) false else chain.proceed()
             }
+        }
+        group("update service actions") {
             install("start", target("com.oplus.ota.service.OTAService", "onStartCommand",
                 Intent::class.java, Integer.TYPE, Integer.TYPE)) { chain ->
                 val action = (chain.getArg(0) as? Intent)?.action
@@ -77,7 +107,7 @@ internal object Oxygen15SoftwareUpdateHooker {
             }
         }
         group("update worker") {
-            install("worker", target("com.oplus.ota.service.OTAService\$c", "handleMessage", Message::class.java)) { chain ->
+            install("worker", targets.getValue("worker").single()) { chain ->
                 val msg = chain.getArg(0) as Message
                 // On 15.2.17, 1001 requests a new version, while 1004 inspects the existing database.
                 if (msg.what == 1001 && enabled(SoftwareUpdateFeature.BlockSystemUpdate) &&
@@ -89,15 +119,12 @@ internal object Oxygen15SoftwareUpdateHooker {
             }
         }
         group("merged system file query") {
-            install("opex", target("com.oplus.ota.opex.OpexPackageHelper", "k")) { chain ->
+            install("opex", targets.getValue("opex").single()) { chain ->
                 if (enabled(SoftwareUpdateFeature.BlockSystemFiles)) false else chain.proceed()
-            }
-            loader.loadClass("com.oplus.ota.query.l").declaredMethods.forEach {
-                runCatching { ModernHookRuntime.requireModule().deoptimize(it) }
             }
         }
         group("update notification") {
-            install("popup", target("n5.u", "m", Context::class.java)) { chain ->
+            install("popup", targets.getValue("popup").single()) { chain ->
                 if (enabled(SoftwareUpdateFeature.HideUpdatePopup)) null else chain.proceed()
             }
         }
@@ -126,7 +153,7 @@ internal object Oxygen15SoftwareUpdateHooker {
                 if (recommendations.remove(chain.thisObject) && enabled(SoftwareUpdateFeature.HideRecommendations))
                     create.invoke(chain.thisObject) else chain.proceed()
             }
-            loader.loadClass("n5.u").declaredMethods.forEach { runCatching { ModernHookRuntime.requireModule().deoptimize(it) } }
+            targets["popup"]?.singleOrNull()?.declaringClass?.declaredMethods?.forEach { runCatching { ModernHookRuntime.requireModule().deoptimize(it) } }
         }
     }
 }
