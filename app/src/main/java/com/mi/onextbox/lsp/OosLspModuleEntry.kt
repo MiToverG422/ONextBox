@@ -258,7 +258,7 @@ class OosLspModuleEntry : XposedModule() {
                     runCatching(action).onFailure { HookLog.w("Oxygen15Settings", "$group unavailable", it) }
                 }
                 install("SettingsHomeEntryHooker") { SettingsHomeEntryHooker.hook(classLoader) }
-                install("SettingsHomeCleanupHooker") { SettingsHomeCleanupHooker.hook(classLoader) }
+                install("SettingsHomeCleanupHooker") { SettingsHomeCleanupHooker.hook(classLoader, oxygen15 = true) }
                 install("SettingsAccountCardSizeHooker") { SettingsAccountCardSizeHooker.hook(classLoader, oxygen15 = true) }
                 install("DisplayEnhancementThermalHooker") { DisplayEnhancementThermalHooker.hookSettings(classLoader) }
                 install("Oxygen15AccountEntry") { Oxygen15AccountEntry.install(classLoader) }

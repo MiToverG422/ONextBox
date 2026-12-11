@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SettingsHomeCleanupRulesTest {
+    @Test
+    fun directAccountHidesOnlyMembershipAndRestoresItsNativeVisibility() {
+        val member = SettingsHomeVisibility(true)
+        fun hidden(key: String, direct: Boolean) =
+            SettingsHomeCleanupRules.shouldHideAccountRow(key, false, false, direct)
+        assertFalse(member.requested(true, hidden("member_sign", true)))
+        assertFalse(hidden("usercenter_preference", true))
+        assertFalse(hidden("usercenter_guide", true))
+        assertTrue(member.displayed(hidden("member_sign", false)))
+    }
+
     @Test fun onlyKnownOtaPackagesAndTheNativeOtaEntranceAreMatched() {
         assertTrue(SettingsHomeCleanupRules.isUpdateReminder("com.oplus.ota", null, null))
         assertTrue(SettingsHomeCleanupRules.isUpdateReminder(null, "com.coloros.ota", null))

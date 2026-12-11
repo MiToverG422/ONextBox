@@ -1,7 +1,5 @@
 package com.mi.onextbox.lsp
 
-import android.content.Context
-import android.content.Intent
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 
 internal object Oxygen15AccountEntry {
@@ -17,59 +15,20 @@ internal object Oxygen15AccountEntry {
             listOf("isMemberRccShow", "supporMemberCenter", "isO2Show").forEach { name ->
                 runCatching { runtime.deoptimize(utils.getDeclaredMethod(name)) }
             }
-            val member = loader.loadClass("com.oplus.settings.feature.homepage.MemberController")
-            val click = member.declaredMethods.single { it.name == "handlePreferenceTreeClick" }
-            val getKey = click.parameterTypes.single().getMethod("getKey")
-            val getContext = click.parameterTypes.single().getMethod("getContext")
-            ModernHookRegistry.installFast("o15:direct-account:existing-member-row", click) { chain ->
-                val row = chain.getArg(0)
-                if (getKey.invoke(row) != "member_sign") return@installFast chain.proceed()
-                val context = getContext.invoke(row) as Context
-                val intent = Intent("com.usercenter.action.activity.firstin").setPackage("com.oneplus.account")
-                if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (runCatching { context.startActivity(intent) }.isSuccess) true else chain.proceed()
-            }
-            val userUtils = loader.loadClass("com.oplus.settings.feature.homepage.user.UserCenterUtils")
-            val support = userUtils.getDeclaredMethod("supportUserCenter", Context::class.java).apply { isAccessible = true }
-            val hidden = loader.loadClass("com.oplus.settings.custom.SettingsCustomUtils")
-                .getDeclaredMethod("isHiddenMenuMain", String::class.java)
-            val app = loader.loadClass("com.oplus.settings.SettingsApplicationEx").getMethod("getApplication")
-            // HomepagePreLoader can initialize the OEM lazy value before a hot toggle.
-            ModernHookRegistry.installFast("o15:direct-account:availability", userUtils.getDeclaredMethod("isAvailableStatic")) { chain ->
-                runCatching {
-                    hidden.invoke(null, "usercenter_preference") == false && support.invoke(null, app.invoke(null)) == true
-                }.getOrElse { chain.proceed() }
-            }
-            runtime.deoptimize(userUtils.getDeclaredMethod("isAvailable", Context::class.java))
-
-            val memberRow = loader.loadClass("com.oplus.settings.feature.homepage.MemberPreference")
-            val title = memberRow.getDeclaredField("mTvTitle").apply { isAccessible = true }
-            val summary = memberRow.getDeclaredField("mTvContent").apply { isAccessible = true }
-            // Both binding and the asynchronous member response can restore cached RCC copy.
-            val bind = memberRow.declaredMethods.single { it.name == "onBindViewHolder" && !it.isBridge }
-            val update = memberRow.getDeclaredMethod("setViewData", Map::class.java)
-            for (method in listOf(bind, update)) {
-                ModernHookRegistry.installFast("o15:direct-account:copy:${method.name}", method) { chain ->
-                    val result = chain.proceed()
-                    fun show(field: java.lang.reflect.Field, resource: String) {
-                        val view = field.get(chain.thisObject) as? android.widget.TextView ?: return
-                        val id = view.resources.getIdentifier(resource, "string", "com.android.settings")
-                        if (id != 0) view.setText(id)
-                    }
-                    show(title, "china_member_title")
-                    show(summary, "china_member_description")
-                    result
+            // The stock getter caches its first decision, sometimes before a hot toggle.
+            // Re-evaluate its original predicate while the membership probe is hidden.
+            runCatching {
+                val userUtils = loader.loadClass("com.oplus.settings.feature.homepage.user.UserCenterUtils")
+                val initializer = loader.loadClass(userUtils.name + "\$isAvailableStatic\$2")
+                val instance = initializer.getDeclaredField("INSTANCE").apply { isAccessible = true }.get(null)
+                val evaluate = initializer.declaredMethods.single { it.name == "invoke" && !it.isBridge && it.parameterCount == 0 }
+                    .apply { isAccessible = true }
+                runtime.deoptimize(evaluate)
+                ModernHookRegistry.installFast("o15:direct-account:availability", userUtils.getDeclaredMethod("isAvailableStatic")) { chain ->
+                    runCatching { evaluate.invoke(instance) as Boolean }.getOrElse { chain.proceed() }
                 }
-            }
-            val controller = loader.loadClass("com.oplus.settings.feature.homepage.user.UserPreferenceController")
-            val intentMethod = controller.getDeclaredMethod("getSimpleIntent", Context::class.java)
-            ModernHookRegistry.installFast("o15:direct-account:intent", intentMethod) { chain ->
-                val original = chain.proceed() as? Intent ?: return@installFast null
-                val context = chain.getArg(0) as Context
-                val direct = Intent("com.usercenter.action.activity.firstin").setPackage("com.oneplus.account")
-                    .setFlags(original.flags)
-                direct.resolveActivity(context.packageManager)?.let { direct.setComponent(it) } ?: original
-            }
+                runtime.deoptimize(userUtils.getDeclaredMethod("isAvailable", android.content.Context::class.java))
+            }.onFailure { HookLog.w("Oxygen15Settings", "Account visibility cache refresh unavailable", it) }
         }
     }
 }
