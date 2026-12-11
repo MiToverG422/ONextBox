@@ -2617,5 +2617,5 @@
     <string name="np_state_off">已关闭</string>
     <string name="setting_feature_catalog_version">选择版本</string>
     <string name="settings_oneplus_direct_account">阻止一加会员拦截账号入口</string>
-    <string name="settings_oneplus_direct_account_summary">点击设置首页的账号卡片时，直接打开一加账号中心。</string>
+    <string name="settings_oneplus_direct_account_summary">阻止一加会员（Red Cable Club）拦截账号卡片与跳转</string>
 </resources>

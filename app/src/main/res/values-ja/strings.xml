@@ -2568,5 +2568,5 @@
     <string name="np_state_off">オフ</string>
     <string name="setting_feature_catalog_version">バージョンを選択</string>
     <string name="settings_oneplus_direct_account">OnePlus メンバーシップによる転送を防ぐ</string>
-    <string name="settings_oneplus_direct_account_summary">設定のホーム画面にあるアカウントカードから OnePlus アカウントセンターを直接開きます。</string>
+    <string name="settings_oneplus_direct_account_summary">OnePlus メンバーシップ（Red Cable Club）がアカウントカードとその遷移先を変更するのを防ぎます。</string>
 </resources>

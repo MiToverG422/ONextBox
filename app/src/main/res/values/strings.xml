@@ -2645,5 +2645,5 @@
     <string name="np_state_off">Off</string>
     <string name="setting_feature_catalog_version">Select version</string>
     <string name="settings_oneplus_direct_account">Prevent OnePlus Membership from opening the account entry</string>
-    <string name="settings_oneplus_direct_account_summary">Open the OnePlus account center directly from the Settings home page.</string>
+    <string name="settings_oneplus_direct_account_summary">Prevent OnePlus Membership (Red Cable Club) from taking over the account card and its destination.</string>
 </resources>

@@ -2573,5 +2573,5 @@
     <string name="np_state_off">Выкл.</string>
     <string name="setting_feature_catalog_version">Выбор версии</string>
     <string name="settings_oneplus_direct_account">Не открывать OnePlus Membership</string>
-    <string name="settings_oneplus_direct_account_summary">Карточка аккаунта на главном экране настроек будет открывать центр аккаунта OnePlus.</string>
+    <string name="settings_oneplus_direct_account_summary">Запретить OnePlus Membership (Red Cable Club) подменять карточку аккаунта и перенаправлять на страницу клуба.</string>
 </resources>

@@ -2566,5 +2566,5 @@
     <string name="np_state_off">Tắt</string>
     <string name="setting_feature_catalog_version">Chọn phiên bản</string>
     <string name="settings_oneplus_direct_account">Ngăn chuyển hướng đến OnePlus Membership</string>
-    <string name="settings_oneplus_direct_account_summary">Mở trực tiếp trung tâm tài khoản OnePlus khi nhấn vào thẻ tài khoản trong Cài đặt.</string>
+    <string name="settings_oneplus_direct_account_summary">Ngăn OnePlus Membership (Red Cable Club) thay thế thẻ tài khoản và chuyển hướng khi nhấn vào thẻ.</string>
 </resources>
