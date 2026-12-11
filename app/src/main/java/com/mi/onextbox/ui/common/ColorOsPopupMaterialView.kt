@@ -63,6 +63,10 @@ internal fun addOplusSmoothRoundRect(
     rect: RectF,
     radius: Float,
     weight: Float = 2.5f,
+): Boolean = addWeightedSmoothRoundRect(path, rect, radius, weight) || addLegacySmoothRoundRect(path, rect, radius)
+
+internal fun addWeightedSmoothRoundRect(
+    path: AndroidPath, rect: RectF, radius: Float, weight: Float,
 ): Boolean = runCatching {
     val adapterClass = Class.forName("com.oplus.graphics.OplusPathAdapter")
     val adapter = adapterClass
@@ -112,7 +116,7 @@ internal fun addOplusSmoothRoundRect(
         )
     }
     !path.isEmpty
-}.getOrDefault(false) || addLegacySmoothRoundRect(path, rect, radius)
+}.getOrDefault(false)
 
 /**
  * ColorOS 17 RoundFrameLayout's material layer: Oplus blur is installed as this View's

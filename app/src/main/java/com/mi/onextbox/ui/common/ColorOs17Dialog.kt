@@ -103,11 +103,33 @@ internal object ColorOsDialogShape : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val path = Path()
         val rect = RectF(0f, 0f, size.width, size.height)
-        val radius = with(density) { 45.dp.toPx() }.coerceAtMost(size.height / 2f)
-        if (!addOplusSmoothRoundRect(path, rect, radius, weight = 3f)) {
-            path.addRoundRect(rect, radius, radius, Path.Direction.CCW)
+        val radius = with(density) { 45.dp.toPx() }.coerceAtMost(size.minDimension / 2f)
+        if (!addWeightedSmoothRoundRect(path, rect, radius, weight = 3f)) {
+            addPanelContour(path, rect, radius)
         }
         return Outline.Generic(path.asComposePath())
+    }
+
+    // Match the panel shader's cubic norm: x³ + y³ = 1 in each corner.
+    private val quarter = List(25) { i ->
+        val angle = Math.PI * i / 48
+        val x = kotlin.math.cos(angle)
+        val y = kotlin.math.sin(angle)
+        val length = Math.cbrt(x * x * x + y * y * y)
+        Offset((x / length).toFloat(), (y / length).toFloat())
+    }
+
+    private fun addPanelContour(path: Path, rect: RectF, radius: Float) {
+        val left = rect.left + radius
+        val right = rect.right - radius
+        val top = rect.top + radius
+        val bottom = rect.bottom - radius
+        path.moveTo(right, rect.top)
+        for ((x, y) in quarter) path.lineTo(right + radius * y, top - radius * x)
+        for ((x, y) in quarter) path.lineTo(right + radius * x, bottom + radius * y)
+        for ((x, y) in quarter) path.lineTo(left - radius * y, bottom + radius * x)
+        for ((x, y) in quarter) path.lineTo(left - radius * x, top - radius * y)
+        path.close()
     }
 }
 
