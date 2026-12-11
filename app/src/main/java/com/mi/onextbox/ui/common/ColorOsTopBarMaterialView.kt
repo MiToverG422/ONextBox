@@ -59,14 +59,14 @@ internal class ColorOsTopBarMaterialView(
     private var nativeInnerShadowApplied = false
     private var materialInitialized = false
     private val materialEdgeWidth: Float get() = when {
-        !nativeBlurEnabled -> 1.8f
+        !nativeBlurEnabled || Build.VERSION.SDK_INT == 35 -> 1.8f
         searchCapsule -> 2.2f
         else -> 1.9f
     }
-    private val materialEdgeAlpha: Float get() = if (nativeBlurEnabled) {
-        if (darkTheme) .6f else .2f
-    } else {
-        if (darkTheme) .15f else .8f
+    private val materialEdgeAlpha: Float get() = when {
+        Build.VERSION.SDK_INT == 35 -> if (darkTheme) .15f else .2f
+        nativeBlurEnabled -> if (darkTheme) .6f else .2f
+        else -> if (darkTheme) .15f else .8f
     }
 
     init {
