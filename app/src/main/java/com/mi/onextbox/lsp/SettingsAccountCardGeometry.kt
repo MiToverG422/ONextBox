@@ -6,7 +6,10 @@ import android.widget.TextView
 import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
 
-internal class SettingsAccountCardGeometry(card: View, avatar: View) {
+internal class SettingsAccountCardGeometry(card: View, avatar: View,
+    labels: List<View> = listOfNotNull(card.findViewById(android.R.id.title), card.findViewById(android.R.id.summary)),
+    avatarFrame: View? = null,
+) {
     private val cardRef = WeakReference(card)
     private val avatarRef = WeakReference(avatar)
     private val minimum = SettingsOwnedDimension(card.minimumHeight)
@@ -14,8 +17,26 @@ internal class SettingsAccountCardGeometry(card: View, avatar: View) {
     private val bottom = SettingsOwnedDimension(card.paddingBottom)
     private val width = SettingsOwnedDimension(avatar.layoutParams.width)
     private val height = SettingsOwnedDimension(avatar.layoutParams.height)
-    private val textSizes = listOf(android.R.id.title, android.R.id.summary).mapNotNull { id ->
-        (card.findViewById<View>(id) as? TextView)?.let(::TextSize)
+    private val textSizes = labels.filterIsInstance<TextView>().map(::TextSize)
+    private val frame = WeakReference(avatarFrame)
+    private val frameWidth = avatarFrame?.layoutParams?.width?.takeIf { it > 0 }?.let(::SettingsOwnedDimension)
+    private val frameHeight = avatarFrame?.layoutParams?.height?.takeIf { it > 0 }?.let(::SettingsOwnedDimension)
+
+    private fun sizeFrame(percent: Int?) {
+        val view = frame.get() ?: return
+        val p = view.layoutParams
+        fun size(current: Int, dimension: SettingsOwnedDimension?) = when {
+            dimension == null -> current
+            percent == null -> dimension.restore(current)
+            else -> dimension.apply(current, percent)
+        }
+        val w = size(p.width, frameWidth)
+        val h = size(p.height, frameHeight)
+        if (w != p.width || h != p.height) {
+            p.width = w
+            p.height = h
+            view.layoutParams = p
+        }
     }
 
     fun apply(percent: Int) {
@@ -26,6 +47,7 @@ internal class SettingsAccountCardGeometry(card: View, avatar: View) {
         update(card, minimum.apply(card.minimumHeight, percent, minimumTouchHeight),
             top.apply(card.paddingTop, percent), bottom.apply(card.paddingBottom, percent),
             avatar, width.apply(avatar.layoutParams.width, percent), height.apply(avatar.layoutParams.height, percent))
+        sizeFrame(percent)
         textSizes.forEach { it.apply(percent) }
     }
 
@@ -34,6 +56,7 @@ internal class SettingsAccountCardGeometry(card: View, avatar: View) {
         val avatar = avatarRef.get() ?: return
         update(card, minimum.restore(card.minimumHeight), top.restore(card.paddingTop), bottom.restore(card.paddingBottom),
             avatar, width.restore(avatar.layoutParams.width), height.restore(avatar.layoutParams.height))
+        sizeFrame(null)
         textSizes.forEach { it.apply(null) }
     }
 

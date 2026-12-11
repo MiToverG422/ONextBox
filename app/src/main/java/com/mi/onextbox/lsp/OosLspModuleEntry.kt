@@ -256,7 +256,7 @@ class OosLspModuleEntry : XposedModule() {
             } else if (packageName == PACKAGE_SETTINGS && processName == PACKAGE_SETTINGS) {
                 SettingsHomeEntryHooker.hook(classLoader)
                 SettingsHomeCleanupHooker.hook(classLoader)
-                SettingsAccountCardSizeHooker.hook(classLoader)
+                SettingsAccountCardSizeHooker.hook(classLoader, oxygen15 = true)
                 DisplayEnhancementThermalHooker.hookSettings(classLoader)
                 Oxygen15AccountEntry.install(classLoader)
                 SettingsAppInfoCardHooker.hook(classLoader, nativePreferenceRows = true)
