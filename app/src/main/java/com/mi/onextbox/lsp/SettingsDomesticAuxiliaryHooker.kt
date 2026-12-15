@@ -1,8 +1,11 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
+import com.mi.onextbox.lsp.compat.HookActivationScope
+import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookBridge
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -28,7 +31,37 @@ internal object SettingsDomesticAuxiliaryHooker {
     fun isDomesticScopeActive(): Boolean = (scopeDepth.get() ?: 0) > 0
 
     fun hook(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible("settings:domestic-auxiliary",
+            setOf("settings_international_enabled", "settings_restore_domestic_auxiliary_functions"),
+            enabled = LspConfig::isSettingsRestoreDomesticAuxiliaryFunctionsEnabledXposed,
+            legacyTarget = { it.declaringClass.classLoader === loader && it.declaringClass.name == FRAGMENT &&
+                it.name in setOf("onCreate", "createPreferenceControllers", "displayTile") },
+        ) { install(loader) }
+    }
+
+    private fun install(loader: ClassLoader) {
         val fragment = ModernReflect.findClassIfExists(FRAGMENT, loader) ?: return
+        val activation = checkNotNull(HookActivationScope.current)
+        activation.own {
+            controllers.clear()
+            hookedMethods.clear()
+        }
+        // A visible fragment will not call createPreferenceControllers again on APK replacement.
+        HotReloadLifecycle.registerReplay("settings:domestic-auxiliary:controllers", capture = {
+            arrayOf<Any>(hookedMethods.toTypedArray(), synchronized(controllers) {
+                controllers.entries.map { (owner, domestic) -> arrayOf(owner, domestic) }.toTypedArray()
+            })
+        }, replay = { saved ->
+            val state = saved as? Array<*>
+            (state?.getOrNull(0) as? Array<*>)?.filterIsInstance<Method>()?.forEach { method ->
+                if (method.name in controllerMethods) installScope(method, fragmentMethod = false)
+            }
+            (state?.getOrNull(1) as? Array<*>)?.forEach { item ->
+                val row = item as? Array<*> ?: return@forEach
+                val controller = row.getOrNull(0) ?: return@forEach
+                controllers[controller] = row.getOrNull(1) as? Boolean ?: return@forEach
+            }
+        })
         fragment.declaredMethods.filter {
             it.name in setOf("onCreate", "createPreferenceControllers", "displayTile")
         }.forEach { method ->
@@ -43,12 +76,12 @@ internal object SettingsDomesticAuxiliaryHooker {
         val multiUser = ModernReflect.findClassIfExists("com.oplus.settings.multiuser.MultiUserUtils", loader)
         if (autofill != null && multiUser != null) {
             runCatching {
-                ModernHookBridge.hookAllMethods(autofill, "isHideAutofill", object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                ModernHookBridge.hookAllMethods(autofill, "isHideAutofill", HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (!isDomesticScopeActive()) return
                         param.result = ModernReflect.callStaticMethod(multiUser, "isNotSystemUser")
-                    }
-                })
+                    },
+                ))
             }.onFailure { HookLog.w(TAG, "Unable to restore cached autofill availability", it) }
         }
 
@@ -93,6 +126,7 @@ internal object SettingsDomesticAuxiliaryHooker {
     }
 
     private fun installScope(method: Method, fragmentMethod: Boolean) {
+        val activation = checkNotNull(HookActivationScope.current)
         if (!hookedMethods.add(method)) return
         runCatching {
             if (!ModernHookRuntime.requireModule().deoptimize(method)) {
@@ -114,7 +148,7 @@ internal object SettingsDomesticAuxiliaryHooker {
                 try {
                     val result = chain.proceed()
                     if (fragmentMethod && method.name == "createPreferenceControllers") {
-                        runCatching { rememberControllers(result) }
+                        runCatching { activation.run { rememberControllers(result) } }
                             .onFailure { HookLog.w(TAG, "Unable to register auxiliary controllers", it) }
                     }
                     result

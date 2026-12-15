@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -7,7 +9,6 @@ import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.HookConfigSnapshot
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.lang.reflect.Method
 import java.util.WeakHashMap
@@ -24,11 +25,6 @@ internal enum class SettingsRealmeFeature(val key: String) {
     DcDimming("settings_realme_dc_dimming"),
     DualMusic("settings_realme_dual_music"),
 }
-
-internal val oxygen15RealmeFeatures = setOf(
-    SettingsRealmeFeature.ProcessManager, SettingsRealmeFeature.AppVolume, SettingsRealmeFeature.BrightnessRange,
-    SettingsRealmeFeature.Laboratory, SettingsRealmeFeature.DcDimming, SettingsRealmeFeature.DualMusic,
-)
 
 internal object SettingsRealmeFeatures {
     fun enabled(context: Context, feature: SettingsRealmeFeature): Boolean {
@@ -58,7 +54,12 @@ internal object SettingsRealmeFeatures {
     fun brightnessAvailability(enabled: Boolean, nativeAvailability: () -> Boolean) = enabled || nativeAvailability()
 
     fun hook(loader: ClassLoader, supported: Set<SettingsRealmeFeature> = SettingsRealmeFeature.entries.toSet()) {
-        Session(loader, supported).install()
+        val entries = supported - SettingsRealmeFeature.ProcessManager
+        // The native observer teardown and per-page face mode must survive a
+        // switch-off until onDestroy. Delay the first install, then keep those guards.
+        SystemUiHookActivation.install("settings:realme-entries", entries.mapTo(linkedSetOf()) { it.key },
+            enabled = { entries.any(::active) },
+        ) { Session(loader, entries).install() }
     }
 
     private class Session(private val loader: ClassLoader, private val supported: Set<SettingsRealmeFeature>) {
@@ -114,14 +115,14 @@ internal object SettingsRealmeFeatures {
                 if (feature !in supported) return
                 runCatching {
                     val method = type(name).getDeclaredMethod(methodName)
-                    ModernHookRegistry.installCompat(prefix + "${feature.name}:$name:$methodName", method, object : ModernMethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
+                    ModernHookRegistry.installFast(prefix + "${feature.name}:$name:$methodName", method, HookInterceptor(
+                        before = fun(param: HookCall) {
                             if (retired || !active(feature) || rawBrightnessCheck.get() == true) return
                             runCatching { result() }.onFailure {
                                 HookLog.w("ONextBox-Realme", "Could not resolve ${feature.name} entry", it)
                             }.getOrNull()?.let { param.result = it }
-                        }
-                    })
+                        },
+                    ))
                     deoptimize(method)
                 }.onFailure { HookLog.w("ONextBox-Realme", "Entry unavailable: ${feature.name}", it) }
             }
@@ -136,13 +137,13 @@ internal object SettingsRealmeFeatures {
                 val sound = type("feature.sound.SoundSettingsFragment")
                 val remove = Reflect.findClass("com.android.settings.SettingsPreferenceFragment", loader)
                     .getDeclaredMethod("removePreference", String::class.java)
-                ModernHookRegistry.installCompat(prefix + "app-volume:retain-group", remove, object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (retired || !sound.isInstance(param.thisObject) || param.args[0] != SettingsAppVolumeGroup.KEY ||
+                ModernHookRegistry.installFast(prefix + "app-volume:retain-group", remove, HookInterceptor(
+                    before = fun(param: HookCall) {
+                        if (retired || !sound.isInstance(param.thisObject) || param[0] != SettingsAppVolumeGroup.KEY ||
                             !active(SettingsRealmeFeature.AppVolume)) return
                         if (primaryUser()) param.result = false
-                    }
-                })
+                    },
+                ))
                 deoptimize(remove)
             }.onFailure { HookLog.w("ONextBox-Realme", "App-volume parent-group retention unavailable", it) }
             install(SettingsRealmeFeature.DirectionalSound, "feature.sound.controller.DirectionalTransmitController", "isSupportDirectionalTransmit") {
@@ -160,36 +161,36 @@ internal object SettingsRealmeFeatures {
             runCatching {
                 val brightness = type("feature.display.controller.IncreaseBrightnessRangePreferenceController")
                 val available = brightness.getDeclaredMethod("isAvailable")
-                ModernHookRegistry.installCompat(prefix + "brightness:available", available, object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFast(prefix + "brightness:available", available, HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (retired) return
                         runCatching { brightnessAvailability(active(SettingsRealmeFeature.BrightnessRange), ::rawBrightness) }
                             .onSuccess { param.result = it }
                             .onFailure { HookLog.w("ONextBox-Realme", "Brightness visibility refresh failed", it) }
-                    }
-                })
+                    },
+                ))
                 deoptimize(available)
                 // A switch change can make the stock onDestroy support check false after registration.
-                ModernHookRegistry.installCompat(prefix + "brightness:destroy", brightness.getDeclaredMethod("onDestroy"), object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFast(prefix + "brightness:destroy", brightness.getDeclaredMethod("onDestroy"), HookInterceptor(
+                    after = fun(param: HookCall) {
                         runCatching {
                             val owner = param.thisObject ?: return@runCatching
                             Reflect.getObjectField(owner, "mIncreaseBrightnessRangeObserverRegisterHelper")?.let {
                                 Reflect.callMethod(it, "detach")
                             }
                         }
-                    }
-                })
+                    },
+                ))
             }.onFailure { HookLog.w("ONextBox-Realme", "Brightness cache adaptation unavailable", it) }
             classes.forEach { (name, _) ->
                 runCatching {
                     val fragment = type(name)
-                    ModernHookRegistry.installCompat(prefix + name + ":resume", fragment.getDeclaredMethod("onResume"), object : ModernMethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
+                    ModernHookRegistry.installFast(prefix + name + ":resume", fragment.getDeclaredMethod("onResume"), HookInterceptor(
+                        after = fun(param: HookCall) {
                             if (param.throwable != null || retired) return
                             param.thisObject?.let { fragments[it] = true; refreshFragment(it) }
-                        }
-                    })
+                        },
+                    ))
                     fragment.declaredMethods.filter { it.name in setOf("onCreate", "onResume", "createPreferenceControllers", "initIncreaseBrightnessRangePreference") }.forEach(::deoptimize)
                 }.onFailure { HookLog.w("ONextBox-Realme", "Page refresh unavailable: $name", it) }
             }
@@ -219,8 +220,7 @@ internal object SettingsRealmeFeatures {
                 },
                 resumeAfterRejection = { preferenceRefresh.attach(); schedule() },
             )
-            HotReloadLifecycle.afterCommit {
-                (HotReloadLifecycle.restoredState("settings:realme-entries") as? Array<*>)?.filterNotNull()?.forEach { fragments[it] = true }
+            if (!HotReloadLifecycle.hasRestoredState("settings:realme-entries")) HotReloadLifecycle.afterCommit {
                 preferenceRefresh.attach()
                 schedule()
             }
@@ -263,33 +263,33 @@ internal object SettingsRealmeFeatures {
             runCatching {
                 val controller = type("feature.homepage.TopLevelLaboratoryPreferenceController")
                 val status = controller.getDeclaredMethod("getAvailabilityStatus")
-                ModernHookRegistry.installCompat(prefix + "lab:available", status, object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFast(prefix + "lab:available", status, HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (retired) return
                         runCatching {
                             val context = Reflect.getObjectField(param.thisObject ?: return, "mContext") as? Context ?: return
                             if (labAvailable(context)) param.result = 0
                         }.onFailure { HookLog.w("ONextBox-Realme", "Laboratory visibility unavailable", it) }
-                    }
-                })
+                    },
+                ))
                 val support = controller.getDeclaredMethod("getAvailabilitySupport", Context::class.java)
-                ModernHookRegistry.installCompat(prefix + "lab:support", support, object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFast(prefix + "lab:support", support, HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (retired) return
-                        runCatching { if (labAvailable(param.args[0] as Context)) param.result = true }
-                    }
-                })
+                        runCatching { if (labAvailable(param[0] as Context)) param.result = true }
+                    },
+                ))
                 // The native destroy path checks live availability, which may have changed since registration.
-                ModernHookRegistry.installCompat(prefix + "lab:observer-cleanup", controller.getDeclaredMethod("onDestroy"), object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFast(prefix + "lab:observer-cleanup", controller.getDeclaredMethod("onDestroy"), HookInterceptor(
+                    after = fun(param: HookCall) {
                         runCatching {
                             val owner = param.thisObject ?: return
                             val context = Reflect.getObjectField(owner, "mContext") as Context
                             val observer = Reflect.getObjectField(owner, "mWellBeingObserver") as android.database.ContentObserver
                             context.contentResolver.unregisterContentObserver(observer)
                         }
-                    }
-                })
+                    },
+                ))
                 deoptimize(status)
                 deoptimize(support)
                 controller.declaredMethods.forEach(::deoptimize)
@@ -306,19 +306,19 @@ internal object SettingsRealmeFeatures {
                 val fragment = type("feature.face.FaceSettings\$FaceSettingsFragment")
                 fun acquire(owner: Any) = faceMode.acquire(owner, active(SettingsRealmeFeature.MultipleFaces))
                 for (method in fragment.declaredMethods.filter { it.name in setOf("onCreate", "createPreferenceControllers") }) {
-                    ModernHookRegistry.installCompat(prefix + "face:pin:" + method.name, method, object : ModernMethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
+                    ModernHookRegistry.installFast(prefix + "face:pin:" + method.name, method, HookInterceptor(
+                        before = fun(param: HookCall) {
                             if (!retired) param.thisObject?.let { acquire(it) }
-                        }
-                        override fun afterHookedMethod(param: MethodHookParam) {
+                        },
+                        after = fun(param: HookCall) {
                             if (param.throwable != null) param.thisObject?.let(faceMode::release)
-                        }
-                    })
+                        },
+                    ))
                 }
                 // A page may predate this hook generation. Infer its existing UI before resuming it.
                 for (name in listOf("onResume", "onPause")) {
-                    ModernHookRegistry.installCompat(prefix + "face:existing:" + name, fragment.getDeclaredMethod(name), object : ModernMethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
+                    ModernHookRegistry.installFast(prefix + "face:existing:" + name, fragment.getDeclaredMethod(name), HookInterceptor(
+                        before = fun(param: HookCall) {
                             if (retired) return
                             val owner = param.thisObject ?: return
                             runCatching {
@@ -328,25 +328,23 @@ internal object SettingsRealmeFeatures {
                                     else Reflect.callMethod(screen, "findPreference", "multiple_face_usage_category") != null
                                 }
                             }
-                        }
-                    })
+                        },
+                    ))
                 }
-                ModernHookRegistry.installCompat(prefix + "face:release", fragment.getDeclaredMethod("onDestroy"), object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) { param.thisObject?.let(faceMode::release) }
-                })
+                ModernHookRegistry.installFast(prefix + "face:release", fragment.getDeclaredMethod("onDestroy"), HookInterceptor(after = fun(param: HookCall) { param.thisObject?.let(faceMode::release) }))
                 val support = type("feature.face.multiple.MultiFaceUtil").getDeclaredMethod("isSupportMultipleFaces")
-                ModernHookRegistry.installCompat(prefix + "face:support", support, object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFast(prefix + "face:support", support, HookInterceptor(
+                    before = fun(param: HookCall) {
                         runCatching { if (forceMode()) param.result = true }
-                    }
-                })
+                    },
+                ))
                 // Alternate-face UI removes the native multi-face category; the two modes are exclusive.
                 val alternate = type("feature.face.FaceUtils").getDeclaredMethod("isSupportAlternateFace")
-                ModernHookRegistry.installCompat(prefix + "face:alternate", alternate, object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFast(prefix + "face:alternate", alternate, HookInterceptor(
+                    before = fun(param: HookCall) {
                         runCatching { if (forceMode()) param.result = false }
-                    }
-                })
+                    },
+                ))
                 deoptimize(alternate)
                 for (name in listOf("FaceSettings\$FaceSettingsFragment", "FaceUtils", "FaceEnrollNewActivity",
                     "FaceSettingsKeyguardUnlockController", "FaceSettingsAppLockPreferenceController",
@@ -363,7 +361,6 @@ internal object SettingsRealmeFeatures {
                     detach = faceMode::clear,
                     restore = faceMode::restore,
                 )
-                HotReloadLifecycle.afterCommit { faceMode.restore(HotReloadLifecycle.restoredState("settings:realme-face-mode")) }
             }.onFailure { HookLog.w("ONextBox-Realme", "Multiple-face adaptation unavailable", it) }
         }
     }
