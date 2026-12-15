@@ -11,7 +11,7 @@ class PhoneRecoveryIntegrationContractTest {
 
     @Test fun recoveryIsDispatchedBeforePreferenceDeferralAndBeforeTheFeatureSafetyGate() {
         val entry = root.resolve("lsp/OosLspModuleEntry.kt").readText()
-        val defer = entry.substringAfter("private fun dispatchLifecycle").substringBefore("ModernHookRuntime.attach(this)")
+        val defer = entry.substringAfter("private fun dispatchLifecycle").substringBefore("ModernHookRuntime.attach(module)")
         assertTrue(defer.indexOf("preparePhoneRecovery(target)") in 0 until defer.indexOf("deferLifecycle"))
         val hooks = entry.substringAfter("private fun dispatchPackageHooks").substringBefore("CouiDividerHooker.hook")
         assertTrue(hooks.indexOf("preparePhoneRecovery(target)") in 0 until hooks.indexOf("if (!AdaptationHookGate.isActive"))

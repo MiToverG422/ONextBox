@@ -21,7 +21,7 @@
 #-renamesourcefileattribute SourceFile
 
 # Keep modern LSPosed API entry class name referenced by META-INF/xposed/java_init.list.
--keep class com.mi.onextbox.lsp.OosLspModuleEntry { *; }
+-keep class com.mi.onextbox.lsp.YukiModuleEntry { *; }
 -keepnames class kotlin.Pair
 
 -keep class com.mi.onextbox.lsp.HostClassLookup { *; }

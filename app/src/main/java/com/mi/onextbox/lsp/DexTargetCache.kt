@@ -8,8 +8,10 @@ internal object DexTargetCache {
     private const val KEY = "developer_dex_cache_generation"
     private var generation: Int? = null
 
-    fun restorePreviousGeneration() {
-        if (HotReloadLifecycle.restoredState(STATE) != null) currentGeneration()
+    // This participant belongs to the process. Register it before the first
+    // reversible feature can claim it and remove it when the feature is disabled.
+    fun beginGeneration() {
+        currentGeneration()
     }
 
     @Synchronized private fun currentGeneration(): Int =

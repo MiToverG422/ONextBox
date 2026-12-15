@@ -21,13 +21,13 @@ class HotReloadDispatchMailboxTest {
         assertEquals(listOf("first", "second", "third"), received)
     }
 
-    @Test fun initialEventsWaitForReadyConfigurationBeforeBindingTheColorOs16Profile() {
+    @Test fun initialEventsWaitForReadyConfigurationBeforeBindingTheColorOs17Profile() {
         val mailbox = HotReloadDispatchMailbox.create()
         var ready = false
         var profileReads = 0
         val profile = AdaptationProfileGate {
             profileReads++
-            SystemAdaptationVersion.ColorOs16
+            SystemAdaptationVersion.ColorOs17
         }
         val dispatched = hashSetOf<String>()
         val received = ArrayList<Pair<String, SystemAdaptationVersion>>()
@@ -49,7 +49,7 @@ class HotReloadDispatchMailboxTest {
         HotReloadDispatchMailbox.submit(mailbox, event("com.android.launcher"))
 
         assertEquals(1, profileReads)
-        assertEquals(listOf("com.android.launcher" to SystemAdaptationVersion.ColorOs16), received)
+        assertEquals(listOf("com.android.launcher" to SystemAdaptationVersion.ColorOs17), received)
     }
 
     @Test fun unreadyLifecycleEventsSurviveHandoverAndDrainOnlyInTheReadySuccessor() {

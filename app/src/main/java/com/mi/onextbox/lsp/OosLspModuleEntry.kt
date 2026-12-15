@@ -19,8 +19,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.function.Consumer
 
-/** Single modern API 102 entry for all ONextBox scopes. */
-class OosLspModuleEntry : XposedModule() {
+/** One dispatcher per Yuki module generation. Only the outer entry is attached to the framework. */
+internal class OosLspModuleEntry(private val module: XposedModule) : XposedModuleInterface {
     private val dispatchedPackages = ConcurrentHashMap.newKeySet<String>()
     private data class ReloadTarget(
         val packageName: String,
@@ -42,6 +42,7 @@ class OosLspModuleEntry : XposedModule() {
     }
     private var processName = ""
     private var systemServer = false
+    private val retriedPreferences = AtomicBoolean()
     @Volatile private var observedPreferences: SharedPreferences? = null
     private val preferenceReadinessListener = SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
         if (key == null || key == MODERN_PREFERENCES_READY_KEY) replayWhenPreferencesReady(preferences)
@@ -56,35 +57,53 @@ class OosLspModuleEntry : XposedModule() {
         HotReloadDispatchMailbox.bind(reloadMailbox, lifecycleReceiver)
         HookLog.i(
             TAG,
-            "Modern API $apiVersion attached: $processName " +
-                "(${frameworkName} ${frameworkVersion})",
+            "YukiHook ${com.highcapable.yukihookapi.YukiHook.VERSION} / API ${module.apiVersion} attached: $processName " +
+                "(${module.frameworkName} ${module.frameworkVersion})",
         )
     }
 
     private fun attachRuntime(): Boolean {
-        ModernHookRuntime.attach(this)
+        ModernHookRuntime.attach(module)
+        if (!SystemAdaptationDetector.supported) return false
+        HotReloadLifecycle.register(SystemUiHookActivation.OWNERSHIP_STATE, capture = { true })
+        HotReloadLifecycle.register(ModernHotReloadSession.DIRECT_OWNERSHIP_STATE, capture = { true })
         com.mi.onextbox.lsp.compat.SafeModeRuntime.initialize(processName, systemServer)
         com.mi.onextbox.diagnostics.RuntimeDiagnostics.event("module", "Attached", processName)
+        return bindPreferences()
+    }
+
+    private fun bindPreferences(): Boolean {
         return runCatching {
-            val preferences = getRemotePreferences(PREFERENCES_GROUP)
-            ModernHookRuntime.attachRemotePreferences(PREFERENCES_GROUP, preferences)
-            fun observePreferences() {
-                check(HookConfigSnapshot.attach(preferences)) { "Preference listener is unavailable" }
-                preferences.registerOnSharedPreferenceChangeListener(preferenceReadinessListener)
-                observedPreferences = preferences
-                // Close the registration race without relying on framework listener ordering.
-                replayWhenPreferencesReady(preferences)
+            val preferences = module.getRemotePreferences(PREFERENCES_GROUP)
+            fun releasePreferences() {
+                observedPreferences = null
+                ModernHookRuntime.detachRemotePreferences(PREFERENCES_GROUP, preferences)
+                try {
+                    preferences.unregisterOnSharedPreferenceChangeListener(preferenceReadinessListener)
+                } finally {
+                    check(HookConfigSnapshot.detach()) { "Preference listener could not be removed" }
+                }
             }
-            observePreferences()
+            fun observePreferences() {
+                if (observedPreferences === preferences && HookConfigSnapshot.isListening) return
+                try {
+                    check(HookConfigSnapshot.attach(preferences)) { "Preference listener is unavailable" }
+                    preferences.registerOnSharedPreferenceChangeListener(preferenceReadinessListener)
+                    ModernHookRuntime.attachRemotePreferences(PREFERENCES_GROUP, preferences)
+                    observedPreferences = preferences
+                    // Close the registration race without relying on framework listener ordering.
+                    replayWhenPreferencesReady(preferences)
+                } catch (failure: Throwable) {
+                    runCatching { releasePreferences() }.onFailure { if (it !== failure) failure.addSuppressed(it) }
+                    throw failure
+                }
+            }
             HotReloadLifecycle.register(
                 key = "core.preferences",
-                detach = {
-                    preferences.unregisterOnSharedPreferenceChangeListener(preferenceReadinessListener)
-                    observedPreferences = null
-                    check(HookConfigSnapshot.detach()) { "Preference listener could not be removed" }
-                },
+                detach = ::releasePreferences,
                 restore = { observePreferences() },
             )
+            observePreferences()
         }
             .onFailure {
                 HookLog.w(
@@ -111,40 +130,20 @@ class OosLspModuleEntry : XposedModule() {
         }
     }
 
-    override fun onSystemServerStarting(
-        param: XposedModuleInterface.SystemServerStartingParam,
-    ) {
+    fun startSystemServer(loader: ClassLoader) {
         HotReloadDispatchMailbox.submit(
-            reloadMailbox, ReloadTarget(PACKAGE_SYSTEM, param.classLoader, "", system = true).export(),
+            reloadMailbox, ReloadTarget(PACKAGE_SYSTEM, loader, "", system = true).export(),
         )
     }
 
     private fun dispatchSystemServer(loader: ClassLoader) {
-        SystemAdaptationDetector.initialize(PACKAGE_SYSTEM, loader)
         val profile = AdaptationHookGate.bind()
         if (!AdaptationHookGate.isActive(profile) || !AdaptationRuntimePolicy.allowsSystemServer(profile)) return
-        if (profile == SystemAdaptationVersion.OxygenOs15) {
-            SmallWindowHooker.hookOxygen15SystemServer(loader)
-            VolumeStepsHooker.hook(loader)
-            StatusBarScrollToTopHooker.hookSystemServer(loader)
-            ImmersiveNavigationHooker.hookOxygen15SystemServer()
-            DisplayDensityHooker.hook(loader)
-            SystemRootDetectionHooker.hookSystemServer(loader)
-            ScreenCaptureHooker.hookSystemServer(loader)
-            KeyguardCaptureHooker.hookOxygen15ScreenshotPolicy(loader)
-            return
-        }
         DisplayDensityHooker.hook(loader)
-        if (profile == SystemAdaptationVersion.ColorOs16) {
-            com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ColorOs16FrameworkHooks.hook") { ColorOs16FrameworkHooks.hook(loader) }
-            return
-        }
         com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("CorePatchIntegration.hook") { CorePatchIntegration.hook(loader) }
         com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("VolumeStepsHooker.hook") { VolumeStepsHooker.hook(loader) }
         com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("MultiAppRestrictionHooker.system") { MultiAppRestrictionHooker.hookSystem(loader) }
-        if (LspConfig.isImmersiveNavigationEnabledXposed()) {
-            com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ImmersiveNavigationHooker.hook") { ImmersiveNavigationHooker.hook() }
-        }
+        com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ImmersiveNavigationHooker.hook") { ImmersiveNavigationHooker.hook() }
         com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("FrameworkHooker.hook") { FrameworkHooker.hook(packageName = PACKAGE_SYSTEM, classLoader = loader) }
         com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("SideKeyHooker.hookSystemServer") { SideKeyHooker.hookSystemServer(loader) }
         com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("AppErrorTrackingHooker.hookSystemServer") { AppErrorTrackingHooker.hookSystemServer(loader) }
@@ -192,7 +191,11 @@ class OosLspModuleEntry : XposedModule() {
     }
 
     private fun dispatchLifecycle(target: ReloadTarget) {
-        if (!HookConfigSnapshot.isAvailable) {
+        if (!SystemAdaptationDetector.supported) return
+        // A failed early service lookup leaves no listener that could wake the mailbox.
+        // Retry on the first host event, without polling or touching the hook fast path.
+        if (observedPreferences == null && retriedPreferences.compareAndSet(false, true)) bindPreferences()
+        if (observedPreferences == null || !HookConfigSnapshot.isListening || !HookConfigSnapshot.isAvailable) {
             // Restoring a persisted identity must not wait for app-side preference sync.
             preparePhoneRecovery(target)
             deferLifecycle(target.export())
@@ -200,7 +203,8 @@ class OosLspModuleEntry : XposedModule() {
             observedPreferences?.let(::replayWhenPreferencesReady)
             return
         }
-        ModernHookRuntime.attach(this)
+        ModernHookRuntime.attach(module)
+        DexTargetCache.beginGeneration()
         com.mi.onextbox.diagnostics.RuntimeDiagnostics.event("module", "Attached", processName)
         val dispatchKey = "${target.packageName}@${System.identityHashCode(target.classLoader)}"
         if (!dispatchedPackages.add(dispatchKey)) return
@@ -222,7 +226,6 @@ class OosLspModuleEntry : XposedModule() {
 
     private fun preparePhoneRecovery(target: ReloadTarget) {
         if (target.system || target.packageName != PACKAGE_PHONE || processName != PACKAGE_PHONE) return
-        SystemAdaptationDetector.initialize(target.packageName, target.classLoader)
         com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("NetworkIdentityHooker.hook") {
             NetworkIdentityHooker.hook(target.classLoader, processName)
         }
@@ -236,97 +239,18 @@ class OosLspModuleEntry : XposedModule() {
         // Auxiliary package callbacks must not bind the launcher's adapter using another APK's loader.
         if (hostProcess == PACKAGE_LAUNCHER && packageName != PACKAGE_LAUNCHER) return
         if (packageName == PACKAGE_SYSTEM_UI && hostProcess != PACKAGE_SYSTEM_UI) return
-        SystemAdaptationDetector.initialize(packageName, classLoader)
-        if (processName == PACKAGE_SYSTEM_UI && packageName == PACKAGE_SYSTEM_UI) {
-            HotReloadLifecycle.register(SystemUiHookActivation.OWNERSHIP_STATE, capture = { true })
-        }
         val profile = AdaptationHookGate.bind()
         // Recovery and genuine phone reads stay active when feature hooks enter safe mode.
         preparePhoneRecovery(target)
         if (!AdaptationHookGate.isActive(profile)) return
-        if (packageName == SoftwareUpdateSettings.DOWNLOAD_PROVIDER) {
-            if (profile == SystemAdaptationVersion.OxygenOs15 && processName == packageName) {
-                OpexVpnDownloadHook.install(classLoader)
-            }
-            return
-        }
-        if (profile == SystemAdaptationVersion.OxygenOs15) {
-            if (packageName == Oxygen15FluidMedia.PACKAGE && processName == packageName) {
-                runCatching { Oxygen15FluidMedia.hook(classLoader) }.onFailure { HookLog.w("Oxygen15FluidMedia", "Media card interface unavailable", it) }
-            } else if (packageName == PACKAGE_LAUNCHER && processName == packageName) {
-                Oxygen15Launcher.hook(classLoader, target.sourceDir)
-            } else if (packageName == "com.oplus.notificationmanager" && processName == packageName) {
-                LauncherNumberBadgeHooker.hookOxygen15NotificationManager(classLoader)
-            } else if (packageName == "com.oplus.battery" && processName == "$packageName:ui") {
-                BatteryCycleCountHooker.hook(classLoader)
-            } else if (packageName == PACKAGE_SETTINGS && processName == PACKAGE_SETTINGS) {
-                fun install(group: String, action: () -> Unit) {
-                    runCatching(action).onFailure { HookLog.w("Oxygen15Settings", "$group unavailable", it) }
-                }
-                install("SettingsHomeEntryHooker") { SettingsHomeEntryHooker.hook(classLoader) }
-                install("SettingsHomeCleanupHooker") { SettingsHomeCleanupHooker.hook(classLoader, oxygen15 = true) }
-                install("SettingsAccountCardSizeHooker") { SettingsAccountCardSizeHooker.hook(classLoader, oxygen15 = true) }
-                install("DisplayEnhancementThermalHooker") { DisplayEnhancementThermalHooker.hookSettings(classLoader) }
-                install("Oxygen15AccountEntry") { Oxygen15AccountEntry.install(classLoader) }
-                install("SettingsAppInfoCardHooker") { SettingsAppInfoCardHooker.hook(classLoader, nativePreferenceRows = true) }
-                install("C15AboutOtaHooker") { C15AboutOtaHooker.hook(classLoader) }
-                install("SettingsProcessManager") { SettingsProcessManager.hook(classLoader) }
-                install("SettingsRealmeFeatures") { SettingsRealmeFeatures.hook(classLoader, oxygen15RealmeFeatures) }
-            } else if (packageName == RegionalAppPackages.WEATHER_GLOBAL && hostProcess == packageName) {
-                WeatherHooker.hook(classLoader, oxygen15 = true)
-            } else if (packageName == "com.oplus.screenshot" && hostProcess == packageName) {
-                HideScreenshotFloatingHooker.hookOxygen15(classLoader)
-                AodScreenshotHooker.hookOxygen15(classLoader)
-            } else if (packageName == "com.oplus.screenrecorder" && hostProcess == packageName) {
-                KeyguardCaptureHooker.hookOxygen15Recorder(classLoader)
-            } else if (packageName == PACKAGE_SYSTEM_UI && processName == PACKAGE_SYSTEM_UI) {
-                SystemUiAodHooker.hookOxygen15(classLoader)
-                ColorOs16SystemUiFeatureHooks.hookOxygen15(classLoader)
-            } else if (packageName == SmartSidebarSettings.PACKAGE_NAME) {
-                SmartSidebarHooker.hook(classLoader, target.sourceDir)
-            } else if (packageName == SystemExtrasSettings.ENGINEER && hostProcess == packageName) {
-                EngineerModeHooker.hook(classLoader, target.sourceDir, oxygen15 = true)
-            } else if (packageName == RegionalAppPackages.PHONE_MANAGER_GLOBAL && hostProcess == packageName) {
-                PhoneManagerCountdownHooker.hook(classLoader, target.sourceDir, oxygen15 = true)
-            } else if (packageName == RegionalAppPackages.SECURE_PAY_GLOBAL && hostProcess == packageName) {
-                SecurePayHooker.hook(classLoader, target.sourceDir, oxygen15 = true)
-            } else if (packageName == PACKAGE_PHONE && hostProcess == PACKAGE_PHONE) {
-                MobileNetworkHooker.hook(classLoader, oxygen15 = true)
-            } else if (packageName == SoftwareUpdateSettings.PACKAGE_NAME || packageName == SoftwareUpdateSettings.SYSTEM_FILES_PACKAGE_NAME) {
-                Oxygen15SoftwareUpdateHooker.hook(packageName, classLoader, target.sourceDir)
-            } else if (hostProcess == packageName && AdaptationRuntimePolicy.allowsPackage(profile, packageName)) {
-                // For example Settings :background and the battery main process. Their UI lives elsewhere.
-                ModernHotReloadSession.current?.acceptEmptyHookSet()
-            }
-            return
-        }
+        if (!AdaptationRuntimePolicy.allowsPackage(profile, packageName)) return
         if (packageName == PACKAGE_SYSTEM_UI) {
             SystemUiHookDispatcher.install(profile, classLoader, target.sourceDir, processName)
             return
         }
         CouiDividerHooker.hook(packageName, classLoader, target.sourceDir, systemUi = hostProcess == PACKAGE_SYSTEM_UI)
-        if (profile == SystemAdaptationVersion.ColorOs17) {
-            runCatching { SoftLightGlassHooker.hook(packageName, processName, classLoader, target.sourceDir) }
-                .onFailure { HookLog.w("ONextBox-SoftLight", "Material hooks unavailable in $packageName", it) }
-        }
-        if (!AdaptationRuntimePolicy.allowsPackage(profile, packageName)) return
-        if (profile == SystemAdaptationVersion.ColorOs16) {
-            com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ColorOs16FrameworkHooks.hookApp") { ColorOs16FrameworkHooks.hookApp() }
-            com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ColorOs16AppHooks.hook") { ColorOs16AppHooks.hook(packageName, classLoader, target.sourceDir, processName) }
-            when (packageName) {
-                PACKAGE_LAUNCHER -> com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ColorOs16SettingsLauncherHooks.hookLauncher") { ColorOs16SettingsLauncherHooks.hookLauncher(classLoader, target.sourceDir) }
-                PACKAGE_SETTINGS -> com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ColorOs16SettingsLauncherHooks.hookSettings") { ColorOs16SettingsLauncherHooks.hookSettings(classLoader) }
-                PACKAGE_OPLUS_AOD -> com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ColorOs16SettingsLauncherHooks.hookAod") { ColorOs16SettingsLauncherHooks.hookAod(classLoader) }
-                PACKAGE_WALLPAPERS, WallpaperMotionSettings.ENGINE_PACKAGE ->
-                    com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ColorOs16SettingsLauncherHooks.hookWallpaperMotion") { ColorOs16SettingsLauncherHooks.hookWallpaperMotion(classLoader) }
-                ExpressCardRules.PLATFORM, ExpressCardRules.ASSISTANT ->
-                    com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ColorOs16SettingsLauncherHooks.hookExpress") { ColorOs16SettingsLauncherHooks.hookExpress(packageName, classLoader) }
-                "com.oplus.screenshot" -> com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ColorOs16SystemUiFeatureHooks.hookScreenshot") { ColorOs16SystemUiFeatureHooks.hookScreenshot(classLoader) }
-                "com.oplus.screenrecorder" -> com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ColorOs16SystemUiFeatureHooks.hookRecorder") { ColorOs16SystemUiFeatureHooks.hookRecorder(classLoader) }
-            }
-            return
-        }
-
+        runCatching { SoftLightGlassHooker.hook(packageName, processName, classLoader, target.sourceDir) }
+            .onFailure { HookLog.w("ONextBox-SoftLight", "Material hooks unavailable in $packageName", it) }
         if (hostProcess != PACKAGE_SYSTEM_UI) ThemeNightResourcesHook.install(classLoader)
         if (hostProcess != PACKAGE_SYSTEM_UI) {
             com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("InstallerRedirectHooker.hookApp") { InstallerRedirectHooker.hookApp() }
@@ -563,8 +487,13 @@ class OosLspModuleEntry : XposedModule() {
             check(state.size == 6 && state[0] == RELOAD_PROTOCOL) { "Unsupported hot-reload state" }
             processName = param.processName
             systemServer = param.isSystemServer
-            check(state[1] == processName && state[2] == systemServer &&
-                ModuleHotReloadPolicy.supportsProcess(processName, systemServer)) {
+            check(state[1] == processName && state[2] == systemServer)
+            // A retired target can hand over once from the previous APK. Do not replay its hooks.
+            if (!SystemAdaptationDetector.supported || processName.substringBefore(':') in AdaptationRuntimePolicy.retiredPackages) {
+                param.oldHookHandles.forEach { it.unhook() }
+                return
+            }
+            check(ModuleHotReloadPolicy.supportsProcess(processName, systemServer)) {
                 "Process is not supported for hot reload"
             }
             val rows = state[3] as? Array<*> ?: error("Missing target lifecycle records")
@@ -579,20 +508,17 @@ class OosLspModuleEntry : XposedModule() {
             reloadMailbox = mailbox
             HotReloadLifecycle.begin(resources)
             // Select the predecessor ID scheme before any infrastructure or feature callback is staged.
-            val legacyLauncher = processName == PACKAGE_LAUNCHER && resources[Oxygen15Launcher.OWNERSHIP_STATE] != true &&
-                targets.firstOrNull { it.packageName == PACKAGE_LAUNCHER }?.let {
-                    SystemAdaptationDetector.initialize(it.packageName, it.classLoader)
-                } == SystemAdaptationVersion.OxygenOs15
             session = ModernHotReloadSession.begin(
                 staging = true, previousTargets = param.oldHookHandles.map { it.executable },
-                migratePositionalIds = legacyLauncher ||
-                    (processName == PACKAGE_SYSTEM_UI && resources[SystemUiHookActivation.OWNERSHIP_STATE] != true),
+                migratePositionalIds = resources[SystemUiHookActivation.OWNERSHIP_STATE] != true,
+                migrateDirectIds = resources[ModernHotReloadSession.DIRECT_OWNERSHIP_STATE] != true,
                 previousKeys = param.oldHookHandles.mapNotNull { handle ->
                     handle.id?.let { HotReloadHookKey(handle.executable, it) }
                 },
             )
             check(attachRuntime() && HookConfigSnapshot.isAvailable) { "Remote preferences are not ready" }
 
+            DexTargetCache.beginGeneration()
             // API 102 does not replay initial callbacks. Preserve the exact dispatch order and paths.
             targets.forEach { target ->
                 if (target.system) dispatchSystemServer(target.classLoader) else dispatchPackage(target)
@@ -600,7 +526,6 @@ class OosLspModuleEntry : XposedModule() {
                 dispatchedPackages.add(dispatchKey)
                 reloadTargets += target
             }
-            DexTargetCache.restorePreviousGeneration()
             HotReloadLifecycle.replaySavedState()
             session.commit(param.oldHookHandles)
             HotReloadLifecycle.complete()

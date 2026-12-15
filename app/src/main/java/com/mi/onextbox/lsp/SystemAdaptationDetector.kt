@@ -10,6 +10,8 @@ internal object SystemAdaptationDetector {
             runCatching { Build.DISPLAY }.getOrNull(),
         )
     }
+    val supported: Boolean get() = detected == SystemAdaptationVersion.ColorOs17
+
     @Volatile private var processVersion: SystemAdaptationVersion? = null
 
     fun current(): SystemAdaptationVersion = processVersion ?: detected ?: SystemAdaptationVersion.ColorOs17

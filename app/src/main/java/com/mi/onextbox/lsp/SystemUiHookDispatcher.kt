@@ -1,7 +1,5 @@
 package com.mi.onextbox.lsp
 
-import android.app.Instrumentation
-import android.content.Intent
 import com.mi.onextbox.diagnostics.RuntimeDiagnostics
 import com.mi.onextbox.lsp.compat.AdaptationRuntimePolicy
 import com.mi.onextbox.lsp.compat.ModernHotReloadSession
@@ -11,44 +9,18 @@ internal object SystemUiHookDispatcher {
     private const val PACKAGE = "com.android.systemui"
 
     fun install(profile: SystemAdaptationVersion, classLoader: ClassLoader, sourceDir: String, processName: String) {
-        CouiDividerHooker.hook(PACKAGE, classLoader, sourceDir, systemUi = true)
         if (!AdaptationRuntimePolicy.allowsPackage(profile, PACKAGE)) return
-
-        when (profile) {
-            SystemAdaptationVersion.OxygenOs15 -> return
-            SystemAdaptationVersion.ColorOs16 -> {
-                RuntimeDiagnostics.measure("ColorOs16FrameworkHooks.hookApp") { ColorOs16FrameworkHooks.hookApp() }
-                RuntimeDiagnostics.measure("ColorOs16AppHooks.hook") {
-                    ColorOs16AppHooks.hook(PACKAGE, classLoader, sourceDir, processName)
-                }
-                RuntimeDiagnostics.measure("ColorOs16SystemUiHooks.hook") { ColorOs16SystemUiHooks.hook(classLoader) }
-            }
-            SystemAdaptationVersion.ColorOs17 -> {
-                runCatching { SoftLightGlassHooker.hook(PACKAGE, processName, classLoader, sourceDir) }
-                    .onFailure { HookLog.w("ONextBox-SoftLight", "Material hooks unavailable in $PACKAGE", it) }
-                ThemeNightResourcesHook.installForSystemUi(classLoader)
-                installAppRouting()
-                SystemUiRetiredOptimizations.retirePreviousHooks()
-                DeviceSpaceInflationPreparation.install(classLoader)
-                installColorOs17(classLoader)
-            }
-        }
+        CouiDividerHooker.hook(PACKAGE, classLoader, sourceDir, systemUi = true)
+        runCatching { SoftLightGlassHooker.hook(PACKAGE, processName, classLoader, sourceDir) }
+            .onFailure { HookLog.w("ONextBox-SoftLight", "Material hooks unavailable in $PACKAGE", it) }
+        ThemeNightResourcesHook.installForSystemUi(classLoader)
+        InstallerRedirectHooker.hookApp()
+        SystemUiRetiredOptimizations.retirePreviousHooks()
+        DeviceSpaceInflationPreparation.install(classLoader)
+        installColorOs17(classLoader)
 
         // An inactive scope still owns its preference listeners and can accept a new generation.
         ModernHotReloadSession.current?.acceptEmptyHookSet()
-    }
-
-    private fun installAppRouting() {
-        val feature = LspConfig.InstallerFeature.Enabled
-        SystemUiHookActivation.install(
-            "systemui:installer-routing", setOf(feature.key), { LspConfig.isInstallerFeatureEnabledXposed(feature) },
-            legacyTarget = {
-                it.declaringClass == Instrumentation::class.java && it.name == "execStartActivity" &&
-                    Intent::class.java in it.parameterTypes
-            },
-        ) {
-            RuntimeDiagnostics.measure("InstallerRedirectHooker.hookApp") { InstallerRedirectHooker.hookApp() }
-        }
     }
 
     // Preserve the relative order of adapters that still use API 102 positional IDs.
