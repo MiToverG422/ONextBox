@@ -37,6 +37,11 @@ internal object MediaUnlockSettings {
 
     fun enabledXposed(key: String): Boolean = if (key == MediaWatermarkSettings.ENABLED) MediaWatermarkSettings.enabledXposed()
         else HookConfigSnapshot.boolean(key, false) == true && available(key)
+    fun watchedKeys(app: MediaUnlockCatalog.App): Set<String> = buildSet {
+        MediaUnlockCatalog.byApp.getValue(app).filter { it.overrides.isNotEmpty() }.forEach { add(it.key) }
+        if (app == MediaUnlockCatalog.App.Camera) MediaUnlockCatalog.sharedStyleOptions.forEach { add(it.key) }
+    }
+
     fun active(app: MediaUnlockCatalog.App): Boolean =
         MediaUnlockCatalog.byApp.getValue(app).any { it.overrides.isNotEmpty() && enabledXposed(it.key) } ||
             (app == MediaUnlockCatalog.App.Camera && MediaUnlockCatalog.sharedStyleOptions.any { enabledXposed(it.key) })

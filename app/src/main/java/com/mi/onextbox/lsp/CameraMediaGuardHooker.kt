@@ -2,6 +2,7 @@ package com.mi.onextbox.lsp
 
 import android.graphics.Bitmap
 import android.os.Bundle
+import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import io.github.libxposed.api.XposedInterface
@@ -26,10 +27,25 @@ internal object CameraMediaGuardHooker {
     fun hook(loader: ClassLoader, path: String) {
         val tag = "ONextBox-CameraMediaGuard"
         val prefix = "$tag@${System.identityHashCode(loader)}:"
-        runCatching {
-            val methods = HostDexMetadata.methods(loader, path, "camera-media-guard", "null-output-v1") {
-                targets(it, loader)
-            }
+        val modeKeys = setOf("camera_unlock_vibe", "camera_unlock_gr")
+        val styles = MediaUnlockCatalog.sharedStyleOptions.map { it.key }
+        val keys = modeKeys + styles + MediaWatermarkSettings.keys
+        var cached: Map<String, Array<Method>>? = null
+        fun resolve(): Map<String, Array<Method>> = cached ?: HostDexMetadata.methods(
+            loader, path, "camera-media-guard", "null-output-v1",
+        ) { targets(it, loader) }.also { cached = it }
+        val previous by lazy { runCatching { resolve().values.flatMap { it.asList() } }.getOrDefault(emptyList()) }
+        SystemUiHookActivation.installReversible(
+            "${prefix}outputs", keys,
+            enabled = { modeKeys.any(MediaUnlockSettings::enabledXposed) || styles.any(MediaUnlockSettings::enabledXposed) ||
+                MediaWatermarkSettings.enabledXposed() },
+            // The old guard had no state participant. Use exact resolved members, not obfuscated
+            // names or a Bitmap/Bundle signature shared by unrelated camera methods.
+            legacyTarget = { target -> HotReloadLifecycle.isStaging && target is Method &&
+                (target.returnType == Bitmap::class.java || target.returnType == Bundle::class.java) &&
+                target in previous },
+        ) {
+            val methods = resolve()
             val crop = methods.getValue("crop").single()
             ModernHookRegistry.installFast("${prefix}crop", crop, XposedInterface.Hooker { chain ->
                 val result = chain.proceed()
@@ -49,9 +65,6 @@ internal object CameraMediaGuardHooker {
                 }.filter { it.isMethod }.mapNotNull { runCatching { it.getMethodInstance(loader) }.getOrNull() }.distinct().toTypedArray())
             }.getValue("callers").forEach { runCatching { ModernHookRuntime.requireModule().deoptimize(it) } }
             HookLog.i(tag, "Preview crop and video watermark output guards installed")
-        }.onFailure {
-            ModernHookRegistry.unhookPrefix(prefix)
-            HookLog.w(tag, "Native media guard targets unavailable", it)
         }
     }
 }
