@@ -1,11 +1,12 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.app.Activity
 import android.os.Handler
 import android.os.Looper
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Method
@@ -52,12 +53,12 @@ internal object ThemeStoreAdsHooker {
         }
     }
 
-    private fun install(method: Method, callback: (ModernMethodHook.MethodHookParam) -> Unit) {
-        ModernHookRegistry.installCompat("$TAG:${method.toGenericString()}", method, object : ModernMethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
+    private fun install(method: Method, callback: (HookCall) -> Unit) {
+        ModernHookRegistry.installFast("$TAG:${method.toGenericString()}", method, HookInterceptor(
+            before = fun(param: HookCall) {
                 if (ThemeStoreSettings.adsEnabledXposed()) callback(param)
-            }
-        })
+            },
+        ))
     }
 
     private fun hookSplash(loader: ClassLoader): Int {
@@ -95,7 +96,7 @@ internal object ThemeStoreAdsHooker {
         }
         install(request) { param ->
             val host = param.thisObject ?: return@install
-            val owner = param.args[0] ?: return@install
+            val owner = param[0] ?: return@install
             val handler = handlerField.get(host) as? Handler ?: return@install
             if (callbackField.get(host) == null) return@install
             val task = lifecycleTask.newInstance(host, owner) as Runnable
@@ -120,7 +121,7 @@ internal object ThemeStoreAdsHooker {
         install(start) { param ->
             // The popup occupies a startup queue slot. Its native empty-data path
             // releases that slot and continues the remaining home-page tasks.
-            finish.invoke(null, param.args[0])
+            finish.invoke(null, param[0])
             param.result = null
             report("homepage-popup")
         }
@@ -136,8 +137,8 @@ internal object ThemeStoreAdsHooker {
         install(type.getDeclaredMethod("b", dto)) { param ->
             // Run the native invalid-data branch to clear request state and deliver
             // completion. Payment processing and ordinary dialogs stay untouched.
-            if (param.args[0] != null) {
-                param.args[0] = null
+            if (param[0] != null) {
+                param[0] = null
                 report("promotion-popup")
             }
         }

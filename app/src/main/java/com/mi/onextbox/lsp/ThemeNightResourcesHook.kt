@@ -1,8 +1,5 @@
 package com.mi.onextbox.lsp
 
-import android.content.SharedPreferences
-import android.os.Handler
-import android.os.Looper
 import android.os.Process
 import com.mi.onextbox.lsp.compat.HookConfigSnapshot
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
@@ -12,18 +9,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal object ThemeNightResourcesHook {
     private const val KEY = "theme-store:night-resources"
-    private var installed = false
+    private val registered = AtomicBoolean()
+    private val prepared = AtomicBoolean()
     private fun enabled() = HookConfigSnapshot.boolean(ThemeStoreSettings.NIGHT_RESOURCES, false) == true
 
-    fun installForSystemUi(loader: ClassLoader) = SystemUiHookActivation.installReversible(
-        KEY, setOf(ThemeStoreSettings.NIGHT_RESOURCES), ::enabled,
-    ) { install(loader) }
+    fun installForSystemUi(loader: ClassLoader) = install(loader)
 
-    @Synchronized
     fun install(loader: ClassLoader) {
-        if (installed) return
-        val scoped = com.mi.onextbox.lsp.compat.HookActivationScope.current != null
-        runCatching {
+        // These classes live on the boot class path. Secondary packages share one observer.
+        if (!registered.compareAndSet(false, true)) return
+        SystemUiHookActivation.installReversible(
+            KEY, setOf(ThemeStoreSettings.NIGHT_RESOURCES), ::enabled,
+            legacyTarget = { it.name == "rejectTheme" && it.declaringClass.name == "android.content.res.OplusBaseFile" },
+        ) {
             val base = Class.forName("android.content.res.OplusBaseFile", false, loader)
             val ext = Class.forName("android.content.res.IResourcesImplExt", false, loader)
             val reject = base.getDeclaredMethod("rejectTheme", ext, String::class.java)
@@ -31,7 +29,7 @@ internal object ThemeNightResourcesHook {
                 .getDeclaredMethod("checkUpdate")
             val defaultTheme = Class.forName("com.oplus.theme.OplusThirdPartUtil", false, loader)
                 .getDeclaredMethod("getDefaultTheme", Int::class.javaPrimitiveType)
-            if (reject.returnType != Boolean::class.javaPrimitiveType || defaultTheme.returnType != reject.returnType) return
+            require(reject.returnType == Boolean::class.javaPrimitiveType && defaultTheme.returnType == reject.returnType)
             val userId = Process.myUid() / 100000
             ModernHookRegistry.installFast(KEY, reject) { chain ->
                 val rejected = chain.proceed()
@@ -39,33 +37,17 @@ internal object ThemeNightResourcesHook {
                     runCatching { defaultTheme.invoke(null, userId) == false }.getOrDefault(false)) false
                 else rejected
             }
-            val prepared = AtomicBoolean()
-            val main = Handler(Looper.getMainLooper())
-            val prepare = Runnable {
-                if (!HotReloadLifecycle.isRetiring && enabled() && prepared.compareAndSet(false, true)) {
+            // Preserve the v5 resource key across handoff without a second listener.
+            HotReloadLifecycle.register(KEY, capture = { prepared.get() }, restore = { prepared.set(it == true) })
+            HotReloadLifecycle.afterCommit {
+                if (enabled() && prepared.compareAndSet(false, true)) {
                     runCatching { ModernHookRuntime.requireModule().deoptimize(checkUpdate) }
-                        .onFailure { HookLog.w("ONextBox-Theme", "Unable to prepare theme updates", it) }
+                        .onFailure {
+                            prepared.set(false)
+                            HookLog.w("ONextBox-Theme", "Unable to prepare theme updates", it)
+                        }
                 }
             }
-            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                if (key == null || key == ThemeStoreSettings.NIGHT_RESOURCES) main.post(prepare)
-            }
-            var prefs: SharedPreferences? = null
-            fun activate() {
-                if (prefs == null) prefs = ModernHookRuntime.remotePreferences("lsp_features")?.also {
-                    it.registerOnSharedPreferenceChangeListener(listener)
-                }
-                prepare.run()
-            }
-            HotReloadLifecycle.register(KEY, detach = {
-                prefs?.unregisterOnSharedPreferenceChangeListener(listener)
-                prefs = null
-                main.removeCallbacks(prepare)
-                if (scoped && !HotReloadLifecycle.isRetiring) synchronized(this) { installed = false }
-            }, resumeAfterRejection = ::activate)
-            prepare.run()
-            HotReloadLifecycle.afterCommit(::activate)
-            installed = true
-        }.onFailure { HookLog.w("ONextBox-Theme", "Night theme resource hook unavailable", it) }
+        }
     }
 }
