@@ -1,10 +1,18 @@
 package com.mi.onextbox.lsp.compat
 
+import java.lang.reflect.Executable
+
 /** Owns only the hooks and resources installed by one reversible feature activation. */
-internal class HookActivationScope {
+internal class HookActivationScope(private val featureKey: String? = null) {
     private val cleanup = arrayListOf<() -> Unit>()
+    private val slots = HotReloadHookIds<Executable>()
     @Volatile var active = true
         private set
+
+    /** Restart numbering on reactivation. Other features on the same method keep their IDs. */
+    fun nextHookId(target: Executable): String? = featureKey?.let {
+        "$ID_PREFIX$it:${slots.nextSlot(target)}"
+    }
 
     fun run(action: () -> Unit) {
         if (!active) return
@@ -43,6 +51,7 @@ internal class HookActivationScope {
     }
 
     companion object {
+        internal const val ID_PREFIX = "onextbox.activation.v1:"
         private val installedBy = ThreadLocal<HookActivationScope>()
         val current: HookActivationScope? get() = installedBy.get()
     }

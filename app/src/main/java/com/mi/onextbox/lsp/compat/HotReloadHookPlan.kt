@@ -9,15 +9,22 @@ internal data class HotReloadHookKey<T>(val target: T, val id: String)
 internal class HotReloadHookIds<T> {
     private val counts = HashMap<T, Int>()
 
+    fun next(target: T): String = idForSlot(nextSlot(target))
+
     @Synchronized
-    fun next(target: T): String {
+    fun nextSlot(target: T): Int {
         val slot = counts[target] ?: 0
         counts[target] = slot + 1
-        return idForSlot(slot)
+        return slot
     }
 
     companion object {
-        fun idForSlot(slot: Int): String = "onextbox.reload.v1:$slot"
+        private const val PREFIX = "onextbox.reload.v1:"
+        fun idForSlot(slot: Int): String = "$PREFIX$slot"
+        fun isSlot(id: String): Boolean {
+            val index = id.removePrefix(PREFIX).toIntOrNull() ?: return false
+            return index >= 0 && id == idForSlot(index)
+        }
     }
 }
 
