@@ -1,10 +1,11 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.view.View
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernHotReloadSession
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.QsCornerReflect as Reflect
 
 /** Suppress the key-triggered thin animation when requested. */
@@ -38,12 +39,12 @@ internal object SideVolumeAppearanceHooker {
         seekType.declaredConstructors.forEach { constructor ->
             // Percentage and width both observed this constructor on older generations.
             val slot = if (ModernHotReloadSession.current?.hasPreviousPositionalSlot(constructor, 1) == true) 1 else 0
-            ModernHookRegistry.installCompatMigrating("$TAG:observe:${constructor.toGenericString()}", constructor, slot,
-                object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFastMigrating("$TAG:observe:${constructor.toGenericString()}", constructor, slot,
+                HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable == null) (param.thisObject as? View)?.let(observers::watch)
-                    }
-                })
+                    },
+                ))
         }
         val dialog = Reflect.findClassIfExists("com.oplus.systemui.volume.OplusVolumeDialogImpl", loader)
         dialog?.declaredMethods?.filter { it.name in setOf("startThickAnim", "startKeyDownTransAnim") &&

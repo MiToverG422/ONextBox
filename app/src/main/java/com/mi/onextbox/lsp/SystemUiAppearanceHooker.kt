@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
@@ -10,7 +12,6 @@ import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernHotReloadSession
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.util.WeakHashMap
 import java.lang.ref.WeakReference
@@ -118,13 +119,13 @@ internal class SystemUiAppearanceHooker private constructor(
             val controller = Reflect.findClassIfExists("com.android.systemui.statusbar.StatusBarStateControllerImpl", loader)
             controller?.declaredMethods?.firstOrNull { it.name == "setState" && it.parameterCount == 2 }?.let { method ->
                 val slot = legacySecondSlot(method, "keyguard-gesture-handle")
-                ModernHookRegistry.installCompatMigrating("appearance:custom-notification-scene", method, slot, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFastMigrating("appearance:custom-notification-scene", method, slot, HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.result == true && !HotReloadLifecycle.isRetiring && Option.Corners.current() != 0) {
                             scheduleRefresh()
                         }
-                    }
-                })
+                    },
+                ))
             }
         }
         if (banners != null) {
@@ -342,7 +343,6 @@ internal class SystemUiAppearanceHooker private constructor(
 
         fun apply(view: View, dp: Float) {
             val resting = stock?.invoke(view) as? Float ?: run {
-                // OxygenOS 15 selects the resting radius directly in its outline initializer.
                 val res = view.resources
                 val clip = res.getIdentifier("config_clipNotificationsToOutline", "bool", "com.android.systemui")
                 val shadow = clip != 0 && res.getBoolean(clip)

@@ -1,10 +1,11 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.Context
 import com.mi.onextbox.lsp.compat.HookConfigSnapshot
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 
 internal object RotationSuggestionSettings {
@@ -30,15 +31,15 @@ internal object RotationSuggestionHooker {
             val method = type.getDeclaredMethod("setRotateSuggestionButtonState", Boolean::class.javaPrimitiveType,
                 Boolean::class.javaPrimitiveType)
             require(method.returnType == Void.TYPE)
-            ModernHookRegistry.installCompatMigrating("$TAG:visibility", method, 0, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFastMigrating("$TAG:visibility", method, 0, HookInterceptor(
+                before = fun(param: HookCall) {
                     if (RotationSuggestionSettings.enabledXposed()) {
                         // Keep native hide/animation cleanup instead of dropping the entire callback.
-                        param.args[0] = false
-                        param.args[1] = true
+                        param[0] = false
+                        param[1] = true
                     }
-                }
-            })
+                },
+            ))
             // The vendor inlines FloatingRotationButton.show into this controller.
             // Deoptimize its local callers rather than intercepting global orientation policy.
             type.declaredMethods.forEach {

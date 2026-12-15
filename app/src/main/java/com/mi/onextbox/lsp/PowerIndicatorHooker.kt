@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -25,7 +27,6 @@ import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_REVISION_KEY
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import java.io.File
 import java.util.Collections
@@ -79,8 +80,8 @@ internal object PowerIndicatorHooker {
                 main.post(refresh)
             }
             for (methodName in listOf("onAttachedToWindow", "onDetachedFromWindow")) {
-                ModernHookRegistry.installCompatMigrating("$TAG:$methodName", type.getDeclaredMethod(methodName), 0, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFastMigrating("$TAG:$methodName", type.getDeclaredMethod(methodName), 0, HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable != null) return
                         val root = param.thisObject as? ViewGroup ?: return
                         if (methodName == "onDetachedFromWindow") {
@@ -88,8 +89,8 @@ internal object PowerIndicatorHooker {
                             owners.remove(root)?.close()
                         } else runCatching { bind(root) }
                             .onFailure { HookLog.w(TAG, "Status-bar placement unavailable", it) }
-                    }
-                })
+                    },
+                ))
             }
             HotReloadLifecycle.register(TAG,
                 capture = { roots.toTypedArray() },

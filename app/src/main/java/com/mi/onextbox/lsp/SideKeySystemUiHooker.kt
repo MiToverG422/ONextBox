@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
@@ -19,7 +21,6 @@ import android.view.KeyEvent
 import android.widget.Toast
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 
 internal object SideKeySystemUiHooker {
     private const val TAG = "ONextBox-SideKeyUI"
@@ -30,13 +31,13 @@ internal object SideKeySystemUiHooker {
             val owner = Owner(loader)
             val method = HostClassLookup.load("com.android.systemui.SystemUIApplication", false, loader)
                 .getDeclaredMethod("onCreate")
-            ModernHookRegistry.installCompat("$TAG:application", method, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast("$TAG:application", method, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable == null) (param.thisObject as? Context)?.let { context ->
                         HotReloadLifecycle.afterCommit { owner.attach(context) }
                     }
-                }
-            })
+                },
+            ))
             val saved = HotReloadLifecycle.restoredState("$TAG:receiver") as? Context
             HotReloadLifecycle.register("$TAG:receiver", capture = { owner.context }, detach = owner::detach,
                 restore = { state -> (state as? Context)?.let(owner::attach) })
