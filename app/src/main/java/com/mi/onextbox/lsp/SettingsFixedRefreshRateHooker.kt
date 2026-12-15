@@ -14,6 +14,7 @@ import java.lang.reflect.Method
 /** Pins the native physical range and disables OEM idle adaptation, not panel hardware support. */
 internal object SettingsFixedRefreshRateHooker {
     private const val TAG = "FixedRefreshRate"
+    private const val PICKS = "settings:fixed-refresh-picks"
     private const val PREFIX = "settings-fixed-refresh:"
     private const val POLICY = "com.android.server.wm.OplusRefreshRatePolicyImpl"
     private const val CORE = "com.android.server.wm.OplusRefreshRateCore"
@@ -48,9 +49,6 @@ internal object SettingsFixedRefreshRateHooker {
     private var access: Access? = null
     private val pickingPrimaryDisplay = ThreadLocal<Boolean>()
 
-    /** Independent C16 owner; no dependency on the C17 extreme-mode adapter. */
-    fun hookColorOs16(loader: ClassLoader): Int = ColorOs16FixedRefreshOwner.hook(loader)
-
     fun hook(loader: ClassLoader): Int {
         val installed = ArrayList<String>()
         return runCatching {
@@ -77,61 +75,68 @@ internal object SettingsFixedRefreshRateHooker {
                 installed += key
             }
 
-            install(pick, "primary-display-scope", XposedInterface.Hooker { chain ->
-                val current = state
-                if (current == null || chain.thisObject !== current.policy) chain.proceed() else {
-                    val previous = pickingPrimaryDisplay.get()
-                    pickingPrimaryDisplay.set(true)
-                    try { chain.proceed() } finally {
-                        if (previous == null) pickingPrimaryDisplay.remove() else pickingPrimaryDisplay.set(previous)
+            SystemUiHookActivation.installReversible(PICKS, setOf("settings_disable_adaptive_refresh_rate"),
+                enabled = ::hasFixedSelection,
+                legacyTarget = { method -> method == pick || method == perfect || method == min || method == max },
+            ) { late ->
+                installed.clear()
+                install(pick, "primary-display-scope", XposedInterface.Hooker { chain ->
+                    val current = state
+                    if (current == null || chain.thisObject !== current.policy) chain.proceed() else {
+                        val previous = pickingPrimaryDisplay.get()
+                        pickingPrimaryDisplay.set(true)
+                        try { chain.proceed() } finally {
+                            if (previous == null) pickingPrimaryDisplay.remove() else pickingPrimaryDisplay.set(previous)
+                        }
                     }
-                }
-            })
-            install(perfect, "physical-pick", XposedInterface.Hooker { chain ->
-                val original = chain.proceed()
-                val current = state
-                if (current == null || pickingPrimaryDisplay.get() != true || chain.thisObject !== current.core) original else {
-                    @Suppress("UNCHECKED_CAST")
-                    val votes = chain.getArg(0) as? SparseArray<Any>
-                    fixedRate(current, votes).takeIf { it > 0f } ?: original
-                }
-            })
-            for ((name, method) in listOf("minimum" to min, "maximum" to max)) {
-                install(method, name, XposedInterface.Hooker { chain ->
+                })
+                install(perfect, "physical-pick", XposedInterface.Hooker { chain ->
                     val original = chain.proceed()
                     val current = state
-                    if (current == null || chain.thisObject !== current.policy) original
-                    else fixedRate(current).takeIf { it > 0f } ?: original
+                    if (current == null || pickingPrimaryDisplay.get() != true || chain.thisObject !== current.core) original else {
+                        @Suppress("UNCHECKED_CAST")
+                        val votes = chain.getArg(0) as? SparseArray<Any>
+                        fixedRate(current, votes).takeIf { it > 0f } ?: original
+                    }
                 })
-            }
-            // Keep the OEM scene transition, low-frequency cleanup and thermal callbacks.
-            policy.declaredMethods.singleOrNull { it.name == "applyVrrScene" &&
-                it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType, Display.Mode::class.java,
-                    Boolean::class.javaPrimitiveType)) }?.let { method ->
-                install(method, "disable-vrr-adaptation", XposedInterface.Hooker { chain ->
-                    val current = state
-                    if (current == null || chain.thisObject !== current.policy || fixedRate(current) <= 0f) {
-                        chain.proceed()
-                    } else chain.proceed(chain.args.toTypedArray().also { it[2] = true })
-                })
-            }
-            ModernReflect.findClassIfExists("com.android.server.wm.OplusAdfrV32Controller", loader)?.let { adfr ->
-                adfr.declaredMethods.singleOrNull { it.name == "setAdfrDirectorState" &&
-                    it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType)) }?.let { method ->
-                    install(method, "adfr-director", XposedInterface.Hooker { chain ->
-                        if (ownsActiveAdfr(chain.thisObject)) chain.proceed(arrayOf<Any?>(1)) else chain.proceed()
+                for ((name, method) in listOf("minimum" to min, "maximum" to max)) {
+                    install(method, name, XposedInterface.Hooker { chain ->
+                        val original = chain.proceed()
+                        val current = state
+                        if (current == null || chain.thisObject !== current.policy) original
+                        else fixedRate(current).takeIf { it > 0f } ?: original
                     })
                 }
-                adfr.declaredMethods.singleOrNull { it.name == "adjustFrtcModeIfNeed" &&
-                    it.parameterTypes.contentEquals(arrayOf(Display.Mode::class.java,
-                        Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType)) }?.let { method ->
-                    install(method, "disable-frtc-adaptation", XposedInterface.Hooker { chain ->
-                        // Native standard-mode handling also clears an existing FRTC request.
-                        if (ownsActiveAdfr(chain.thisObject)) {
-                            chain.proceed(chain.args.toTypedArray().also { it[2] = 2 })
-                        } else chain.proceed()
+                // Keep the OEM scene transition, low-frequency cleanup and thermal callbacks.
+                policy.declaredMethods.singleOrNull { it.name == "applyVrrScene" &&
+                    it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType, Display.Mode::class.java,
+                        Boolean::class.javaPrimitiveType)) }?.let { method ->
+                    install(method, "disable-vrr-adaptation", XposedInterface.Hooker { chain ->
+                        val current = state
+                        if (current == null || chain.thisObject !== current.policy || fixedRate(current) <= 0f) {
+                            chain.proceed()
+                        } else chain.proceed(chain.args.toTypedArray().also { it[2] = true })
                     })
                 }
+                ModernReflect.findClassIfExists("com.android.server.wm.OplusAdfrV32Controller", loader)?.let { adfr ->
+                    adfr.declaredMethods.singleOrNull { it.name == "setAdfrDirectorState" &&
+                        it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType)) }?.let { method ->
+                        install(method, "adfr-director", XposedInterface.Hooker { chain ->
+                            if (ownsActiveAdfr(chain.thisObject)) chain.proceed(arrayOf<Any?>(1)) else chain.proceed()
+                        })
+                    }
+                    adfr.declaredMethods.singleOrNull { it.name == "adjustFrtcModeIfNeed" &&
+                        it.parameterTypes.contentEquals(arrayOf(Display.Mode::class.java,
+                            Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType)) }?.let { method ->
+                        install(method, "disable-frtc-adaptation", XposedInterface.Hooker { chain ->
+                            // Native standard-mode handling also clears an existing FRTC request.
+                            if (ownsActiveAdfr(chain.thisObject)) {
+                                chain.proceed(chain.args.toTypedArray().also { it[2] = 2 })
+                            } else chain.proceed()
+                        })
+                    }
+                }
+                if (late) SettingsGlobalExtremeRefreshRateHooker.replayActivePicks()
             }
             HookLog.i(TAG, "Native fixed-rate hooks installed: ${installed.size}")
             installed.size + SettingsFixedRefreshIdleBridge.hook(loader)
@@ -145,7 +150,7 @@ internal object SettingsFixedRefreshRateHooker {
     }
 
     /** Called by the existing policy owner on selection, resolution, toggle and power changes. */
-    fun updatePolicy(policy: Any, context: Context, colorOs16: Boolean = false): Boolean {
+    fun updatePolicy(policy: Any, context: Context): Boolean {
         val previous = state
         state = runCatching {
             val fields = access ?: return@runCatching null
@@ -154,8 +159,7 @@ internal object SettingsFixedRefreshRateHooker {
                 Settings.Global.getInt(resolver, SettingsFixedRefreshRateRules.TOGGLE_KEY, 0) != 1 ||
                 Settings.Global.getInt(resolver, "low_power", 0) != 0) return@runCatching null
             val mode = Settings.Secure.getInt(resolver, "oplus_customize_screen_refresh_rate", -1)
-            val rate = if (colorOs16) SettingsFixedRefreshRateRules.selectedHertzColorOs16(mode)
-            else SettingsFixedRefreshRateRules.selectedHertz(mode,
+            val rate = SettingsFixedRefreshRateRules.selectedHertz(mode,
                 Settings.Secure.getInt(resolver, "choice_mode_rate", -1))
             val info = fields.displayInfo.get(policy) ?: return@runCatching null
             val service = fields.service.get(policy) ?: return@runCatching null
@@ -169,7 +173,10 @@ internal object SettingsFixedRefreshRateHooker {
             State(policy, checkNotNull(fields.coreInstance.get(policy)), checkNotNull(fields.lock.get(policy)), rate, rates)
         }.onFailure { HookLog.w(TAG, "Could not resolve selected physical refresh rate", it) }.getOrNull()
         SettingsFixedRefreshIdleBridge.ensureBound()
-        if ((previous == null) != (state == null)) RefreshRateIdleHooker.fixedSelectionChanged()
+        if ((previous == null) != (state == null)) {
+            SystemUiHookActivation.recheck(PICKS)
+            RefreshRateIdleHooker.fixedSelectionChanged()
+        }
         if (state == null) SettingsFixedRefreshIdleBridge.setRequested(false)
         if (state != previous) HookLog.i(TAG, "Fixed refresh target: ${state?.selected ?: 0f} Hz")
         return state != previous
@@ -178,7 +185,10 @@ internal object SettingsFixedRefreshRateHooker {
     fun clear() {
         val wasFixed = hasFixedSelection()
         state = null
-        if (wasFixed) RefreshRateIdleHooker.fixedSelectionChanged()
+        if (wasFixed) {
+            SystemUiHookActivation.recheck(PICKS)
+            RefreshRateIdleHooker.fixedSelectionChanged()
+        }
         SettingsFixedRefreshIdleBridge.setRequested(false)
     }
 

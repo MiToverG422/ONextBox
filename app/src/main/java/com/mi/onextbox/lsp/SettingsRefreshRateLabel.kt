@@ -1,7 +1,8 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -27,22 +28,22 @@ internal object SettingsRefreshRateLabel {
         val setEntries = ModernReflect.findMethodExact(menu, "setEntries", arrayOf(chars))
         val setAssignment = ModernReflect.findMethodExact(menu, "setAssignment", arrayOf(CharSequence::class.java))
         val prefix = "settings-refresh-label:${System.identityHashCode(loader)}:"
-        ModernHookRegistry.installCompat(prefix + "entries", setEntries, object : ModernMethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
+        ModernHookRegistry.installFast(prefix + "entries", setEntries, HookInterceptor(
+            before = fun(param: HookCall) {
                 if (!LspConfig.isSettingsRefreshRateUnlockedXposed()) return
                 safely {
-                    val labels = param.args.firstOrNull() as? Array<*> ?: return@safely
+                    val labels = param.argOrNull(0) as? Array<*> ?: return@safely
                     if (labels.none { it is CharSequence && OEM_PREFIX.containsMatchIn(it) }) return@safely
-                    param.args[0] = Array<CharSequence?>(labels.size) { relabel(labels[it] as? CharSequence) }
+                    param[0] = Array<CharSequence?>(labels.size) { relabel(labels[it] as? CharSequence) }
                 }
-            }
-        })
-        ModernHookRegistry.installCompat(prefix + "assignment", setAssignment, object : ModernMethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
+            },
+        ))
+        ModernHookRegistry.installFast(prefix + "assignment", setAssignment, HookInterceptor(
+            before = fun(param: HookCall) {
                 if (!LspConfig.isSettingsRefreshRateUnlockedXposed()) return
-                safely { param.args[0] = relabel(param.args.firstOrNull() as? CharSequence) }
-            }
-        })
+                safely { param[0] = relabel(param.argOrNull(0) as? CharSequence) }
+            },
+        ))
         HookLog.i(TAG, "extreme-rate label hooks installed")
     }
 

@@ -8,10 +8,10 @@ import org.junit.Test
 class SettingsRefreshRateSelectionContractTest {
     @Test fun initializesOnlyOnEnableAndSynchronizesTheToggleBeforeChangingNativeMode() {
         val setter = source("LspConfig").substringAfter("fun setSettingsRefreshRateUnlocked(")
-            .substringBefore("private fun syncRefreshRateUnlockMirrors(")
+            .substringBefore("private fun syncRefreshRateSettings(")
         assertTrue(setter.contains("if (enabled && !wasEnabled)"))
         assertTrue(setter.contains("initialization != null && isSettingsRefreshRateUnlocked(context)"))
-        assertTrue(setter.indexOf("syncRefreshRateUnlockMirrors(enabled)") in 0 until setter.indexOf("executeSyncCommands("))
+        assertTrue(setter.indexOf("syncRefreshRateSettings(context)") in 0 until setter.indexOf("executeSyncCommands("))
         assertTrue(setter.indexOf("CHOICE_KEY} \${initialization.choiceHertz}") < setter.indexOf("MODE_KEY} \$mode"))
         assertFalse(setter.contains("getGameExceedRefreshRate"))
     }
@@ -29,8 +29,8 @@ class SettingsRefreshRateSelectionContractTest {
     @Test fun bootAndHotReloadUseTheMenuSwitchWithoutChangingTheNativeSelection() {
         val config = source("LspConfig")
         val boot = config.substringAfter("fun syncTogglesForBoot(").substringBefore("fun syncReadableState(")
-        assertTrue(boot.contains("val settingsUnlockRefreshRate = isSettingsRefreshRateUnlocked(context)"))
-        assertTrue(boot.contains("syncRefreshRateUnlockMirrors(settingsUnlockRefreshRate)"))
+        assertTrue(config.contains("val unlocked = isSettingsRefreshRateUnlocked(context)"))
+        assertTrue(boot.contains("return syncRefreshRateSettings(context)"))
         assertFalse(boot.contains("SettingsRefreshRateSelectionRules.initializeOnEnable"))
         val hook = source("SettingsGlobalExtremeRefreshRateHooker")
         assertTrue(hook.contains("TOGGLE_KEY = LspConfig.SETTINGS_KEY_SETTINGS_UNLOCK_REFRESH_RATE"))
@@ -41,7 +41,7 @@ class SettingsRefreshRateSelectionContractTest {
     @Test fun legacyReadingIsBlockedBeforeOemCanWrite144AndOtherModesUseOriginalLogic() {
         val hook = source("SettingsRefreshRateSelectionHooker")
             .substringAfter("prefix + \"default-high\"").substringBefore("prefix + \"persisted-choice\"")
-        assertTrue(hook.contains("override fun beforeHookedMethod"))
+        assertTrue(hook.contains("before = fun(param: HookCall)"))
         assertTrue(hook.contains("LspConfig.isSettingsRefreshRateUnlockedXposed(), requestedMode"))
         assertTrue(hook.contains("param.result = SettingsRefreshRateSelectionRules.DEFAULT_HIGH_MODE"))
     }

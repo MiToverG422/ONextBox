@@ -9,6 +9,18 @@ class SettingsFixedRefreshRateContractTest {
         .first { it.isFile }.readText()
     private fun hook() = source("java/com/mi/onextbox/lsp/SettingsFixedRefreshRateHooker.kt")
 
+    @Test fun nativeSelectionControlsTheLifetimeOfPhysicalPickCallbacks() {
+        val extreme = source("java/com/mi/onextbox/lsp/SettingsGlobalExtremeRefreshRateHooker.kt")
+        for (text in listOf(hook(), extreme)) {
+            assertTrue(text.contains("SystemUiHookActivation.installReversible(PICKS,"))
+            assertTrue(text.contains("SystemUiHookActivation.recheck(PICKS)"))
+            assertTrue(text.contains("if (late)"))
+        }
+        assertTrue(hook().contains("enabled = ::hasFixedSelection"))
+        assertTrue(extreme.contains("enabled = { target.rateId != 0 }"))
+        assertTrue(extreme.indexOf("install(onSystemReady") > extreme.indexOf("if (late) replayActivePicks()"))
+    }
+
     @Test fun fixedModeUsesNativePhysicalPicksAndBothRangeBoundsWithoutWritingPanelHardware() {
         val text = hook()
         for (name in listOf("getPerfectRefreshRate", "getPreferredMinRefreshRate", "getPreferredMaxRefreshRate",
@@ -57,8 +69,9 @@ class SettingsFixedRefreshRateContractTest {
     @Test fun toggleDefaultsOffAndParticipatesInNormalSyncResetSearchAndEnabledPages() {
         val config = source("java/com/mi/onextbox/lsp/LspConfig.kt")
         assertTrue(config.contains("DEFAULT_SETTINGS_DISABLE_ADAPTIVE_REFRESH_RATE = false"))
-        assertTrue(config.contains("setSettingsDisableAdaptiveRefreshRateEnabled(context, DEFAULT_SETTINGS_DISABLE_ADAPTIVE_REFRESH_RATE)"))
-        assertTrue(config.contains("value = if (settingsDisableAdaptiveRefreshRate) \"1\" else \"0\""))
+        assertTrue(config.substringAfter("fun resetToDefaults(").substringBefore("fun syncTogglesForBoot(")
+            .contains("syncRefreshRateSettings(context)"))
+        assertTrue(config.contains("update(SettingsFixedRefreshRateRules.TOGGLE_KEY, fixed)"))
         for (page in listOf("SettingsFeaturesPages", "EnabledFeatureActions", "EnabledFeatureCatalog", "FeatureSearchIndex")) {
             assertTrue(page, source("java/com/mi/onextbox/ui/screens/$page.kt")
                 .contains("feature_settings_disable_adaptive_refresh_rate_title"))

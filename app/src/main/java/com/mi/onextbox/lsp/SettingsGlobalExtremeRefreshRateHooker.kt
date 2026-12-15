@@ -10,7 +10,7 @@ import android.provider.Settings
 import android.view.Display
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
-import com.mi.onextbox.lsp.compat.ModernReflect as XposedHelpers
+import com.mi.onextbox.lsp.compat.ModernReflect
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Method
 import kotlin.math.abs
@@ -18,6 +18,7 @@ import kotlin.math.abs
 /** Fills ColorOS's unconfigured extreme-mode slot with the selected, physical display rate. */
 internal object SettingsGlobalExtremeRefreshRateHooker {
     private const val TAG = "GlobalExtremeRefresh"
+    private const val PICKS = "settings:extreme-refresh-picks"
     private const val CONFIGS_CLASS = "com.android.server.wm.OplusRefreshRateConfigs"
     private const val PREFERRED_DATA_CLASS =
         "com.android.server.wm.OplusRefreshRateConstants\$PreferredRefreshRateData"
@@ -43,6 +44,7 @@ internal object SettingsGlobalExtremeRefreshRateHooker {
     @Volatile private var lastLoggedKeyguardRateId = 0
     @Volatile private var policy: Any? = null
     fun primaryPolicy(): Any? = policy
+    internal fun replayActivePicks() { policyReplay?.schedule() }
     private var rateIdByRate: Method? = null
     private var rateById: Method? = null
     private var settingModeIndexMethod: Method? = null
@@ -62,17 +64,18 @@ internal object SettingsGlobalExtremeRefreshRateHooker {
                 observerHandler?.removeCallbacksAndMessages(null)
                 changeObserver = null
                 observerHandler = null
+                target = Target()
                 policy = null
             },
             restore = { savedPolicy -> bindPolicy(savedPolicy) },
             resumeAfterRejection = { policyReplay?.schedule() },
         )
         val loader = classLoader ?: return 0
-        val configs = XposedHelpers.findClassIfExists(CONFIGS_CLASS, loader) ?: return 0
-        val preferredData = XposedHelpers.findClassIfExists(PREFERRED_DATA_CLASS, loader) ?: return 0
-        val policyClass = XposedHelpers.findClassIfExists(POLICY_CLASS, loader) ?: return 0
-        val pickDataClass = XposedHelpers.findClassIfExists(PICK_DATA_CLASS, loader)
-        val utils = XposedHelpers.findClassIfExists(RATE_UTILS_CLASS, loader) ?: return 0
+        val configs = ModernReflect.findClassIfExists(CONFIGS_CLASS, loader) ?: return 0
+        val preferredData = ModernReflect.findClassIfExists(PREFERRED_DATA_CLASS, loader) ?: return 0
+        val policyClass = ModernReflect.findClassIfExists(POLICY_CLASS, loader) ?: return 0
+        val pickDataClass = ModernReflect.findClassIfExists(PICK_DATA_CLASS, loader)
+        val utils = ModernReflect.findClassIfExists(RATE_UTILS_CLASS, loader) ?: return 0
         val defaultRate = configs.declaredMethods.singleOrNull {
             it.name == "getDefaultRateId" && it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType))
         } ?: return 0
@@ -119,43 +122,52 @@ internal object SettingsGlobalExtremeRefreshRateHooker {
             fun install(method: Method, name: String, hooker: XposedInterface.Hooker) {
                 val key = "global-extreme-refresh:$name"
                 ModernHookRegistry.installFast(key, method, hooker)
-                installedKeys.add(key)
+                if (name == "system-ready") installedKeys.add(key)
             }
 
-            install(defaultRate, "default-rate", XposedInterface.Hooker { chain ->
-                val original = chain.proceed()
-                val selected = target
-                if (chain.getArg(0) == EXTREME_PICK_MODE &&
-                    original is Int && original in selected.lowerHighRateIds &&
-                    selected.rateId != 0
-                ) selected.rateId else original
-            })
-            install(defaultMax, "default-max", XposedInterface.Hooker { chain ->
-                val original = chain.proceed()
-                val selected = target
-                if (selected.rateId != 0 && original is Float && original < selected.hertz) {
-                    selected.hertz
-                } else original
-            })
-            preferredRates.forEach { method ->
-                install(method, "preferred-${method.parameterCount}", XposedInterface.Hooker { chain ->
+            // onSystemReady and the OEM settings observer own policy discovery.
+            // Only an active physical target needs the frequent picker callbacks.
+            val pickerMethods = listOfNotNull(defaultRate, defaultMax, keyguardPick) + preferredRates
+            SystemUiHookActivation.installReversible(PICKS, setOf(LspConfig.KEY_SETTINGS_UNLOCK_REFRESH_RATE),
+                enabled = { target.rateId != 0 },
+                legacyTarget = { target -> pickerMethods.any { it == target } },
+            ) { late ->
+                install(defaultRate, "default-rate", XposedInterface.Hooker { chain ->
                     val original = chain.proceed()
-                    val modeIndex = chain.getArg(method.parameterCount - 1)
                     val selected = target
-                    if (modeIndex == extremeSettingIndex &&
-                        (method.parameterCount == 1 || chain.getArg(0) == 0) &&
+                    if (chain.getArg(0) == EXTREME_PICK_MODE &&
                         original is Int && original in selected.lowerHighRateIds &&
                         selected.rateId != 0
                     ) selected.rateId else original
                 })
-            }
-            // This is ColorOS's final keyguard choice, after its optional SystemUI
-            // package rule. The tiny getKeyguardRefreshRateId() may be ART-inlined.
-            if (keyguardPick != null) {
-                install(keyguardPick, "keyguard-pick", XposedInterface.Hooker { chain ->
+                install(defaultMax, "default-max", XposedInterface.Hooker { chain ->
                     val original = chain.proceed()
-                    liftedKeyguardPick(chain.thisObject, original)
+                    val selected = target
+                    if (selected.rateId != 0 && original is Float && original < selected.hertz) {
+                        selected.hertz
+                    } else original
                 })
+                preferredRates.forEach { method ->
+                    install(method, "preferred-${method.parameterCount}", XposedInterface.Hooker { chain ->
+                        val original = chain.proceed()
+                        val modeIndex = chain.getArg(method.parameterCount - 1)
+                        val selected = target
+                        if (modeIndex == extremeSettingIndex &&
+                            (method.parameterCount == 1 || chain.getArg(0) == 0) &&
+                            original is Int && original in selected.lowerHighRateIds &&
+                            selected.rateId != 0
+                        ) selected.rateId else original
+                    })
+                }
+                // This is ColorOS's final keyguard choice, after its optional SystemUI
+                // package rule. The tiny getKeyguardRefreshRateId() may be ART-inlined.
+                if (keyguardPick != null) {
+                    install(keyguardPick, "keyguard-pick", XposedInterface.Hooker { chain ->
+                        val original = chain.proceed()
+                        liftedKeyguardPick(chain.thisObject, original)
+                    })
+                }
+                if (late) replayActivePicks()
             }
             install(onSystemReady, "system-ready", XposedInterface.Hooker { chain ->
                 val result = chain.proceed()
@@ -219,7 +231,9 @@ internal object SettingsGlobalExtremeRefreshRateHooker {
             val next = resolveTarget(oemPolicy, oemContext)
             val fixedChanged = SettingsFixedRefreshRateHooker.updatePolicy(oemPolicy, oemContext)
             if (!force && next == target && !fixedChanged) return
+            val activeChanged = (target.rateId != 0) != (next.rateId != 0)
             target = next
+            if (activeChanged) SystemUiHookActivation.recheck(PICKS)
             runCatching { callback.invoke(listener) }
                 .onFailure { HookLog.w(TAG, "OEM config refresh failed", it) }
             val reason = if (force) " after hook resume" else ""
@@ -248,6 +262,7 @@ internal object SettingsGlobalExtremeRefreshRateHooker {
         resolver.registerContentObserver(resolutionUri, false, observer)
 
         target = resolveTarget(oemPolicy, oemContext)
+        SystemUiHookActivation.recheck(PICKS)
         SettingsFixedRefreshRateHooker.updatePolicy(oemPolicy, oemContext)
         // Resource restore and afterCommit actions still run with hooks paused. Calling the
         // OEM listener there would cache its unhooked 120 Hz default until the next selection.

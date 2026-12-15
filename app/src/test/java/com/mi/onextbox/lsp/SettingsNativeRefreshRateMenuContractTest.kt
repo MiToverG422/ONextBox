@@ -18,8 +18,8 @@ class SettingsNativeRefreshRateMenuContractTest {
 
     @Test fun resolvesFullSignatureContractBeforeInstallingAnyHookAndCleansUpOnFailure() {
         val code = source()
-        assertTrue(code.indexOf("val apply = method(") < code.indexOf("ModernHookRegistry.installCompat("))
-        assertTrue(code.indexOf("val normalize = method(") < code.indexOf("ModernHookRegistry.installCompat("))
+        assertTrue(code.indexOf("val apply = method(") < code.indexOf("ModernHookRegistry.installFast("))
+        assertTrue(code.indexOf("val normalize = method(") < code.indexOf("ModernHookRegistry.installFast("))
         assertTrue(code.contains("check(it.returnType == result)"))
         assertTrue(code.contains("ModernHookRegistry.unhookPrefix(prefix)"))
     }
@@ -27,7 +27,7 @@ class SettingsNativeRefreshRateMenuContractTest {
     @Test fun stale90ChoiceNeverFallsThroughToNative120Fallback() {
         val selection = source().substringAfter("prefix + \"selection\"")
             .substringBefore("prefix + \"classification\"")
-        assertTrue(selection.contains("if (param.args.getOrNull(2) != SettingsRefreshRateMenuRules.VALUE_90) return"))
+        assertTrue(selection.contains("if (param.argOrNull(2) != SettingsRefreshRateMenuRules.VALUE_90) return"))
         assertTrue(selection.indexOf("param.result = false") < selection.indexOf("if (!enabled(context))"))
         assertTrue(selection.indexOf("apply.invoke(") < selection.indexOf("param.result = true"))
     }

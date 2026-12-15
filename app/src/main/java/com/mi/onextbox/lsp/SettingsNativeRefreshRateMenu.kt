@@ -1,8 +1,9 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.Context
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
@@ -77,8 +78,8 @@ internal object SettingsNativeRefreshRateMenu {
 
         val prefix = "settings-native-90:${System.identityHashCode(loader)}:"
         try {
-            ModernHookRegistry.installCompat(prefix + "entries", setup, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast(prefix + "entries", setup, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable != null) return
                     safely {
                         val owner = param.thisObject ?: return@safely
@@ -97,11 +98,11 @@ internal object SettingsNativeRefreshRateMenu {
                         setEntries.invoke(menu, merged.labels.toTypedArray() as Any)
                         setValues.invoke(menu, merged.values.toTypedArray() as Any)
                     }
-                }
-            })
-            ModernHookRegistry.installCompat(prefix + "selection", selection, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (param.args.getOrNull(2) != SettingsRefreshRateMenuRules.VALUE_90) return
+                },
+            ))
+            ModernHookRegistry.installFast(prefix + "selection", selection, HookInterceptor(
+                before = fun(param: HookCall) {
+                    if (param.argOrNull(2) != SettingsRefreshRateMenuRules.VALUE_90) return
                     // A stale popup after disabling the feature must not fall through to OEM's 120 default.
                     param.result = false
                     safely {
@@ -112,12 +113,12 @@ internal object SettingsNativeRefreshRateMenu {
                         param.result = true
                         HookLog.i(TAG, "native 90 Hz selection applied")
                     }
-                }
-            })
-            ModernHookRegistry.installCompat(prefix + "classification", classify, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+                },
+            ))
+            ModernHookRegistry.installFast(prefix + "classification", classify, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable != null || param.result != false ||
-                        param.args.firstOrNull() != SettingsRefreshRateMenuRules.NATIVE_90_INDEX ||
+                        param.argOrNull(0) != SettingsRefreshRateMenuRules.NATIVE_90_INDEX ||
                         !LspConfig.isSettingsRefreshRateUnlockedXposed()
                     ) return
                     safely {
@@ -127,11 +128,11 @@ internal object SettingsNativeRefreshRateMenu {
                             param.result = true
                         }
                     }
-                }
-            })
-            ModernHookRegistry.installCompat(prefix + "summary", summary, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    if (param.throwable != null || param.args.getOrNull(1) != SettingsRefreshRateMenuRules.RATE_90) return
+                },
+            ))
+            ModernHookRegistry.installFast(prefix + "summary", summary, HookInterceptor(
+                after = fun(param: HookCall) {
+                    if (param.throwable != null || param.argOrNull(1) != SettingsRefreshRateMenuRules.RATE_90) return
                     safely {
                         val owner = param.thisObject ?: return@safely
                         val context = contextField.get(owner) as? Context ?: return@safely
@@ -142,19 +143,19 @@ internal object SettingsNativeRefreshRateMenu {
                         setAssignment.invoke(menu, nativeLabel(context) ?: return@safely)
                         setValue.invoke(menu, SettingsRefreshRateMenuRules.VALUE_90)
                     }
-                }
-            })
-            ModernHookRegistry.installCompat(prefix + "return-to-high", normalize, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    if (param.throwable != null || (param.args.getOrNull(1) as? Int ?: 0) < 3) return
+                },
+            ))
+            ModernHookRegistry.installFast(prefix + "return-to-high", normalize, HookInterceptor(
+                after = fun(param: HookCall) {
+                    if (param.throwable != null || (param.argOrNull(1) as? Int ?: 0) < 3) return
                     safely {
-                        val context = param.args.firstOrNull() as? Context ?: return@safely
+                        val context = param.argOrNull(0) as? Context ?: return@safely
                         if (enabled(context) && choice.invoke(null, context) == SettingsRefreshRateMenuRules.RATE_90) {
                             param.result = SettingsRefreshRateMenuRules.NATIVE_90_INDEX
                         }
                     }
-                }
-            })
+                },
+            ))
             HookLog.i(TAG, "native 90 Hz menu hooks installed")
         } catch (error: Throwable) {
             ModernHookRegistry.unhookPrefix(prefix)
