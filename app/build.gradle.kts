@@ -106,6 +106,7 @@ val oNextBoxBuildTime = DateTimeFormatter
     .withZone(ZoneId.of("Asia/Shanghai"))
     .format(Instant.ofEpochMilli(oNextBoxBuildTimestamp))
 val libxposedApiVersion = libs.versions.libxposed.get()
+val yukiHookVersion = libs.versions.yukihook.get()
 
 // Local credentials stay ignored; CI/project properties take precedence.
 val localSigningProperties = Properties().apply {
@@ -150,6 +151,7 @@ android {
         buildConfigField("String", "APP_BUILD_TIME", "\"$oNextBoxBuildTime\"")
         buildConfigField("long", "APP_BUILD_TIMESTAMP", "${oNextBoxBuildTimestamp}L")
         buildConfigField("String", "LIBXPOSED_API_VERSION", "\"$libxposedApiVersion\"")
+        buildConfigField("String", "YUKIHOOK_VERSION", "\"$yukiHookVersion\"")
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -325,9 +327,13 @@ dependencies {
     // LSPosed ecosystem utility
     implementation(libs.hidden.api.bypass)
     implementation(libs.dexkit)
+    // A single hand-written entry keeps existing API 102 v5 hot-reload handoffs readable.
+    implementation(libs.yukihook.core)
+    implementation(libs.yukihook.runtime.libxposed)
     // Modern Xposed API is supplied by the framework in hooked processes.
     compileOnly(libs.libxposed.api)
     testImplementation(libs.libxposed.api)
+    androidTestImplementation(libs.libxposed.api)
     // Module-app communication for modern remote preferences.
     implementation(libs.libxposed.service)
 }

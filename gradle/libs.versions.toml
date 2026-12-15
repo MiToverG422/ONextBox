@@ -15,6 +15,7 @@ couiCapsule = "2.1.1-patch2"
 kyantShapes = "1.2.1"
 couiAndroidxWindow = "1.5.0"
 libxposed = "102.0.0"
+yukihook = "1.5.2"
 palette = "1.0.0"
 androidxNavigation3 = "1.1.4"
 kotlinxSerialization = "1.11.0"
@@ -30,6 +31,8 @@ recyclerView = "1.4.0"
 dexkit = "2.3.0"
 
 [libraries]
+yukihook-core = { module = "com.highcapable.yukihookapi:yukihook-core", version.ref = "yukihook" }
+yukihook-runtime-libxposed = { module = "com.highcapable.yukihookapi:yukihook-runtime-libxposed", version.ref = "yukihook" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }
