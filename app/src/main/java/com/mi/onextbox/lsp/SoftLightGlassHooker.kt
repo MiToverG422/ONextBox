@@ -40,7 +40,7 @@ internal object SoftLightGlassHooker {
     private const val TAG = "ONextBox-SoftLight"
     private const val MATERIAL_REQUEST = "// onbMaterial\n"
     private const val KEYGUARD_REQUEST = "// onbKeyguardMaterial\n"
-    private var session: Session? = null
+    private val materialLoaders = GlassDrawHookLoaders()
     private val shelfLoaders = GlassDrawHookLoaders()
 
     fun hook(packageName: String, processName: String, loader: ClassLoader, sourceDir: String) {
@@ -49,13 +49,26 @@ internal object SoftLightGlassHooker {
         if (sourceDir.startsWith("/data/") && !isUpdatedSystemApp(packageName)) return
         if (packageName == SoftLightShelfPass.PACKAGE) {
             watchShelf(loader)
-        } else if (packageName == "com.android.systemui") {
-            SystemUiHookActivation.install(STATE, setOf(SoftLightGlassSettings.ENABLED), SoftLightGlassSettings::enabledXposed) { late ->
+            return
+        }
+        materialLoaders.observe(loader) {
+            val keys = setOf(SoftLightGlassSettings.ENABLED, SoftLightGlassSettings.CUSTOM, SoftLightGlassSettings.SELECTION)
+            SystemUiHookActivation.installReversible(STATE, keys, enabled = {
+                !SafeModeRuntime.blocked && SoftLightGlassSettings.enabledXposed() &&
+                    SoftLightGlassSettings.Profile(packageName).anyScene
+            }, legacyTarget = {
+                it.declaringClass == RuntimeShader::class.java && it is java.lang.reflect.Constructor<*>
+            }) { late ->
                 val saved = HotReloadLifecycle.restoredState(STATE) as? Array<*>
-                install(packageName, loader, adoptExistingShaders = late || saved?.getOrNull(15) == true)
+                // A disabled session no longer owns live RenderNodes. Re-read attached
+                // materials rather than rebinding snapshots the host may have replaced.
+                val current = Session(packageName, adoptExistingShaders = late || saved?.getOrNull(15) == true)
+                attach(current::capture, current::detach, current::restore)
+                materialLoaders.install(late) { target, adopt ->
+                    install(packageName, target, current)
+                    if (adopt) HotReloadLifecycle.afterCommit { current.adoptVisibleMaterials(target) }
+                }
             }
-        } else {
-            install(packageName, loader)
         }
     }
 
@@ -82,16 +95,12 @@ internal object SoftLightGlassHooker {
         if (!lifecycle.hasRestoredState(STATE)) lifecycle.afterCommit { restore(null) }
     }
 
-    private fun install(packageName: String, loader: ClassLoader, adoptExistingShaders: Boolean = false) {
+    private fun install(packageName: String, loader: ClassLoader, current: Session) {
         val build = materialBuilder(loader)
         val coui = runCatching { SoftLightCouiPass.findSetter(loader) }.getOrNull()
         val nativeScope = packageName in SoftLightGlassSettings.mainPackages
         if (build == null && coui == null && !nativeScope) return
-        synchronized(this) {
-            val current = session ?: Session(packageName, adoptExistingShaders).also {
-                session = it
-                attach(it::capture, it::detach, it::restore)
-            }
+        synchronized(current) {
             if (build != null) {
                 current.installFramework(loader)
                 current.installMaterial(build, loader)
@@ -126,6 +135,7 @@ internal object SoftLightGlassHooker {
     }.getOrDefault(false)
 
     private class Session(private val packageName: String, private val adoptExistingShaders: Boolean) {
+        private val activation = checkNotNull(HookActivationScope.current)
         private val systemUi = packageName == "com.android.systemui"
         private val main = Handler(Looper.getMainLooper())
         private val lock = Any()
@@ -239,8 +249,9 @@ internal object SoftLightGlassHooker {
             profile[Parameter.STRENGTH] > 0f && active()
 
         private fun active() = running && !SafeModeRuntime.blocked && SoftLightGlassSettings.enabledXposed()
-        private val refresh = Runnable { refreshMaterials() }
+        private val refresh = Runnable { if (running) refreshMaterials() }
         private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (!running) return@OnSharedPreferenceChangeListener
             if (key == null || key == SoftLightGlassSettings.ENABLED || key in SoftLightGlassSettings.keys || key == SafeModePolicy.MANUAL || key == SafeModePolicy.AUTOMATIC) {
                 main.removeCallbacks(refresh)
                 main.post(refresh)
@@ -316,8 +327,10 @@ internal object SoftLightGlassHooker {
                 return
             }
             if (!keyguardLoaders.add(loader)) return
-            installFramework(loader)
-            installMaterial(build, loader, lockscreen = true)
+            activation.run {
+                installFramework(loader)
+                installMaterial(build, loader, lockscreen = true)
+            }
         }
 
         private fun watchControlDraws(loader: ClassLoader) {
@@ -355,7 +368,7 @@ internal object SoftLightGlassHooker {
             install("source:$id", build, XposedInterface.Hooker { chain ->
                 val result = chain.proceed()
                 val buffer = chain.getArg(0) as StringBuilder
-                if (!running || host() == null || buffer.isEmpty()) return@Hooker result
+                if (!active() || host() == null || buffer.isEmpty()) return@Hooker result
                 // Keep the host buffer compact. Unhooked consumers can render this source as-is.
                 if (!buffer.startsWith(MATERIAL_REQUEST) && !buffer.startsWith(KEYGUARD_REQUEST) &&
                     !SoftLightGlassShader.isMaterial(buffer)) {
@@ -375,9 +388,9 @@ internal object SoftLightGlassHooker {
                     ?.apply { isAccessible = true }
                 val context = ::host
                 install("drawable:$name:${System.identityHashCode(type)}", draw, XposedInterface.Hooker { chain ->
+                    if (!active()) return@Hooker chain.proceed()
                     val drawable = chain.thisObject as Drawable
                     val firstDraw = synchronized(lock) { drawables.put(drawable, true) == null }
-                    if (systemUi && !active()) return@Hooker chain.proceed()
                     if (firstDraw && adoptExistingShaders && upgradeExistingDrawable != null) {
                         runCatching { upgradeExistingDrawable(drawable) }
                             .onFailure { logOnce("existing panel material refresh", it) }
@@ -560,7 +573,7 @@ internal object SoftLightGlassHooker {
             install("program", ctor, XposedInterface.Hooker { chain ->
                 val input = chain.getArg(0) as? String ?: return@Hooker chain.proceed()
                 val marker = materialMarker(input)
-                val useNative = marker != null && systemUi && !active()
+                val useNative = marker != null && !active()
                 val panelCache = baseProgramCache?.takeIf {
                     marker == MATERIAL_REQUEST && !useNative && buildingPanel.get() != null
                 }
@@ -587,7 +600,7 @@ internal object SoftLightGlassHooker {
                 install("cached:${method.toGenericString()}", method, XposedInterface.Hooker { chain ->
                     var source = chain.getArg(0) as? String ?: return@Hooker chain.proceed()
                     val marker = materialMarker(source)
-                    if (marker != null && systemUi && !active()) {
+                    if (marker != null && !active()) {
                         val args = chain.args.toTypedArray()
                         args[0] = source.substring(marker.length)
                         return@Hooker chain.proceed(args).also { if (it is RuntimeShader) rememberNative(it) }
@@ -704,6 +717,33 @@ internal object SoftLightGlassHooker {
             if (enabled) logOnce("native material shader configured")
         }
 
+        fun adoptVisibleMaterials(loader: ClassLoader) {
+            if (!active()) return
+            val workspace = packageName == "com.android.launcher"
+            val surfaces = mutableListOf<Drawable>()
+            val loaders = linkedSetOf<ClassLoader>()
+            SystemUiWindowViews.find(loader) { view ->
+                val background = view.background
+                val name = background?.javaClass?.name
+                if (workspace && background != null &&
+                    (name == "com.android.launcher3.uioverrides.states.blurdrawable.RenderEffectDrawable" ||
+                        name == "com.android.launcher3.uioverrides.states.blurdrawable.LayerBlurDrawable")) surfaces += background
+                if (systemUi && view.javaClass.name.contains("keyguard", ignoreCase = true)) {
+                    view.javaClass.classLoader?.takeIf { it !== loader }?.let(loaders::add)
+                }
+                name?.startsWith("com.oplus.posteffect.") == true ||
+                    name?.startsWith("com.android.launcher3.uioverrides.states.blurdrawable.") == true ||
+                    (systemUi && SoftLightSelection.isControlView(view))
+            }.forEach(View::invalidate)
+            loaders.forEach { plugin ->
+                runCatching { installKeyguardMaterial(plugin) }.onFailure { logOnce("existing keyguard material unavailable", it) }
+            }
+            if (surfaces.isNotEmpty()) {
+                runCatching { launcher.refresh(surfaces, newGeneration = true) }
+                    .onFailure { logOnce("existing workspace material unavailable", it) }
+            }
+        }
+
         private fun refreshMaterials(rebindWorkspace: Boolean = true) {
             val enabled = active()
             val previousMode = profile.panelProgram
@@ -768,8 +808,8 @@ internal object SoftLightGlassHooker {
             preferences?.unregisterOnSharedPreferenceChangeListener(listener)
             preferences = null
             main.removeCallbacks(refresh)
-            // Keep the launcher's own snapshots addressable by the incoming generation.
-            if (shelf != null) shelf.detach() else refreshMaterials(rebindWorkspace = false)
+            // Only a staged replacement has a successor to restore the launcher's snapshots.
+            if (shelf != null) shelf.detach() else refreshMaterials(rebindWorkspace = !HotReloadLifecycle.isRetiring)
             sources.evictAll()
         }
 

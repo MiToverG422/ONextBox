@@ -163,7 +163,7 @@ internal class SoftLightLauncherPass(
                         val attachedDock = selected == DOCK && dockBackground != null &&
                             hostView?.parent?.let { dockBackground.declaringClass.isInstance(it) && dockBackground.get(it) === owner } == true
                         val attachedBackground = recorded == null && hostView?.background === owner
-                        if ((recorded !== before && !attachedBackground && !attachedDock) || (!owns(before) && !attachedDock)) continue
+                        if ((recorded !== before && !attachedBackground && !attachedDock) || (!owns(before) && !attachedBackground && !attachedDock)) continue
                         if (rebuild != null) {
                             rebuild.invoke(shader.get(source), true)
                             program(source) ?: continue
