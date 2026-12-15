@@ -10,12 +10,12 @@ import io.github.libxposed.api.XposedInterface
 
 /** C17 has a real Settings volume panel, but no active AOSP Compose panel navigator. */
 internal object AospVolumePanelHooker {
-    private const val MODEL = "com.android.systemui.volume.dialog.settings.ui.viewmodel.VolumeDialogSettingsButtonViewModel"
+    const val MODEL = "com.android.systemui.volume.dialog.settings.ui.viewmodel.VolumeDialogSettingsButtonViewModel"
     fun hook(loader: ClassLoader) = runCatching {
         val model = HostClassLookup.load(MODEL, false, loader)
         val activityStarter = HostClassLookup.load("com.android.systemui.plugins.ActivityStarter", false, loader)
             .getMethod("startActivity", Intent::class.java, Boolean::class.javaPrimitiveType)
-        ModernHookRegistry.installFast("aosp-volume:expanded-panel", model.getDeclaredMethod("onButtonClicked"),
+        ModernHookRegistry.installFastMigrating("aosp-volume:expanded-panel", model.getDeclaredMethod("onButtonClicked"), 0,
             XposedInterface.Hooker { chain ->
                 if (!AospVolumeSettings.enabledXposed()) return@Hooker chain.proceed()
                 val host = requireNotNull(chain.thisObject)

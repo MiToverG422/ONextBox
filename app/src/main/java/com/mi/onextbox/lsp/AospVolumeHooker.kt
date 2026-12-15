@@ -3,41 +3,53 @@ package com.mi.onextbox.lsp
 import android.os.Handler
 import android.os.Looper
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
+import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Proxy
 
 internal object AospVolumeHooker {
     private const val TAG = "ONextBox-AospVolume"
-    private val bypass = ThreadLocal.withInitial { false }
+    private const val FACTORY = "com.oplus.systemui.dagger.DaggerOplusReferenceGlobalRootComponent\$OplusReferenceSysUIComponentImpl"
 
     fun hook(loader: ClassLoader) {
         AospVolumeOptionsHooker.hook(loader)
-        AospVolumePanelHooker.hook(loader)
-        runCatching {
-            AospVolumeCallbackBridge.registerHotReload(loader)
-            val type = HostClassLookup.load("com.oplus.systemui.dagger.DaggerOplusReferenceGlobalRootComponent\$OplusReferenceSysUIComponentImpl", false, loader)
+        // A live dialog can outlast either its factory activation or the APK generation.
+        // Replay its callback bridge independently without creating a second dialog.
+        AospVolumeCallbackBridge.registerHotReload(loader)
+        SystemUiHookActivation.installReversible(
+            "aosp-volume:factory", setOf(AospVolumeSettings.KEY), AospVolumeSettings::enabledXposed,
+            legacyTarget = { (it.declaringClass.name == FACTORY && it.name == "volumeDialog") ||
+                (it.declaringClass.name == AospVolumePanelHooker.MODEL && it.name == "onButtonClicked") },
+        ) {
+            AospVolumePanelHooker.hook(loader)
+            val type = HostClassLookup.load(FACTORY, false, loader)
             val method = type.getDeclaredMethod("volumeDialog")
-            ModernHookRegistry.installFast("aosp-volume:factory", method, XposedInterface.Hooker { chain ->
-                if (bypass.get() == true || !AospVolumeSettings.enabledXposed()) return@Hooker chain.proceed()
-                val host = requireNotNull(chain.thisObject)
+            // An old proxy may request stock after hot replacement. A ThreadLocal
+            // bypass from the old loader cannot guard the new loader's factory.
+            val stock = ModernHookRuntime.requireModule().getInvoker(method)
+                .setType(XposedInterface.Invoker.Type.ORIGIN)
+            ModernHookRegistry.installFastMigrating("aosp-volume:factory", method, 0, XposedInterface.Hooker { chain ->
+                val host = chain.thisObject ?: return@Hooker chain.proceed()
+                if (!AospVolumeSettings.enabledXposed()) return@Hooker chain.proceed()
                 try {
-                    AospVolumeCallbackBridge.install(loader)
                     val native = AospVolumeGraph.create(host)
-                    val replacement = Session(native) {
-                        bypass.set(true)
-                        try { requireNotNull(method.invoke(host)) } finally { bypass.remove() }
+                    val replacement = Session(native) { requireNotNull(stock.invokeSpecial(host)) }
+                    try {
+                        val proxy = replacement.proxy()
+                        AospVolumeCallbackBridge.install(loader)
+                        proxy
+                    } catch (error: Throwable) {
+                        replacement.cancelScope()
+                        throw error
                     }
-                    replacement.proxy()
                 } catch (error: Throwable) {
+                    if (error is VirtualMachineError || error is ThreadDeath) throw error
                     HookLog.i(TAG, "Native volume unavailable; retaining stock: $error")
                     chain.proceed()
                 }
             })
-        }.onFailure { HookLog.i(TAG, "Native volume factory not compatible: $it") }
+        }
     }
-
-    internal fun wrapColorOs16(native: Any, stockFactory: () -> Any): Any =
-        Session(native, isolateScope = false, stockFactory = stockFactory).proxy()
 
     private class Session(private val native: Any, private val isolateScope: Boolean = true, private val stockFactory: () -> Any) {
         private val loader = native.javaClass.classLoader!!
@@ -70,9 +82,14 @@ internal object AospVolumeHooker {
                         null
                     }
                     "destroy" -> {
-                        destroyed = true
-                        runCatching { dialogType.getMethod("destroy").invoke(stock ?: native) }
-                        cancelScope()
+                        if (!destroyed) {
+                            destroyed = true
+                            if (!failed || stock != null) runCatching {
+                                dialogType.getMethod("destroy").invoke(stock ?: native)
+                            }
+                            initArgs = null
+                            cancelScope()
+                        }
                         null
                     }
                     else -> method.invoke(stock ?: native, *(args ?: emptyArray()))
@@ -126,7 +143,7 @@ internal object AospVolumeHooker {
                 .set(native, ownedScope)
         }
 
-        private fun cancelScope() {
+        fun cancelScope() {
             ownedScope?.let { scope ->
                 runCatching {
                     HostClassLookup.load("kotlinx.coroutines.CoroutineScopeKt", false, loader)

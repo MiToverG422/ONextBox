@@ -8,30 +8,9 @@ internal object AospVolumeGraph {
     private val optionalNames = listOf("setPip", "setSplitScreen", "setOneHanded", "setBubbles",
         "setTaskViewFactory", "setStartingSurface", "setDisplayAreaHelper", "setRecentTasks",
         "setBackAnimation", "setDesktopMode", "setAppZoomOut", "setAppHandles", "setScrollToTop")
-    // C16 R8 removed only these empty module constructors; the AOSP graph still accepts them.
-    // Never use constructor-free allocation for a controller, service, or unknown class.
-    private val strippedC16Modules = setOf(
-        "com.android.systemui.dagger.GlobalModule", "com.android.systemui.dagger.AndroidInternalsModule",
-        "com.android.systemui.dagger.FrameworkServicesModule", "com.android.systemui.util.kotlin.GlobalCoroutinesModule",
-        "com.android.systemui.unfold.UnfoldTransitionModule", "com.android.systemui.unfold.UnfoldSharedModule",
-        "com.android.systemui.unfold.UnfoldSharedInternalModule", "com.android.systemui.unfold.UnfoldRotationProviderInternalModule",
-        "com.android.systemui.unfold.HingeAngleProviderInternalModule", "com.android.systemui.unfold.FoldStateProviderModule",
-        "com.android.systemui.util.leak.LeakModule", "com.android.systemui.dagger.SharedLibraryModule",
-        "com.android.systemui.mediaprojection.devicepolicy.MediaProjectionDevicePolicyModule",
-        "com.android.systemui.util.kotlin.SysUICoroutinesModule", "com.android.systemui.dagger.PerDisplayRepositoriesModule",
-        "com.android.systemui.unfold.SysUIUnfoldModule", "com.android.systemui.rotationlock.DeviceStateAutoRotateModule",
-        "com.android.systemui.statusbar.notification.row.icon.AppIconProviderModule",
-        "com.android.systemui.statusbar.notification.row.icon.NotificationIconStyleProviderModule")
-
     fun create(host: Any): Any {
         val graph = createGraph(host, 23, optionalNames)
         return requireNotNull(graph.javaClass.getDeclaredMethod("volumeDialogPlugin").apply { isAccessible = true }.invoke(graph))
-    }
-
-    fun createColorOs16(host: Any): Any {
-        val graph = createGraph(host, 24, optionalNames.take(11))
-        return requireNotNull(graph.javaClass.getDeclaredMethod("volumeDialog").apply { isAccessible = true }.invoke(graph))
-            .also { require(it.javaClass.name == "com.android.systemui.volume.VolumeDialogImpl") }
     }
 
     private fun createGraph(host: Any, parameterCount: Int, optionals: List<String>): Any {
@@ -42,7 +21,7 @@ internal object AospVolumeGraph {
         val rootType = HostClassLookup.load(PREFIX + "ReferenceGlobalRootComponentImpl", false, loader)
         val rootConstructor = rootType.declaredConstructors.single()
         val root = rootConstructor.apply { isAccessible = true }.newInstance(
-            *rootConstructor.parameterTypes.map { argument(hostRoot, it, parameterCount == 24) }.toTypedArray())
+            *rootConstructor.parameterTypes.map { argument(hostRoot, it) }.toTypedArray())
         shareProviders(hostRoot, root)
         val type = HostClassLookup.load(PREFIX + "ReferenceSysUIComponentImpl", false, loader)
         val constructor = type.declaredConstructors.single()
@@ -52,8 +31,8 @@ internal object AospVolumeGraph {
         val args = constructor.parameterTypes.mapIndexed { index, parameter ->
             when {
                 index == 0 -> root
-                parameter == java.util.Optional::class.java -> boundArgument(host, optionals[optional++], parameterCount == 24)
-                else -> argument(host, parameter, parameterCount == 24)
+                parameter == java.util.Optional::class.java -> field(host, optionals[optional++])
+                else -> argument(host, parameter)
             }
         }.toTypedArray()
         require(optional == optionals.size)
@@ -64,16 +43,7 @@ internal object AospVolumeGraph {
         return graph
     }
 
-    private fun argument(host: Any, type: Class<*>, colorOs16: Boolean): Any {
-        if (colorOs16) {
-            val shell = when (type.name) {
-                "com.android.wm.shell.sysui.ShellInterface" -> "setShell"
-                "com.android.wm.shell.shared.ShellTransitions" -> "setShellTransitions"
-                "com.android.wm.shell.keyguard.KeyguardTransitions" -> "setKeyguardTransitions"
-                else -> null
-            }
-            if (shell != null) return boundArgument(host, shell, true).also { require(type.isInstance(it)) }
-        }
+    private fun argument(host: Any, type: Class<*>): Any {
         if (type.name == "android.content.Context") {
             val provider = field(host, "provideApplicationContextProvider")
             return requireNotNull(provider.javaClass.getMethod("get").apply { isAccessible = true }.invoke(provider))
@@ -93,23 +63,7 @@ internal object AospVolumeGraph {
         type.declaredConstructors.singleOrNull { it.parameterCount == 0 }?.let {
             return it.apply { isAccessible = true }.newInstance()
         }
-        require(colorOs16 && type.name in strippedC16Modules && type.superclass == Any::class.java &&
-            Modifier.isFinal(type.modifiers) && type.declaredConstructors.isEmpty() &&
-            type.declaredFields.none { !Modifier.isStatic(it.modifiers) }) {
-            "Volume graph module has unaudited state: ${type.name}"
-        }
-        val unsafe = HostClassLookup.load("sun.misc.Unsafe")
-        val allocator = unsafe.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
-        return unsafe.getMethod("allocateInstance", Class::class.java).invoke(allocator, type)
-    }
-
-    private fun boundArgument(host: Any, name: String, colorOs16: Boolean): Any {
-        if (!colorOs16) return field(host, name)
-        // C16 retains constructor-bound values only in InstanceFactory, not raw fields.
-        // This returns an existing value; never evaluate an arbitrary service provider here.
-        val provider = field(host, "${name}Provider")
-        require(provider.javaClass.name == "dagger.internal.InstanceFactory")
-        return requireNotNull(provider.javaClass.getMethod("get").invoke(provider))
+        error("Missing no-argument constructor for $type")
     }
 
     internal fun shareableProvider(name: String): Boolean = name.endsWith("Provider") &&

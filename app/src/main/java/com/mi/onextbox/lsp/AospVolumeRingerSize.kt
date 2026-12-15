@@ -38,6 +38,10 @@ internal class AospVolumeRingerSize {
         anchor(view)
     }
 
+    fun restore() {
+        originals.keys.toList().forEach { apply(it, 100) }
+    }
+
     private fun anchor(view: View) {
         view.pivotX = view.width.toFloat()
         view.pivotY = view.height.toFloat()

@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
+import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import io.github.libxposed.api.XposedInterface
@@ -14,25 +15,28 @@ import java.util.WeakHashMap
 internal object AospVolumeOptionsHooker {
     private const val TAG = "ONextBox-AospVolume"
     private const val PRODUCER = "com.android.systemui.volume.dialog.domain.interactor.VolumeDialogCallbacksInteractor\$VolumeDialogEventModelProducer"
-    private val subscribers = WeakHashMap<Any, Boolean>()
-    private var shadeState = WeakReference<Any>(null)
 
     fun hook(loader: ClassLoader) {
-        install("size") { hookSize(loader) }
-        install("control-center visibility") { hookQsVisibility(loader) }
-    }
-
-    private fun install(name: String, action: () -> Unit) {
-        runCatching(action).onFailure { HookLog.i(TAG, "Native volume $name adapter unavailable: $it") }
+        SystemUiHookActivation.installReversible(
+            "aosp-volume:size", setOf(AospVolumeSettings.KEY, AospVolumeSettings.SCALE),
+            { AospVolumeSettings.scaleXposed() != 100 },
+        ) { hookSize(loader) }
+        SystemUiHookActivation.installReversible(
+            "aosp-volume:qs-state", setOf(AospVolumeSettings.KEY, AospVolumeSettings.HIDE_IN_QS),
+            AospVolumeSettings::hideInQsXposed,
+            legacyTarget = { it.declaringClass.name == "com.android.systemui.shade.NotificationShadeWindowControllerImpl" &&
+                it.name == "apply" && it.parameterTypes.singleOrNull()?.simpleName == "NotificationShadeWindowState" },
+        ) { hookQsVisibility(loader) }
     }
 
     private fun hookSize(loader: ClassLoader) {
         val sizer = AospVolumeViewSize()
-        HotReloadLifecycle.register("aosp-volume:size", detach = sizer::restore, restore = { sizer.reapply() },
+        HotReloadLifecycle.register("aosp-volume:size", capture = sizer::capture, detach = sizer::restore,
+            restore = { sizer.reapply(it, AospVolumeSettings.scaleXposed()) },
             canPrepare = { !sizer.isShowing() }, canReload = { !sizer.isShowing() })
         val binder = HostClassLookup.load("com.android.systemui.volume.dialog.ui.binder.VolumeDialogViewBinder", false, loader)
         val bind = binder.declaredMethods.single { it.name == "bind" && Dialog::class.java in it.parameterTypes }
-        ModernHookRegistry.installFast("aosp-volume:size:dialog", bind, XposedInterface.Hooker { chain ->
+        ModernHookRegistry.installFastMigrating("aosp-volume:size:dialog", bind, 0, XposedInterface.Hooker { chain ->
             val result = chain.proceed()
             runCatching {
                 val dialog = chain.args.filterIsInstance<Dialog>().single()
@@ -43,7 +47,7 @@ internal object AospVolumeOptionsHooker {
         })
         // Floating stream sliders are inflated after the main dialog is bound.
         val slider = HostClassLookup.load("com.android.systemui.volume.dialog.sliders.ui.VolumeDialogSliderViewBinder", false, loader)
-        ModernHookRegistry.installFast("aosp-volume:size:slider", slider.getDeclaredMethod("bind", View::class.java),
+        ModernHookRegistry.installFastMigrating("aosp-volume:size:slider", slider.getDeclaredMethod("bind", View::class.java), 0,
             XposedInterface.Hooker { chain ->
                 val result = chain.proceed()
                 runCatching { sizer.apply(chain.getArg(0) as View, AospVolumeSettings.scaleXposed()) }
@@ -54,7 +58,7 @@ internal object AospVolumeOptionsHooker {
         val fields = listOf("iconSize", "thumbHeight", "thumbWidth", "trackSize").map { dimensions.getDeclaredField(it).apply { isAccessible = true } }
         val companion = HostClassLookup.load("${dimensions.name}\$Companion", false, loader)
         listOf("getVertical", "getHorizontal").forEach { name ->
-            ModernHookRegistry.installFast("aosp-volume:size:$name", companion.getDeclaredMethod(name), XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("aosp-volume:size:$name", companion.getDeclaredMethod(name), 0, XposedInterface.Hooker { chain ->
                 val original = chain.proceed() ?: return@Hooker null
                 val percent = AospVolumeSettings.scaleXposed()
                 if (percent == 100) original else runCatching {
@@ -70,12 +74,16 @@ internal object AospVolumeOptionsHooker {
     }
 
     private fun hookQsVisibility(loader: ClassLoader) {
+        val owner = checkNotNull(HookActivationScope.current)
+        val subscribers = WeakHashMap<Any, Boolean>()
+        var shadeState = WeakReference<Any>(null)
+        fun qsVisible() = AospVolumeQsState.visible(shadeState.get())
         val producer = HostClassLookup.load(PRODUCER, false, loader)
         val dismiss = producer.getMethod("onDismissRequested", Int::class.javaPrimitiveType)
         val main = Handler(Looper.getMainLooper())
         var wasQsVisible = false
         fun dismissIfNeeded() {
-            if (!AospVolumeSettings.hideInQsXposed() || !qsVisible()) return
+            if (!owner.active || !AospVolumeSettings.hideInQsXposed() || !qsVisible()) return
             val targets = synchronized(subscribers) { subscribers.keys.toList() }
             targets.forEach { runCatching { dismiss.invoke(it, 2) } }
         }
@@ -88,14 +96,16 @@ internal object AospVolumeOptionsHooker {
             (values?.getOrNull(1) as? Array<*>)?.filterNotNull()?.forEach { synchronized(subscribers) { subscribers[it] = true } }
         })
         producer.declaredConstructors.forEachIndexed { index, ctor ->
-            ModernHookRegistry.installFast("aosp-volume:subscriber:$index", ctor, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("aosp-volume:subscriber:$index", ctor, 0, XposedInterface.Hooker { chain ->
                 val result = chain.proceed()
                 chain.thisObject?.let { synchronized(subscribers) { subscribers[it] = true } }
                 result
             })
         }
         val show = producer.getMethod("onShowRequested", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-        ModernHookRegistry.installFast("aosp-volume:qs:show", show, XposedInterface.Hooker { chain ->
+        ModernHookRegistry.installFastMigrating("aosp-volume:qs:show", show, 0, XposedInterface.Hooker { chain ->
+            // On live enable this producer was constructed before the constructor hook.
+            chain.thisObject?.let { synchronized(subscribers) { subscribers[it] = true } }
             if (AospVolumeSettings.hideInQsXposed() && qsVisible()) {
                 chain.thisObject?.let { runCatching { dismiss.invoke(it, 2) } }
                 null
@@ -103,7 +113,7 @@ internal object AospVolumeOptionsHooker {
         })
         val controller = HostClassLookup.load("com.android.systemui.shade.NotificationShadeWindowControllerImpl", false, loader)
         val apply = controller.declaredMethods.single { it.name == "apply" && it.parameterTypes.singleOrNull()?.simpleName == "NotificationShadeWindowState" }
-        ModernHookRegistry.installFast("aosp-volume:qs:state", apply, XposedInterface.Hooker { chain ->
+        ModernHookRegistry.installFastMigrating("aosp-volume:qs:state", apply, 0, XposedInterface.Hooker { chain ->
             shadeState = WeakReference(chain.getArg(0))
             val result = chain.proceed()
             val visible = qsVisible()
@@ -116,8 +126,6 @@ internal object AospVolumeOptionsHooker {
             result
         })
     }
-
-    private fun qsVisible() = AospVolumeQsState.visible(shadeState.get())
 }
 
 internal object AospVolumeQsState {

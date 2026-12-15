@@ -14,15 +14,26 @@ internal class AospVolumeViewSize {
         val padding: IntArray, val margins: IntArray?, val constraints: Map<String, Int>, val textSize: Float?,
     )
     private val originals = WeakHashMap<View, Original>()
-    private val lastPercents = WeakHashMap<View, Int>()
+    private val roots = WeakHashMap<View, Boolean>()
     private val ringer = AospVolumeRingerSize()
 
     fun apply(view: View, percent: Int) {
-        lastPercents[view] = percent
+        roots[view] = true
+        applyTree(view, percent)
+    }
+
+    private fun applyTree(view: View, percent: Int) {
         if (ringer.accepts(view)) {
             ringer.apply(view, percent)
             return
         }
+        applySingle(view, percent)
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) applyTree(view.getChildAt(i), percent)
+        }
+    }
+
+    private fun applySingle(view: View, percent: Int) {
         val params = view.layoutParams
         val original = originals.getOrPut(view) {
             Original(params?.width ?: -2, params?.height ?: -2, view.minimumWidth, view.minimumHeight,
@@ -53,14 +64,22 @@ internal class AospVolumeViewSize {
         view.minimumHeight = size(original.minHeight)
         original.padding.let { p -> view.setPadding(size(p[0]), size(p[1]), size(p[2]), size(p[3])) }
         if (view is TextView && original.textSize != null) view.setTextSize(TypedValue.COMPLEX_UNIT_PX, original.textSize * scale)
-        if (view is ViewGroup) for (i in 0 until view.childCount) apply(view.getChildAt(i), percent)
     }
 
+    fun capture() = roots.keys.toTypedArray()
+
     fun restore() {
-        val saved = lastPercents.toMap()
-        lastPercents.keys.toList().forEach { apply(it, 100) }
-        lastPercents.putAll(saved)
+        // Only touch views we sized. Children can move between bind and detach.
+        originals.keys.toList().forEach { applySingle(it, 100) }
+        ringer.restore()
+        originals.clear()
+        roots.clear()
     }
-    fun reapply() { lastPercents.toMap().forEach { (view, percent) -> apply(view, percent) } }
-    fun isShowing() = originals.keys.any { it.isAttachedToWindow && it.isShown }
+
+    fun reapply(saved: Any?, percent: Int) {
+        if (percent == 100) return
+        (saved as? Array<*>)?.filterIsInstance<View>()?.forEach { apply(it, percent) }
+    }
+
+    fun isShowing() = roots.keys.any { it.isAttachedToWindow && it.isShown }
 }
