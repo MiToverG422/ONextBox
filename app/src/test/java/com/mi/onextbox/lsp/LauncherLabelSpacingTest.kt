@@ -5,6 +5,13 @@ import org.junit.Test
 import java.io.File
 
 class LauncherLabelSpacingTest {
+    @Test fun repeatedMeasuresDoNotStackOffsetOrLoseAnUpdatedSystemBase() {
+        val previous = LauncherLabelSpacingRules.Padding(base = 8, applied = 13)
+        org.junit.Assert.assertEquals(8, LauncherLabelSpacingRules.nativeTop(13, previous))
+        org.junit.Assert.assertEquals(11, LauncherLabelSpacingRules.nativeTop(11, previous))
+        org.junit.Assert.assertEquals(13, LauncherLabelSpacingRules.nativeTop(13, null))
+    }
+
     @Test fun settingClampsUntrustedOffsets() {
         assertEquals(0, LauncherGestureRules.iconLabelSpacing(-1))
         assertEquals(20, LauncherGestureRules.iconLabelSpacing(Int.MAX_VALUE))

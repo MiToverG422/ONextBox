@@ -1,10 +1,12 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.view.View
 import android.widget.TextView
+import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import io.github.libxposed.api.XposedInterface
 
@@ -19,23 +21,53 @@ internal object LauncherIconLabelSpacingHooker {
     private val targetDisplays = setOf(0, 1, 2, 11)
 
     fun hook(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible(
+            "$TAG:spacing", setOf(LauncherGestureSettings.SPACING_ENABLED, LauncherGestureSettings.SPACING_OFFSET),
+            enabled = { LauncherGestureSettings.iconLabelSpacingEnabledXposed() &&
+                LauncherGestureSettings.iconLabelSpacingOffsetXposed() != 0 },
+            legacyTarget = { it.declaringClass.name == BUBBLE_TEXT_VIEW && it.name == "getRegularCompoundDrawablePadding" ||
+                it.declaringClass.name == MULTIPLE_SIZE_GROUP_VIEW && it.name == "placeGroupName" ||
+                it.declaringClass.name == CARD_NAME_HELPER && it.name in setOf("measureCardName", "measureGroupCardName") },
+        ) { late -> installSpacing(loader, late) }
+    }
+
+    private fun installSpacing(loader: ClassLoader, late: Boolean) {
+        val originals = java.util.WeakHashMap<View, LauncherLabelSpacingRules.Padding>()
+        val bubble = ModernReflect.findClassIfExists(BUBBLE_TEXT_VIEW, loader)
+        fun refresh() {
+            if (bubble == null) return
+            SystemUiWindowViews.find(loader, bubble::isInstance).forEach { it.requestLayout() }
+        }
+        HotReloadLifecycle.register("$TAG:spacing",
+            detach = {
+                originals.forEach { (label, padding) ->
+                    if (label.paddingTop == padding.applied) {
+                        label.setPadding(label.paddingLeft, padding.base, label.paddingRight, label.paddingBottom)
+                    }
+                }
+                originals.clear()
+                if (!HotReloadLifecycle.isRetiring) refresh()
+            },
+            restore = { refresh() },
+        )
         runCatching { installIcons(loader) }.onSuccess {
             HookLog.i(TAG, "Icon spacing gate installed")
         }.onFailure {
             HookLog.w(TAG, "Icon spacing unavailable, stock spacing retained", it)
         }
 
-        runCatching { installFolderName(loader) }.onSuccess {
+        runCatching { installFolderName(loader, originals) }.onSuccess {
             HookLog.i(TAG, "Folder label spacing gate installed")
         }.onFailure {
             HookLog.w(TAG, "Folder label spacing unavailable, stock spacing retained", it)
         }
 
-        runCatching { installCardName(loader) }.onSuccess {
+        runCatching { installCardName(loader, originals) }.onSuccess {
             HookLog.i(TAG, "Card label spacing gate installed")
         }.onFailure {
             HookLog.w(TAG, "Card label spacing unavailable, stock spacing retained", it)
         }
+        if (late) HotReloadLifecycle.afterCommit(::refresh)
     }
 
     // Normal and large app icons are BubbleTextViews whose icon/label gap is the compound drawable
@@ -78,7 +110,7 @@ internal object LauncherIconLabelSpacingHooker {
     // hard-coded to 0; its icon/label gap is the label's top padding (folder_icon_title_padding_top).
     // The real layout lives in IMultipleSizeGroupView.placeGroupName(Launcher, DeviceProfile, String);
     // FlexibleFolderIcon only forwards to it, so hook the interface default method directly.
-    private fun installFolderName(loader: ClassLoader) {
+    private fun installFolderName(loader: ClassLoader, originals: MutableMap<View, LauncherLabelSpacingRules.Padding>) {
         val groupView = ModernReflect.findClass(MULTIPLE_SIZE_GROUP_VIEW, loader)
         val placeGroupName = groupView.declaredMethods.single {
             it.name == "placeGroupName"
@@ -86,9 +118,9 @@ internal object LauncherIconLabelSpacingHooker {
                     && it.returnType == Boolean::class.javaPrimitiveType
         }
         runCatching { ModernHookRuntime.requireModule().deoptimize(placeGroupName) }
-        ModernHookRegistry.installCompat(
-            "$TAG:folder-name", placeGroupName, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+        ModernHookRegistry.installFast(
+            "$TAG:folder-name", placeGroupName, HookInterceptor(
+                after = fun(param: HookCall) {
                     // Landscape and unsupported layouts may return without resetting padding.
                     if (param.throwable != null || param.result != true) return
                     val offset = LauncherGestureSettings.iconLabelSpacingOffsetXposed()
@@ -96,14 +128,14 @@ internal object LauncherIconLabelSpacingHooker {
                     val host = param.thisObject as? View ?: return
                     val label = runCatching { ModernReflect.callMethod(host, "getTitle") as? View }
                         .getOrNull() ?: return
-                    shiftLabelDown(label, offset)
-                }
-            })
+                    shiftLabelDown(label, offset, originals)
+                },
+            ))
     }
 
     // A service card's name label uses the same top-padding-based gap, set in CardNameHelper's
     // measureCardName()/measureGroupCardName(). Shift it identically.
-    private fun installCardName(loader: ClassLoader) {
+    private fun installCardName(loader: ClassLoader, originals: MutableMap<View, LauncherLabelSpacingRules.Padding>) {
         val helper = ModernReflect.findClass(CARD_NAME_HELPER, loader)
         listOf("measureCardName", "measureGroupCardName").forEach { name ->
             val measure =
@@ -111,9 +143,9 @@ internal object LauncherIconLabelSpacingHooker {
             check(ModernHookRuntime.requireModule().deoptimize(measure)) {
                 "Unable to deoptimize card name measurement"
             }
-            ModernHookRegistry.installCompat(
-                "$TAG:card-name:$name", measure, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast(
+                "$TAG:card-name:$name", measure, HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable != null) return
                         val offset = LauncherGestureSettings.iconLabelSpacingOffsetXposed()
                         if (offset == 0 || !LauncherGestureSettings.iconLabelSpacingEnabledXposed()) return
@@ -123,13 +155,13 @@ internal object LauncherIconLabelSpacingHooker {
                         }.getOrNull() ?: return
                         // Group-card measurement does nothing without layout parameters.
                         if (label.layoutParams == null) return
-                        shiftLabelDown(label, offset)
-                    }
-                })
+                        shiftLabelDown(label, offset, originals)
+                    },
+                ))
         }
     }
 
-    private fun shiftLabelDown(label: View, offset: Int) {
+    private fun shiftLabelDown(label: View, offset: Int, originals: MutableMap<View, LauncherLabelSpacingRules.Padding>) {
         val delta = (offset * label.resources.displayMetrics.density + 0.5f).toInt()
         if (delta == 0) return
         // The label is bottom-aligned with a fixed height, so its text top is
@@ -139,8 +171,10 @@ internal object LauncherIconLabelSpacingHooker {
         val height = label.layoutParams?.height ?: return
         val metrics = text.paint.fontMetricsInt
         val textHeight = if (text.includeFontPadding) metrics.bottom - metrics.top else metrics.descent - metrics.ascent
-        val top = LauncherLabelSpacingRules.labelTop(label.paddingTop, delta, height, label.paddingBottom, textHeight)
+        val base = LauncherLabelSpacingRules.nativeTop(label.paddingTop, originals[label])
+        val top = LauncherLabelSpacingRules.labelTop(base, delta, height, label.paddingBottom, textHeight)
         if (top == label.paddingTop) return
+        originals[label] = LauncherLabelSpacingRules.Padding(base, top)
         label.setPadding(
             label.paddingLeft,
             top,
@@ -152,6 +186,11 @@ internal object LauncherIconLabelSpacingHooker {
 }
 
 internal object LauncherLabelSpacingRules {
+    data class Padding(val base: Int, val applied: Int)
+    // Repeated measurements may run without the host reinstalling its native padding.
+    fun nativeTop(current: Int, previous: Padding?) =
+        if (previous != null && current == previous.applied) previous.base else current
+
     // Native folder/card labels have a fixed height. Do not move their only line out of bounds.
     fun labelTop(base: Int, delta: Int, height: Int, bottom: Int, textHeight: Int): Int {
         if (height <= 0 || delta <= 0) return base
