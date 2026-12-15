@@ -398,7 +398,7 @@ internal class OosLspModuleEntry(private val module: XposedModule) : XposedModul
             }
             SecurePaySettings.PACKAGE_NAME -> com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("SecurePayHooker.hook") { SecurePayHooker.hook(classLoader, target.sourceDir) }
             SystemCustomizationSettings.MULTI_APP ->
-                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("MultiAppRestrictionHooker.app") { MultiAppRestrictionHooker.hookApp(classLoader) }
+                com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("MultiAppRestrictionHooker.app") { MultiAppRestrictionHooker.hookApp(classLoader, target.sourceDir) }
             GameAssistantSettings.PACKAGE_NAME -> com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("GameAssistantHooker.hook") { GameAssistantHooker.hook(classLoader, target.sourceDir) }
 
             SoftwareUpdateSettings.PACKAGE_NAME ->

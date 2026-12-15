@@ -151,10 +151,42 @@ internal object MultiAppRestrictionHooker {
             .forEach { ModernHookRuntime.requireModule().deoptimize(it) }
     }
 
-    fun hookApp(loader: ClassLoader) {
+    fun hookApp(loader: ClassLoader, apkPath: String) {
+        SystemUiHookActivation.installReversible(
+            "$TAG:app", setOf(SystemCustomizationSettings.Feature.MultiAppRestrictions.key), ::active,
+            legacyTarget = { it.declaringClass.name.startsWith("com.oplus.multiapp.") &&
+                it.name in setOf("getAllowedMultiApp", "getAllowedAppList", "getBlackApps", "isAppLimited", "getMaxCreateNum") },
+        ) { installApp(loader, apkPath) }
+    }
+
+    private fun installApp(loader: ClassLoader, apkPath: String) {
         val key = "$TAG:app"
         runCatching {
-            val platform = HostClassLookup.load("com.oplus.multiapp.platform.MultiAppAPI", false, loader)
+            val platform = com.mi.onextbox.lsp.compat.ModernReflect.findClassIfExists(
+                "com.oplus.multiapp.platform.MultiAppAPI", loader,
+            )
+            if (platform == null) {
+                // 17.00.009 reads a List via the API facade and copies it into the view model.
+                // The settings provider has a separate ArrayList query; leave it untouched.
+                val targets = HostDexMetadata.methods(loader, apkPath, "multiapp", "app-list-v1") { dex ->
+                    val reader = dex.findMethod {
+                        matcher {
+                            usingStrings("getAllowedMultiApp=", "API")
+                            paramCount = 0
+                            returnType = "java.util.List"
+                            addInvoke {
+                                declaredClass = "com.oplus.multiapp.OplusMultiAppManager"
+                                name = "getMultiAppList"
+                            }
+                        }
+                    }.single().getMethodInstance(loader)
+                    mapOf("allowed" to arrayOf(reader))
+                }
+                val reader = requireNotNull(targets["allowed"]?.singleOrNull())
+                require(reader.returnType == List::class.java && reader.parameterCount == 0)
+                installList("$key:list", reader, loader, false)
+                return
+            }
             installList("$key:list", platform.getDeclaredMethod("getAllowedMultiApp"), loader, false)
             val data = HostClassLookup.load("com.oplus.multiapp.data.MultiAppDataManager", false, loader)
             installList("$key:cached-list", data.getDeclaredMethod("getAllowedAppList"), loader, false)
