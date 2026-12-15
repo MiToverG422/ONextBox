@@ -20,6 +20,8 @@ internal class NetworkSpeedAppearance(
     private val numberText = number.text.toString()
     private val unitText = unit.text.toString()
     private var typography: NetworkSpeedTypography? = null
+    private var compact = false
+    private var changedUnit = false
 
     fun apply(hidePerSecond: Boolean, hideUnits: Boolean, singleLine: Boolean,
               followFontWeight: Boolean = false, fontSizeDp: Int? = null) {
@@ -27,9 +29,11 @@ internal class NetworkSpeedAppearance(
         val number = numberRef.get() ?: return
         val unit = unitRef.get() ?: return
         val text = NetworkSpeedRules.text(numberText, unitText, hidePerSecond, hideUnits, singleLine)
-        number.text = text.number
-        unit.text = text.unit
-        if (text.singleLine) {
+        compact = text.singleLine
+        changedUnit = unitText != text.unit
+        if (changedUnit) unit.text = text.unit
+        if (compact) {
+            number.text = text.number
             root.layoutParams = root.layoutParams.apply { width = ViewGroup.LayoutParams.WRAP_CONTENT }
             number.layoutParams = FrameLayout.LayoutParams(numberParams).apply {
                 width = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -40,8 +44,10 @@ internal class NetworkSpeedAppearance(
             }
             number.gravity = Gravity.CENTER
         }
-        if (followFontWeight || fontSizeDp != null) {
-            typography = NetworkSpeedTypography(root, number, unit, text.singleLine, followFontWeight, fontSizeDp).also { it.start() }
+        if (!compact || followFontWeight || fontSizeDp != null) {
+            val style = NetworkSpeedTypography(root, number, unit, compact, followFontWeight, fontSizeDp)
+            typography = style
+            style.start()
         }
     }
 
@@ -51,10 +57,12 @@ internal class NetworkSpeedAppearance(
         val root = rootRef.get() ?: return
         val number = numberRef.get() ?: return
         val unit = unitRef.get() ?: return
-        root.layoutParams = root.layoutParams.apply { width = this@NetworkSpeedAppearance.width }
-        number.layoutParams = FrameLayout.LayoutParams(numberParams)
-        number.gravity = gravity
-        number.text = numberText
-        unit.text = unitText
+        if (compact) {
+            root.layoutParams = root.layoutParams.apply { width = this@NetworkSpeedAppearance.width }
+            number.layoutParams = FrameLayout.LayoutParams(numberParams)
+            number.gravity = gravity
+            number.text = numberText
+        }
+        if (changedUnit) unit.text = unitText
     }
 }

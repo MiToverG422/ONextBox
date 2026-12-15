@@ -29,6 +29,30 @@ class NetworkSpeedRulesTest {
         assertEquals(25f, NetworkSpeedRules.fittedGlyphSize(25f, 75, 100f, 0f), 0.001f)
     }
 
+    @Test fun lowSpeedHidesOnlySamplesBelowTheConfiguredThreshold() {
+        assertFalse(NetworkSpeedRules.hideLowSpeed(-1, true, 100))
+        assertFalse(NetworkSpeedRules.hideLowSpeed(42, false, 100))
+        assertTrue(NetworkSpeedRules.hideLowSpeed(0, true, 100))
+        assertTrue(NetworkSpeedRules.hideLowSpeed(102399, true, 100))
+        assertFalse(NetworkSpeedRules.hideLowSpeed(102400, true, 100))
+        assertFalse(NetworkSpeedRules.hideLowSpeed(2000000, true, 100))
+    }
+
+    @Test fun stackedRowsShareTheAvailableHeightAndKeepTheNativeSizeRatio() {
+        // 44px and 38px native slots overlap on a 60px status bar.
+        assertEquals(1f, NetworkSpeedRules.stackedScale(20f, 15f, 44f, 38f, 60f), 0f)
+        val scale = NetworkSpeedRules.stackedScale(42f, 28f, 44f, 38f, 60f)
+        assertEquals(59f, (42f + 28f) * scale, .001f)
+        assertEquals(0.5f, NetworkSpeedRules.stackedScale(30f, 18f, 15f, 30f, 60f), .001f)
+    }
+
+    @Test fun stackedBaselinesAreAdjustedOnlyWhenTheirInkWouldOverlap() {
+        assertEquals(0f to 0f, NetworkSpeedRules.stackedOffsets(7f, 28f, 30f, 50f, 60f))
+        assertEquals(-4f to 4f, NetworkSpeedRules.stackedOffsets(7f, 34f, 27f, 50f, 60f))
+        assertEquals(-1f to 7f, NetworkSpeedRules.stackedOffsets(1f, 34f, 27f, 50f, 60f))
+        assertEquals(-7f to 1f, NetworkSpeedRules.stackedOffsets(7f, 34f, 27f, 59f, 60f))
+    }
+
     @Test fun singleLineFitsTheRemainingIconSpaceWithoutGrowingPastIt() {
         val normal = NetworkSpeedRules.fitSingleLine(48f, 1f, 219f, 191f)
         assertEquals(1f, normal.second, 0.001f)

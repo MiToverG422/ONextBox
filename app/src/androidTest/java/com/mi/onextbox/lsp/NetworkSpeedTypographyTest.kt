@@ -1,5 +1,6 @@
 package com.mi.onextbox.lsp
 
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
@@ -16,6 +17,54 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NetworkSpeedTypographyTest {
+    @Test fun hiddenAndRestoredTwoLineViewsKeepDistinctBaselinesAndReleaseOffsets() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val root = FrameLayout(context).apply { layoutParams = LinearLayout.LayoutParams(180, 60) }
+            fun label(content: String, px: Float) = TextView(context).apply {
+                text = content
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                maxLines = 1
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, px)
+            }
+            val number = label("999", 36f)
+            val unit = label("MB/S", 24f)
+            root.addView(number, FrameLayout.LayoutParams(-1, -1).apply { bottomMargin = 16 })
+            root.addView(unit, FrameLayout.LayoutParams(-1, -1).apply { topMargin = 22 })
+            fun layout() {
+                root.measure(View.MeasureSpec.makeMeasureSpec(180, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(60, View.MeasureSpec.EXACTLY))
+                root.layout(0, 0, 180, 60)
+                root.viewTreeObserver.dispatchOnPreDraw()
+            }
+            fun edge(view: TextView, bottom: Boolean): Float {
+                val ink = Rect()
+                view.paint.getTextBounds(view.text.toString(), 0, view.length(), ink)
+                return view.y + view.baseline + (if (bottom) ink.bottom else ink.top)
+            }
+            for (font in listOf(null, 14, 9, 14)) {
+                root.visibility = View.GONE
+                root.visibility = View.VISIBLE
+                root.remeasureSpeedLabels()
+                assertTrue(root.isLayoutRequested)
+                val appearance = NetworkSpeedAppearance(root, number, unit)
+                appearance.apply(false, false, false, fontSizeDp = font)
+                repeat(3) { layout() }
+                assertTrue(edge(number, true) < edge(unit, false))
+                assertTrue(edge(number, false) >= 0)
+                assertTrue(edge(unit, true) <= 60)
+                appearance.restore()
+                assertEquals(0f, number.translationY, 0f)
+                assertEquals(0f, unit.translationY, 0f)
+                assertEquals(36f, number.textSize, .1f)
+                assertEquals(24f, unit.textSize, .1f)
+                assertEquals(16, (number.layoutParams as FrameLayout.LayoutParams).bottomMargin)
+                assertEquals(22, (unit.layoutParams as FrameLayout.LayoutParams).topMargin)
+            }
+        }
+    }
+
     @Test fun longSingleLineTextFitsBesideOtherStatusIcons() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             val context = InstrumentationRegistry.getInstrumentation().targetContext

@@ -1,9 +1,18 @@
 package com.mi.onextbox.lsp
 
+import android.view.View
 import android.widget.FrameLayout
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import io.github.libxposed.api.XposedInterface
 import java.util.WeakHashMap
+
+// GONE views skip measurement. A threshold crossing, preference change or
+// hot-unload must not reuse the last visible sample's text layouts.
+internal fun FrameLayout.remeasureSpeedLabels() {
+    if (visibility != View.VISIBLE) return
+    for (i in 0 until childCount) getChildAt(i).forceLayout()
+    requestLayout()
+}
 
 internal class NetworkSpeedVisibility(viewClass: Class<*>, stateClass: Class<*>) {
     private val copy = stateClass.getDeclaredMethod("copy")
@@ -20,6 +29,8 @@ internal class NetworkSpeedVisibility(viewClass: Class<*>, stateClass: Class<*>)
         require(copy.returnType == stateClass && currentState.type == stateClass)
         require(speed.returnType == Long::class.javaPrimitiveType && visible.returnType == Boolean::class.javaPrimitiveType)
     }
+
+    fun hidden(view: FrameLayout) = hiddenStates.containsKey(view)
 
     fun filter(view: FrameLayout, state: Any?, settings: NetworkSpeedSettings.State): Any? {
         if (state == null || !settings.hideLowSpeed) {
@@ -49,6 +60,7 @@ internal class NetworkSpeedVisibility(viewClass: Class<*>, stateClass: Class<*>)
         val original = hiddenStates[view] ?: return
         nativeApply.invokeSpecial(view, original)
         hiddenStates.remove(view)
+        view.remeasureSpeedLabels()
     }
 
     fun restoreAll() = hiddenStates.keys.toList().forEach(::restore)

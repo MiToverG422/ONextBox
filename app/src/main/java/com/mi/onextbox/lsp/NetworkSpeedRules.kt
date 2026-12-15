@@ -16,6 +16,26 @@ internal object NetworkSpeedRules {
         return requested.coerceAtMost(available * referenceSize / measuredAtReferenceSize)
     }
 
+    // The native views both fill the parent, with opposite margins. Their heights
+    // overlap, so the two actual glyph runs must also fit a shared height budget.
+    fun stackedScale(
+        numberHeight: Float, unitHeight: Float, numberSlot: Float, unitSlot: Float, available: Float,
+    ): Float {
+        if (numberHeight <= 0f || unitHeight <= 0f || numberSlot <= 0f || unitSlot <= 0f || available <= 1f) return 1f
+        return minOf(1f, numberSlot / numberHeight, unitSlot / unitHeight, (available - 1f) / (numberHeight + unitHeight))
+    }
+
+    fun stackedOffsets(
+        numberTop: Float, numberBottom: Float, unitTop: Float, unitBottom: Float, height: Float,
+    ): Pair<Float, Float> {
+        val overlap = numberBottom + 1f - unitTop
+        if (height <= 0f || overlap <= 0f || numberTop >= numberBottom || unitTop >= unitBottom) return 0f to 0f
+        val above = numberTop.coerceAtLeast(0f)
+        val below = (height - unitBottom).coerceAtLeast(0f)
+        val up = maxOf(overlap / 2f, overlap - below).coerceAtMost(above)
+        return -up to (overlap - up).coerceAtMost(below)
+    }
+
     fun fitSingleLine(size: Float, scaleX: Float, textWidth: Float, available: Float): Pair<Float, Float> {
         if (textWidth <= 0f || available <= 0f || !textWidth.isFinite() || !available.isFinite()) return size to scaleX
         val ratio = (available / textWidth).coerceAtMost(1f)

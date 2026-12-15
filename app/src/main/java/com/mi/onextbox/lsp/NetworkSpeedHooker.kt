@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.os.Handler
@@ -12,7 +14,6 @@ import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_REVISION_KEY
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -28,36 +29,17 @@ internal object NetworkSpeedHooker {
     private val main = Handler(Looper.getMainLooper())
     private val appearanceKeys = Feature.entries.filter { it != Feature.CustomRefreshInterval }.mapTo(hashSetOf()) { it.key }
 
-    fun hook(loader: ClassLoader, oxygen15: Boolean = false) {
+    fun hook(loader: ClassLoader) {
         SystemUiHookActivation.installReversible(
             "network-speed:refresh-interval", setOf(Feature.CustomRefreshInterval.key),
             { LspConfig.isNetworkSpeedFeatureEnabledXposed(Feature.CustomRefreshInterval) },
             legacyTarget = { it.declaringClass.name == CONTROLLER && it.name == "postUpdateNetworkSpeedDelay" &&
                 it.parameterTypes.contentEquals(arrayOf(java.lang.Long.TYPE)) },
-        ) { if (oxygen15) installOxygen15RefreshInterval(loader) else installRefreshInterval(loader) }
+        ) { installRefreshInterval(loader) }
         SystemUiHookActivation.installReversible(APPEARANCE, appearanceKeys, {
             val settings = NetworkSpeedSettings.snapshot()
             settings.customAppearance || settings.hideLowSpeed
         }) { installAppearance(loader) }
-    }
-
-    private fun installOxygen15RefreshInterval(loader: ClassLoader) {
-        val type = Reflect.findClass(CONTROLLER, loader)
-        val update = type.getDeclaredMethod("access\$updateNetworkSpeed", type)
-        val handlerField = type.getDeclaredField("bgHandler").apply { isAccessible = true }
-        require(Handler::class.java.isAssignableFrom(handlerField.type))
-        ModernHookRegistry.installFastMigrating("network-speed:refresh-o15", update, 0) { chain ->
-            val result = chain.proceed()
-            val handler = handlerField.get(chain.getArg(0)) as Handler
-            val settings = NetworkSpeedSettings.snapshot()
-            // This callback runs on bgHandler. Only replace the next periodic sample
-            // when the native sampler scheduled one (disconnected screens stay idle).
-            if (settings.customRefresh && handler.hasMessages(100001)) {
-                handler.removeMessages(100001)
-                handler.sendEmptyMessageDelayed(100001, settings.intervalMs.toLong())
-            }
-            result
-        }
     }
 
     private fun installRefreshInterval(loader: ClassLoader) {
@@ -81,16 +63,29 @@ internal object NetworkSpeedHooker {
             val stateType = Reflect.findClass(STATE, loader)
             val visibility = runCatching { NetworkSpeedVisibility(type, stateType) }
                 .onFailure { HookLog.w(TAG, "Low-speed visibility interface unavailable; native visibility retained", it) }.getOrNull()
+            // Config and font callbacks can call applyNetworkState on the same view.
+            // Only the outer call may capture or restore its native layout.
+            val updating = hashSetOf<FrameLayout>()
+            fun finish(host: FrameLayout, settings: NetworkSpeedSettings.State, wasHidden: Boolean) {
+                if (visibility?.hidden(host) == true || host.visibility != View.VISIBLE || host !in hosts) return
+                if (wasHidden) host.remeasureSpeedLabels()
+                if (settings.customAppearance || settings.hideLowSpeed) apply(host, settings)
+            }
             fun refresh(host: FrameLayout, settings: NetworkSpeedSettings.State) {
-                restore(host)
-                runCatching { visibility?.refresh(host, settings) }
-                    .onFailure { HookLog.w(TAG, "Network-speed visibility refresh failed", it) }
-                if (settings.customAppearance) apply(host, settings)
+                if (!updating.add(host)) return
+                try {
+                    val wasHidden = visibility?.hidden(host) == true
+                    restore(host)
+                    runCatching { visibility?.refresh(host, settings) }
+                        .onFailure { HookLog.w(TAG, "Network-speed visibility refresh failed", it) }
+                    finish(host, settings, wasHidden)
+                } finally {
+                    updating.remove(host)
+                }
             }
             val methods = mutableListOf(
                 Reflect.findDeclaredMethodExact(type, "applyNetworkState", stateType),
                 Reflect.findDeclaredMethodExact(type, "onFinishInflate"),
-
             )
             val detachMethod = type.declaredMethods.firstOrNull { it.name == "onDetachedFromWindow" && it.parameterCount == 0 }
             val attachListener = object : View.OnAttachStateChangeListener {
@@ -115,26 +110,34 @@ internal object NetworkSpeedHooker {
                 val networkUpdate = method.name == "applyNetworkState"
                 ModernHookRegistry.installFastMigrating("network-speed:${method.name}:${method.parameterCount}", method, 0) { chain ->
                     val host = chain.thisObject as? FrameLayout ?: return@installFastMigrating chain.proceed()
-                    track(host)
-                    restore(host)
-                    val settings = NetworkSpeedSettings.snapshot()
-                    val result = if (networkUpdate && visibility != null) {
-                        val incoming = chain.getArg(0)
-                        val filtered = visibility.filter(host, incoming, settings)
-                        if (filtered === incoming) chain.proceed() else chain.proceed(arrayOf(filtered))
-                    } else chain.proceed()
-                    if (settings.customAppearance) apply(host, settings)
-                    result
+                    val outer = updating.add(host)
+                    try {
+                        if (outer) {
+                            track(host)
+                            restore(host)
+                        }
+                        val wasHidden = visibility?.hidden(host) == true
+                        val settings = NetworkSpeedSettings.snapshot()
+                        val result = if (networkUpdate && visibility != null) {
+                            val incoming = chain.getArg(0)
+                            val filtered = visibility.filter(host, incoming, settings)
+                            if (filtered === incoming) chain.proceed() else chain.proceed(arrayOf(filtered))
+                        } else chain.proceed()
+                        if (outer) finish(host, settings, wasHidden)
+                        result
+                    } finally {
+                        if (outer) updating.remove(host)
+                    }
                 }
             }
-            if (detachMethod != null) ModernHookRegistry.installCompatMigrating("network-speed:detach",
-                detachMethod, 0, object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+            if (detachMethod != null) ModernHookRegistry.installFastMigrating("network-speed:detach",
+                detachMethod, 0, HookInterceptor(
+                    before = fun(param: HookCall) {
                         restore(param.thisObject)
                         visibility?.restore(param.thisObject as FrameLayout)
                         hosts.remove(param.thisObject)
-                    }
-                })
+                    },
+                ))
             var lastSettings: NetworkSpeedSettings.State? = null
             var discover = true
             var preferences: SharedPreferences? = null
@@ -203,6 +206,8 @@ internal object NetworkSpeedHooker {
             val number = Reflect.getObjectField(view, "mSpeedNumber") as? TextView ?: return@runCatching
             val unit = Reflect.getObjectField(view, "mSpeedUnit") as? TextView ?: return@runCatching
             if (view.layoutParams == null || number.layoutParams !is FrameLayout.LayoutParams) return@runCatching
+            // Inflation and hidden updates can leave both labels empty. That is not a single-line request.
+            if (number.text.isNullOrBlank() || unit.text.isNullOrBlank()) return@runCatching
             val style = NetworkSpeedAppearance(view, number, unit)
             appearances[view] = style
             style.apply(settings.hidePerSecond, settings.hideUnits, settings.singleLine, settings.followFontWeight,
