@@ -1,5 +1,8 @@
 package com.mi.onextbox.lsp
 
+import io.github.libxposed.api.XposedInterface
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Rect
@@ -13,7 +16,6 @@ import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_READY_KEY
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.lang.ref.WeakReference
 import java.lang.reflect.Executable
@@ -96,8 +98,8 @@ internal object NativeLiveUpdateHooker {
 
         private fun active() = ready && !retired && NativeLiveUpdateSettings.active()
         private fun schedule() { if (!retired) { main.removeCallbacks(refresh); main.post(refresh) } }
-        private fun install(key: String, target: Executable, callback: ModernMethodHook) {
-            ModernHookRegistry.installCompat(PREFIX + key, target, callback)
+        private fun install(key: String, target: Executable, callback: XposedInterface.Hooker) {
+            ModernHookRegistry.installFast(PREFIX + key, target, callback)
         }
 
         fun install() {
@@ -129,100 +131,100 @@ internal object NativeLiveUpdateHooker {
             // The OEM filter drops every bundle on fluid devices. Its downstream is the
             // native stateIn MutableStateFlow, whose emit is non-suspending setValue.
             // Leave the global feature flag and every other use of that flag untouched.
-            install("native-chip-emission", chipEmission, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            install("native-chip-emission", chipEmission, HookInterceptor(
+                before = fun(param: HookCall) {
                     val owner = param.thisObject ?: return
                     val sink = Reflect.getObjectField(owner, "\$this_unsafeFlow") ?: return
                     if (!stateFlowType.isInstance(sink)) return
-                    val bundle = param.args[0] ?: return
+                    val bundle = param[0] ?: return
                     val enabled = active()
                     chipRelay.accept(sink, bundle, enabled)
                     if (enabled) param.result = hostUnit
-                }
-            })
+                },
+            ))
 
             // C17's callback flows do not send an initial layout. Read the same native views
             // until their first callback arrives, instead of leaving the Compose chip at 0 dp.
-            for ((getter, field) in bounds) install("bounds-$field", getter, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            for ((getter, field) in bounds) install("bounds-$field", getter, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (!active() || param.throwable != null) return
                     val owner = param.thisObject ?: return
                     val view = Reflect.getObjectField(owner, field) as? View ?: return
                     if (!view.isAttachedToWindow || view.width <= 0 || view.height <= 0) return
                     val actual = viewBounds.invoke(null, view) as Rect
                     if (actual != param.result) param.result = actual
-                }
-            })
+                },
+            ))
 
-            install("cloud-filter", filter, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            install("cloud-filter", filter, HookInterceptor(
+                before = fun(param: HookCall) {
                     if (active()) param.result = NativeLiveUpdatePolicy.cloudFilter(true, 0)
-                }
-            })
+                },
+            ))
             for ((key, method) in listOf("pre-group" to live, "status-bar" to has, "heads-up" to hun)) {
-                install(key, method, object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                install(key, method, HookInterceptor(
+                    before = fun(param: HookCall) {
                         param.thisObject?.let { repository = WeakReference(it) }
                         if (active()) param.result = false
-                    }
-                })
+                    },
+                ))
             }
             repoType.declaredConstructors.forEachIndexed { index, constructor ->
-                install("repository-$index", constructor, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                install("repository-$index", constructor, HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable == null) param.thisObject?.let { repository = WeakReference(it); schedule() }
-                    }
-                })
+                    },
+                ))
             }
             controllerType.declaredConstructors.forEachIndexed { index, constructor ->
-                install("container-$index", constructor, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                install("container-$index", constructor, HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable == null) param.thisObject?.let { rememberController(it); schedule() }
-                    }
-                })
+                    },
+                ))
             }
             for (method in controllerType.declaredMethods.filter { it.name in setOf("onViewAttached", "onPluginAdded", "createCapsuleFakeContainer") }) {
-                install("container-${method.name}", method, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                install("container-${method.name}", method, HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable == null) param.thisObject?.let {
                             rememberController(it)
                             if (active()) { modeApplied = true; applyViews(true) }
                         }
-                    }
-                })
+                    },
+                ))
             }
-            install("visibility", adjustVisibility, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    val view = param.args[0] as? View ?: return
+            install("visibility", adjustVisibility, HookInterceptor(
+                before = fun(param: HookCall) {
+                    val view = param[0] as? View ?: return
                     if (!capsuleType.isInstance(view) && !views.containsKey(view)) return
-                    val original = Reflect.callMethod(param.args[1], "getVisibility") as Int
+                    val original = Reflect.callMethod(param[1], "getVisibility") as Int
                     if (!applyingViews) views[view] = original
-                    if (active()) param.args[1] = hidden
-                }
-            })
-            install("reserved-area", areas, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (active()) param.args[1] = java.util.Collections.emptyList<Any>()
-                }
-            })
-            install("hidden-icons", icons, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+                    if (active()) param[1] = hidden
+                },
+            ))
+            install("reserved-area", areas, HookInterceptor(
+                before = fun(param: HookCall) {
+                    if (active()) param[1] = java.util.Collections.emptyList<Any>()
+                },
+            ))
+            install("hidden-icons", icons, HookInterceptor(
+                before = fun(param: HookCall) {
                     val owner = param.thisObject ?: return
-                    val original = param.args[0] as? Bundle ?: return
+                    val original = param[0] as? Bundle ?: return
                     if (!replayingIcons) controllers[owner] = Bundle(original)
-                    if (active()) param.args[0] = Bundle(original).apply { putStringArrayList("hiddenIconList", arrayListOf()) }
-                }
-            })
-            install("fake-visibility", fake, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+                    if (active()) param[0] = Bundle(original).apply { putStringArrayList("hiddenIconList", arrayListOf()) }
+                },
+            ))
+            install("fake-visibility", fake, HookInterceptor(
+                before = fun(param: HookCall) {
                     val owner = param.thisObject ?: return
                     rememberController(owner)
                     (Reflect.getObjectField(owner, "capsuleFakeContainer") as? View)?.let {
-                        views[it] = if (param.args[0] == true) View.VISIBLE else View.INVISIBLE
+                        views[it] = if (param[0] == true) View.VISIBLE else View.INVISIBLE
                     }
-                    if (active()) param.args[0] = false
-                }
-            })
+                    if (active()) param[0] = false
+                },
+            ))
             val interactor = Reflect.findClass(BASE + "notification.livealert.data.interactor.OplusLiveAlertNotificationsInteractor", loader)
             val preGroup = Reflect.findClass(BASE + "notification.livealert.data.interactor.OplusLiveAlertNotificationsInteractor\$preGroupFilter\$1", loader)
             val callers = listOf(repoType, filtersType, interactor, preGroup, controllerType, binderType, boundsType, chipFilterType,

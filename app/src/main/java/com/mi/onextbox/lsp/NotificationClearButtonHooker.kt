@@ -1,10 +1,11 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.view.View
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.WeakHashMap
@@ -41,11 +42,11 @@ internal object NotificationClearButtonHooker {
                     .filter { it.name in setOf("setVisible", "updateVisibility", "onStateChanged", "bindViews", "onHeightUpdated") }
                     .mapIndexed { index, method -> "$hookKey:visible:$index" to method })
             for ((key, method) in callbacks) {
-                ModernHookRegistry.installCompatMigrating(key, method, 0, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFastMigrating(key, method, 0, HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable == null) param.thisObject?.let(native::refresh)
-                    }
-                })
+                    },
+                ))
             }
             HotReloadLifecycle.register(stateKey,
                 capture = { arrayOf(targets, native.snapshot()) },

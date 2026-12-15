@@ -1,8 +1,9 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.view.View
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.abs
@@ -33,16 +34,16 @@ internal class CustomNotificationCorners(val type: Class<*>) {
         val ext = type.classLoader!!.loadClass("com.oplus.systemui.statusbar.notification.row.NotificationBackgroundViewExtImp")
         val updateRadius = ext.getDeclaredMethod("updateRadius", Float::class.javaPrimitiveType, Float::class.javaPrimitiveType)
         for (method in listOf(setRadius, updateRadius)) {
-            ModernHookRegistry.installCompatMigrating("appearance:custom-material:${method.toGenericString()}", method, 0, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFastMigrating("appearance:custom-material:${method.toGenericString()}", method, 0, HookInterceptor(
+                before = fun(param: HookCall) {
                     val radius = materials[param.thisObject] ?: return
                     val view = radius.view.get() ?: return
                     if (!radius.resting || expanding.invoke(view) == true) return
                     for (i in 0..1) {
-                        if (abs((param.args[i] as Float) - radius.native) < .5f) param.args[i] = radius.selected
+                        if (abs((param[i] as Float) - radius.native) < .5f) param[i] = radius.selected
                     }
-                }
-            })
+                },
+            ))
         }
     }
 

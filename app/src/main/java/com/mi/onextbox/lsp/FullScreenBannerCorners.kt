@@ -1,11 +1,12 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.view.View
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
@@ -151,8 +152,8 @@ internal class FullScreenBannerCorners(val type: Class<*>) {
         val loader = type.classLoader
         val controller = Reflect.findClassIfExists("$pkg.FullScreenBannerAnimatorController", loader)
         controller?.declaredMethods?.filter { it.name == "createAnimatorState" && it.parameterCount == 0 && !it.isBridge }?.forEach { method ->
-            ModernHookRegistry.installCompatMigrating("appearance:fullscreen-banner-start:${method.toGenericString()}", method, 0, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFastMigrating("appearance:fullscreen-banner-start:${method.toGenericString()}", method, 0, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (banners.isEmpty() || param.throwable != null) return
                     val owner = param.thisObject ?: return
                     val output = param.result ?: return
@@ -161,13 +162,13 @@ internal class FullScreenBannerCorners(val type: Class<*>) {
                     val radius = banners[container]?.radius ?: return
                     Reflect.callMethod(output, "setTopCornerRadius", radius)
                     Reflect.callMethod(output, "setBottomCornerRadius", radius)
-                }
-            })
+                },
+            ))
         }
         val runnable = Reflect.findClassIfExists("${pkg.substringBeforeLast('.')}.FullScreenBannerHelper\$2", loader)
         runnable?.declaredMethods?.firstOrNull { it.name == "run" && it.parameterCount == 0 }?.let { method ->
-            ModernHookRegistry.installCompatMigrating("appearance:fullscreen-banner-background-start", method, 0, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFastMigrating("appearance:fullscreen-banner-background-start", method, 0, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (banners.isEmpty() || param.throwable != null) return
                     val task = param.thisObject ?: return
                     if (Reflect.getIntField(task, "\$r8\$classId") != 0) return
@@ -185,8 +186,8 @@ internal class FullScreenBannerCorners(val type: Class<*>) {
                     val saved = state.transitions.getOrPut(background) { SavedRadius(value) }
                     Reflect.callMethod(background, "setCornerRadius", saved.resolve(value, radius.coerceAtLeast(0.001f)))
                     background.invalidate()
-                }
-            })
+                },
+            ))
         }
     }
 }

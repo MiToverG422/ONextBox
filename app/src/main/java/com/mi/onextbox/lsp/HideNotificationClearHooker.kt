@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.Context
 import android.view.View
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
@@ -8,7 +10,6 @@ import com.mi.onextbox.lsp.compat.HookConfigSnapshot
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernHotReloadSession
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
@@ -58,21 +59,21 @@ internal object HideNotificationClearHooker {
             val oldSizingOnly = !HotReloadLifecycle.hasRestoredState("systemui:activation:notification-clear:hidden") &&
                 HotReloadLifecycle.hasRestoredState(NotificationClearButtonHooker.stateKey(loader))
             val slot = if (oldSizingOnly || ModernHotReloadSession.current?.hasPreviousPositionalSlot(target, 1) == true) 1 else 0
-            ModernHookRegistry.installCompatMigrating("ONextBox-HideNotificationClear:visibility", target, slot, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFastMigrating("ONextBox-HideNotificationClear:visibility", target, slot, HookInterceptor(
+                before = fun(param: HookCall) {
                     if (restoring) return
-                    val view = param.args[0] as? View ?: return
+                    val view = param[0] as? View ?: return
                     if (!HideNotificationClearSettings.enabledXposed()) {
                         requests.remove(view)
                         return
                     }
                     val owner = param.thisObject ?: return
-                    requests[view] = WeakReference(owner) to (param.args[1] == true)
+                    requests[view] = WeakReference(owner) to (param[1] == true)
                     // Use native visibility and animation cleanup for the button.
-                    param.args[1] = false
-                    param.args[2] = false
-                }
-            })
+                    param[1] = false
+                    param[2] = false
+                },
+            ))
             HotReloadLifecycle.register("notification-clear:hidden:views",
                 detach = {
                     restoring = true
