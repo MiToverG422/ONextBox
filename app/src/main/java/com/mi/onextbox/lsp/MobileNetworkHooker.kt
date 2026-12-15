@@ -1,11 +1,12 @@
 package com.mi.onextbox.lsp
 
+import io.github.libxposed.api.XposedInterface
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.view.View
 import android.widget.TextView
-import com.mi.onextbox.lsp.compat.ModernHookBridge as XposedBridge
-import com.mi.onextbox.lsp.compat.ModernHotReloadSession
-import com.mi.onextbox.lsp.compat.ModernMethodHook as XC_MethodHook
-import com.mi.onextbox.lsp.compat.ModernReflect as XposedHelpers
+import com.mi.onextbox.lsp.compat.ModernHookBridge
+import com.mi.onextbox.lsp.compat.ModernReflect
 import java.util.concurrent.ConcurrentHashMap
 
 /** Hides selected ColorOS 17 entries from the Mobile network preference page. */
@@ -48,63 +49,77 @@ internal object MobileNetworkHooker {
     private const val KEY_ROAMING_SERVICE = "roaming_service"
     private const val KEY_ACTIVE_ROAMING_SERVICE = "tsts_roaming_card"
     private const val KEY_DATA_SIM_CARD_SERVICE = "data_sim_card_service"
-    private const val KEY_SMART_CLOUD_ACCELERATION = "smart_cloud_acceleration"
 
     private val hookedLoaders = ConcurrentHashMap.newKeySet<Int>()
 
-    fun hook(classLoader: ClassLoader, colorOs16: Boolean = false, oxygen15: Boolean = false) {
+    fun hook(classLoader: ClassLoader) {
         if (!hookedLoaders.add(System.identityHashCode(classLoader))) return
 
+        val entries = setOf("mobile_network_hide_ai_link_boost", LspConfig.KEY_MOBILE_NETWORK_HIDE_ROAMING_SERVICE,
+            "mobile_network_hide_high_data_sim_card")
+        SystemUiHookActivation.installReversible("$TAG:entries", entries,
+            enabled = { LspConfig.isMobileNetworkHideAiLinkBoostEnabledXposed() ||
+                LspConfig.isMobileNetworkHideRoamingServiceEnabledXposed() ||
+                LspConfig.isMobileNetworkHideHighDataSimCardEnabledXposed() },
+            legacyTarget = { target -> target.declaringClass.classLoader === classLoader &&
+                when (target.declaringClass.name) {
+                    PREFERENCE_CLASS -> target.name == "setVisible"
+                    PREFERENCE_GROUP_CLASS -> target.name == "e"
+                    FRAGMENT_CLASS -> target.name == "onCreate" || target.name == "onResume"
+                    else -> false
+                } },
+        ) { installGroup(classLoader, Group.Entries) }
+        SystemUiHookActivation.installReversible("$TAG:phone", setOf(LspConfig.KEY_MOBILE_NETWORK_HIDE_PHONE_NUMBER),
+            enabled = LspConfig::isMobileNetworkHidePhoneNumberEnabledXposed,
+            legacyTarget = { target -> target.declaringClass.classLoader === classLoader &&
+                when (target.declaringClass.name) {
+                    SIM_CARD_PREFERENCE_CLASS, INLINE_SIM_ADAPTER_CLASS -> target.name == "onBindViewHolder"
+                    COUI_PREFERENCE_CLASS -> target.name == "setAssignment"
+                    else -> false
+                } },
+        ) { installGroup(classLoader, Group.Phone) }
+        SystemUiHookActivation.installReversible("$TAG:carrier", setOf("mobile_network_force_carrier_options"),
+            enabled = LspConfig::isMobileNetworkForceCarrierOptionsEnabledXposed,
+            legacyTarget = { target -> target.declaringClass.classLoader === classLoader &&
+                target.declaringClass.name in SIM_INFO_FRAGMENT_CLASSES &&
+                (target.name in CARRIER_BOOLEAN_VISIBILITY_CALLBACKS || target.name in CARRIER_TEXT_VISIBILITY_CALLBACKS) },
+        ) { installGroup(classLoader, Group.Carrier) }
+    }
+
+    private enum class Group { Entries, Phone, Carrier }
+
+    private fun installGroup(classLoader: ClassLoader, group: Group) {
         val report = HookInstallReport()
-        fun target(name: String): Class<*>? = XposedHelpers.findClassIfExists(name, classLoader).also {
+        fun target(name: String): Class<*>? = ModernReflect.findClassIfExists(name, classLoader).also {
             if (it == null) report.missing("class:$name")
         }
-        fun install(owner: Class<*>, name: String, callback: XC_MethodHook): Int {
+        fun install(owner: Class<*>, name: String, callback: XposedInterface.Hooker): Int {
             val target = "${owner.name}#$name"
             var installed = 0
             // Count each success immediately; a failed overload must not hide earlier handles.
             owner.declaredMethods.filter { it.name == name }.forEach { method ->
-                runCatching { XposedBridge.hookMethod(method, callback) }
+                runCatching { ModernHookBridge.hookMethodFast(method, callback) }
                     .onSuccess { installed++ }
                     .onFailure { report.missing(method.toGenericString()); log("hook $target overload failed", it) }
             }
             report.record(target, installed)
             return installed
         }
-        val oxygenPage = if (oxygen15) Oxygen15MobileNetworkPage() else null
-        if (oxygenPage != null) {
-            target(FRAGMENT_CLASS)?.let { fragment ->
-                runCatching {
-                    val method = fragment.getDeclaredMethod("U", Int::class.javaPrimitiveType,
-                        Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-                    XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            // The OEM uses type 1 to add or remove the roaming preference.
-                            if (param.args[0] == 1) {
-                                val host = param.thisObject ?: return
-                                param.args[1] = oxygenPage.trackRoaming(host, param.args[1] as Boolean,
-                                    param.args[2] as Boolean, LspConfig.isMobileNetworkHideRoamingServiceEnabledXposed())
-                            }
-                        }
-                    })
-                    oxygenPage.setRoamingUpdate(method)
-                }.onFailure { log("hook OxygenOS 15 roaming entry failed", it) }
-            }
-        } else {
+        if (group == Group.Entries) {
             val preferenceClass = target(PREFERENCE_CLASS)
             if (preferenceClass != null) {
                 runCatching {
                     install(
                         preferenceClass,
                         "setVisible",
-                        object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
+                        HookInterceptor(
+                            before = fun(param: HookCall) {
                                 val preference = param.thisObject ?: return
                                 if (shouldHide(preference)) {
-                                    param.args[0] = false
+                                    param[0] = false
                                 }
-                            }
-                        },
+                            },
+                        ),
                     )
                 }.onFailure { log("hook Preference.setVisible failed", it) }
             }
@@ -118,11 +133,11 @@ internal object MobileNetworkHooker {
                     install(
                         preferenceGroupClass,
                         "e",
-                        object : XC_MethodHook() {
-                            override fun afterHookedMethod(param: MethodHookParam) {
-                                param.args.firstOrNull()?.let(::hideIfNeeded)
-                            }
-                        },
+                        HookInterceptor(
+                            after = fun(param: HookCall) {
+                                param.argOrNull(0)?.let(::hideIfNeeded)
+                            },
+                        ),
                     )
                 }.onFailure { log("hook PreferenceGroup.e failed", it) }
             }
@@ -134,193 +149,148 @@ internal object MobileNetworkHooker {
                         install(
                             fragmentClass,
                             methodName,
-                            object : XC_MethodHook() {
-                                override fun afterHookedMethod(param: MethodHookParam) {
+                            HookInterceptor(
+                                after = fun(param: HookCall) {
                                     param.thisObject?.let(::applyHiddenEntries)
-                                }
-                            },
+                                },
+                            ),
                         )
                     }.onFailure { log("hook $FRAGMENT_CLASS.$methodName failed", it) }
                 }
             }
         }
-
-        val simCardClasses = if (oxygen15) listOf(SIM_CARD_PREFERENCE_CLASS,
-            "com.android.simsettings.activity.preference.SimSettingInfoPreferenceWithTraffic")
-        else listOf(SIM_CARD_PREFERENCE_CLASS)
-        simCardClasses.mapNotNull(::target).forEach { simCardPreferenceClass ->
-            runCatching {
-                install(
-                    simCardPreferenceClass,
-                    "onBindViewHolder",
-                    object : XC_MethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
-                            if (oxygenPage != null) param.thisObject?.let(oxygenPage::trackNumber)
-                            if (!LspConfig.isMobileNetworkHidePhoneNumberEnabledXposed()) return
-                            param.args.firstOrNull()?.let(::maskPhoneNumbers)
-                        }
-                    },
-                )
-            }.onFailure { log("hook SIM card number binding failed", it) }
-        }
-
-        // SystemUI owns the dialog shell, while ColorOS renders its SIM rows in an embedded
-        // com.android.phone surface. Mask the C17 inline adapter output in that process.
-        val inlineSimAdapterClass =
-            if (oxygen15) null else target(INLINE_SIM_ADAPTER_CLASS)
-        if (inlineSimAdapterClass != null) {
-            runCatching {
-                install(
-                    inlineSimAdapterClass,
-                    "onBindViewHolder",
-                    object : XC_MethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
-                            if (!LspConfig.isMobileNetworkHidePhoneNumberEnabledXposed()) return
-                            param.args.firstOrNull()?.let(::maskInlinePhoneNumber)
-                        }
-                    },
-                )
-            }.onFailure { log("hook inline SIM number binding failed", it) }
-        }
-
-        val couiPreferenceClass =
-            target(COUI_PREFERENCE_CLASS)
-        if (oxygenPage != null && couiPreferenceClass != null) {
-            val bound = install(couiPreferenceClass, "onBindViewHolder", object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    val row = param.thisObject ?: return
-                    if (preferenceKey(row) != KEY_SIM_NUMBER) return
-                    oxygenPage.trackNumber(row)
-                    if (!LspConfig.isMobileNetworkHidePhoneNumberEnabledXposed()) return
-                    val holder = param.args.firstOrNull() ?: return
-                    val view = XposedHelpers.getObjectField(holder, "itemView") as? View ?: return
-                    val id = view.resources.getIdentifier("assignment", "id", view.context.packageName)
-                    val assignment = if (id == 0) null else view.findViewById<TextView>(id)
-                    if (assignment != null && isLikelyPhoneNumber(assignment.text)) assignment.text = MASKED_PHONE_NUMBER
-                }
-            })
-            // Earlier OxygenOS builds masked the preference model in this setter.
-            if (bound > 0) {
-                val setter = runCatching { couiPreferenceClass.getDeclaredMethod("setAssignment", CharSequence::class.java) }.getOrNull()
-                setter?.let { ModernHotReloadSession.current?.retireLegacyFirstSlot(it) }
-            }
-        } else if (couiPreferenceClass != null) {
-            runCatching {
-                install(
-                    couiPreferenceClass,
-                    "setAssignment",
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            if (!LspConfig.isMobileNetworkHidePhoneNumberEnabledXposed()) return
-                            val preference = param.thisObject ?: return
-                            if (preferenceKey(preference) != KEY_SIM_NUMBER) return
-                            if (isLikelyPhoneNumber(param.args.firstOrNull() as? CharSequence)) {
-                                param.args[0] = MASKED_PHONE_NUMBER
-                            }
-                        }
-                    },
-                )
-            }.onFailure { log("hook SIM detail number assignment failed", it) }
-        }
-
-        if (oxygenPage != null) {
-            oxygenPage.install()
-            return
-        }
-        SIM_INFO_FRAGMENT_CLASSES.forEach { className ->
-            val simInfoFragment = target(className)
-                ?: return@forEach
-            CARRIER_BOOLEAN_VISIBILITY_CALLBACKS.forEach { methodName ->
+        if (group == Group.Phone) {
+            val simCardClasses = listOf(SIM_CARD_PREFERENCE_CLASS)
+            simCardClasses.mapNotNull(::target).forEach { simCardPreferenceClass ->
                 runCatching {
                     install(
-                        simInfoFragment,
-                        methodName,
-                        forceCarrierVisibilityCallback(visibleArgumentIndex = 1, colorOs16 = colorOs16),
-                    )
-                }.onFailure { log("hook $className.$methodName failed", it) }
-            }
-            CARRIER_TEXT_VISIBILITY_CALLBACKS.forEach { methodName ->
-                runCatching {
-                    install(
-                        simInfoFragment,
-                        methodName,
-                        forceCarrierVisibilityCallback(
-                            visibleArgumentIndex = 2,
-                            restoreVoiceOverNrAfter = methodName == "j",
-                            colorOs16 = colorOs16,
+                        simCardPreferenceClass,
+                        "onBindViewHolder",
+                        HookInterceptor(
+                            after = fun(param: HookCall) {
+                                if (!LspConfig.isMobileNetworkHidePhoneNumberEnabledXposed()) return
+                                param.argOrNull(0)?.let(::maskPhoneNumbers)
+                            },
                         ),
                     )
-                }.onFailure { log("hook $className.$methodName failed", it) }
+                }.onFailure { log("hook SIM card number binding failed", it) }
+            }
+
+            // SystemUI owns the dialog shell, while ColorOS renders its SIM rows in an embedded
+            // com.android.phone surface. Mask the C17 inline adapter output in that process.
+            val inlineSimAdapterClass =
+                target(INLINE_SIM_ADAPTER_CLASS)
+            if (inlineSimAdapterClass != null) {
+                runCatching {
+                    install(
+                        inlineSimAdapterClass,
+                        "onBindViewHolder",
+                        HookInterceptor(
+                            after = fun(param: HookCall) {
+                                if (!LspConfig.isMobileNetworkHidePhoneNumberEnabledXposed()) return
+                                param.argOrNull(0)?.let(::maskInlinePhoneNumber)
+                            },
+                        ),
+                    )
+                }.onFailure { log("hook inline SIM number binding failed", it) }
+            }
+
+            val couiPreferenceClass =
+                target(COUI_PREFERENCE_CLASS)
+            if (couiPreferenceClass != null) {
+                runCatching {
+                    install(
+                        couiPreferenceClass,
+                        "setAssignment",
+                        HookInterceptor(
+                            before = fun(param: HookCall) {
+                                if (!LspConfig.isMobileNetworkHidePhoneNumberEnabledXposed()) return
+                                val preference = param.thisObject ?: return
+                                if (preferenceKey(preference) != KEY_SIM_NUMBER) return
+                                if (isLikelyPhoneNumber(param.argOrNull(0) as? CharSequence)) {
+                                    param[0] = MASKED_PHONE_NUMBER
+                                }
+                            },
+                        ),
+                    )
+                }.onFailure { log("hook SIM detail number assignment failed", it) }
             }
         }
-
-        if (colorOs16) report.record("android.widget.TextView#setText", installColorOs16InlineNumberMask())
+        if (group == Group.Carrier) {
+            SIM_INFO_FRAGMENT_CLASSES.forEach { className ->
+                val simInfoFragment = target(className)
+                    ?: return@forEach
+                CARRIER_BOOLEAN_VISIBILITY_CALLBACKS.forEach { methodName ->
+                    runCatching {
+                        install(
+                            simInfoFragment,
+                            methodName,
+                            forceCarrierVisibilityCallback(visibleArgumentIndex = 1),
+                        )
+                    }.onFailure { log("hook $className.$methodName failed", it) }
+                }
+                CARRIER_TEXT_VISIBILITY_CALLBACKS.forEach { methodName ->
+                    runCatching {
+                        install(
+                            simInfoFragment,
+                            methodName,
+                            forceCarrierVisibilityCallback(
+                                visibleArgumentIndex = 2,
+                                restoreVoiceOverNrAfter = methodName == "j",
+                            ),
+                        )
+                    }.onFailure { log("hook $className.$methodName failed", it) }
+                }
+            }
+        }
         log("Mobile network entry hooks: ${report.summary()}")
     }
 
     private fun forceCarrierVisibilityCallback(
         visibleArgumentIndex: Int,
         restoreVoiceOverNrAfter: Boolean = false,
-        colorOs16: Boolean = false,
     ) =
-        object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
+        HookInterceptor(
+            before = fun(param: HookCall) {
                 if (!LspConfig.isMobileNetworkForceCarrierOptionsEnabledXposed()) return
-                if ((param.args.firstOrNull() as? Int) != 1) return
-                if (param.args.size > visibleArgumentIndex) {
-                    param.args[visibleArgumentIndex] = true
+                if ((param.argOrNull(0) as? Int) != 1) return
+                if (param.argCount > visibleArgumentIndex) {
+                    param[visibleArgumentIndex] = true
                 }
-            }
-
-            override fun afterHookedMethod(param: MethodHookParam) {
+            },
+            after = fun(param: HookCall) {
                 if (!restoreVoiceOverNrAfter) return
                 if (!LspConfig.isMobileNetworkForceCarrierOptionsEnabledXposed()) return
-                if ((param.args.firstOrNull() as? Int) != 1) return
+                if ((param.argOrNull(0) as? Int) != 1) return
                 // C17 refreshes VoNR/Vo5G first, then its VoLTE visibility callback removes
                 // both entries again. Restore only the variant selected by the OEM feature
                 // route; the matching preference already owns the original listener/state.
-                param.thisObject?.let { ensureVoiceOverNrOption(it, colorOs16) }
-            }
-        }
+                param.thisObject?.let { ensureVoiceOverNrOption(it) }
+            },
+        )
 
-    private fun ensureVoiceOverNrOption(fragment: Any, colorOs16: Boolean) {
+    private fun ensureVoiceOverNrOption(fragment: Any) {
         runCatching {
-            val controller = XposedHelpers.getObjectField(fragment, "A") ?: return@runCatching
-            val featureRouter = XposedHelpers.getObjectField(fragment, if (colorOs16) "M" else "L") ?: return@runCatching
-            val slotId = XposedHelpers.callMethod(controller, if (colorOs16) "w" else "r") as? Int ?: return@runCatching
-            val useVonr = XposedHelpers.callMethod(featureRouter, if (colorOs16) "o" else "l", slotId) as? Boolean ?: false
-            val category = (if (colorOs16) listOf("f") else listOf("f6444f", "f6478f"))
+            val controller = ModernReflect.getObjectField(fragment, "A") ?: return@runCatching
+            val featureRouter = ModernReflect.getObjectField(fragment, "L") ?: return@runCatching
+            val slotId = ModernReflect.callMethod(controller, "r") as? Int ?: return@runCatching
+            val useVonr = ModernReflect.callMethod(featureRouter, "l", slotId) as? Boolean ?: false
+            val category = (listOf("f6444f", "f6478f"))
                 .firstNotNullOfOrNull { fieldName ->
-                    runCatching { XposedHelpers.getObjectField(fragment, fieldName) }.getOrNull()
+                    runCatching { ModernReflect.getObjectField(fragment, fieldName) }.getOrNull()
                 } ?: return@runCatching
-            val vonr = XposedHelpers.getObjectField(fragment, "J")
-            val vo5g = XposedHelpers.getObjectField(fragment, "K")
+            val vonr = ModernReflect.getObjectField(fragment, "J")
+            val vo5g = ModernReflect.getObjectField(fragment, "K")
             val selected = if (useVonr) vonr else vo5g
             val unselected = if (useVonr) vo5g else vonr
-            if (unselected != null) XposedHelpers.callMethod(category, if (colorOs16) "j" else "i", unselected)
-            if (selected != null) XposedHelpers.callMethod(category, "e", selected)
+            if (unselected != null) ModernReflect.callMethod(category, "i", unselected)
+            if (selected != null) ModernReflect.callMethod(category, "e", selected)
         }.onFailure { log("restore VoNR/Vo5G option failed", it) }
     }
 
-    /** C16's inline SIM adapter is shaded differently; target its semantic TextView ID. */
-    private fun installColorOs16InlineNumberMask(): Int =
-        XposedBridge.hookAllMethods(TextView::class.java, "setText", object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                if (!LspConfig.isMobileNetworkHidePhoneNumberEnabledXposed()) return
-                val view = param.thisObject as? TextView ?: return
-                if (view.context.packageName != "com.android.phone" || view.id == View.NO_ID) return
-                val entry = runCatching { view.resources.getResourceEntryName(view.id) }.getOrNull()
-                if (entry in setOf(KEY_SIM_NUMBER, "simsetting_summary1", "simsetting_summary2") &&
-                    isLikelyPhoneNumber(param.args.firstOrNull() as? CharSequence)) {
-                    param.args[0] = MASKED_PHONE_NUMBER
-                    view.contentDescription = MASKED_PHONE_NUMBER
-                }
-            }
-        }).size
-
     private fun maskPhoneNumbers(holder: Any) {
         val itemView = runCatching {
-            XposedHelpers.getObjectField(holder, "itemView") as? View
+            ModernReflect.getObjectField(holder, "itemView") as? View
         }.getOrNull() ?: return
         val resources = itemView.resources
         val packageName = itemView.context.packageName
@@ -347,7 +317,7 @@ internal object MobileNetworkHooker {
 
     private fun maskInlinePhoneNumber(holder: Any) {
         val itemView = runCatching {
-            XposedHelpers.getObjectField(holder, "itemView") as? View
+            ModernReflect.getObjectField(holder, "itemView") as? View
         }.getOrNull() ?: return
         val numberId = itemView.resources.getIdentifier(
             KEY_SIM_NUMBER,
@@ -375,7 +345,7 @@ internal object MobileNetworkHooker {
     private fun applyHiddenEntries(fragment: Any) {
         hiddenKeys().forEach { key ->
             runCatching {
-                XposedHelpers.callMethod(fragment, "findPreference", key)
+                ModernReflect.callMethod(fragment, "findPreference", key)
             }.getOrNull()?.let(::hideIfNeeded)
         }
     }
@@ -383,7 +353,7 @@ internal object MobileNetworkHooker {
     private fun hideIfNeeded(preference: Any) {
         if (!shouldHide(preference)) return
         runCatching {
-            XposedHelpers.callMethod(preference, "setVisible", false)
+            ModernReflect.callMethod(preference, "setVisible", false)
         }.onFailure { log("hide Mobile network preference failed", it) }
     }
 
@@ -396,14 +366,12 @@ internal object MobileNetworkHooker {
                 LspConfig.isMobileNetworkHideRoamingServiceEnabledXposed()
             KEY_DATA_SIM_CARD_SERVICE ->
                 LspConfig.isMobileNetworkHideHighDataSimCardEnabledXposed()
-            KEY_SMART_CLOUD_ACCELERATION ->
-                LspConfig.isMobileNetworkHideSmartCloudAccelerationEnabledXposed()
             else -> false
         }
     }
 
     private fun preferenceKey(preference: Any): String? = runCatching {
-        XposedHelpers.callMethod(preference, "getKey") as? String
+        ModernReflect.callMethod(preference, "getKey") as? String
     }.getOrNull()
 
     private fun hiddenKeys(): Set<String> = buildSet {
@@ -416,9 +384,6 @@ internal object MobileNetworkHooker {
         }
         if (LspConfig.isMobileNetworkHideHighDataSimCardEnabledXposed()) {
             add(KEY_DATA_SIM_CARD_SERVICE)
-        }
-        if (LspConfig.isMobileNetworkHideSmartCloudAccelerationEnabledXposed()) {
-            add(KEY_SMART_CLOUD_ACCELERATION)
         }
     }
 
