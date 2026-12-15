@@ -1,9 +1,22 @@
 package com.mi.onextbox.lsp
 
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+
 internal object GalleryWatermarkCatalogRules {
     const val OWNER = "com.oplus.gallery.framework.abilities.watermark.masterstyle.WatermarkMasterStyle\$Companion"
     const val ASSET_ROOT = "watermark_master_styles/"
     const val VIEW_MODEL = "com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.WatermarkMasterVM"
+    // Gallery 17.31.12 obfuscates the editor VM and h0 but retains the chooser's signature.
+    private val viewModels = listOf(VIEW_MODEL, "com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.a")
+
+    fun visibleTarget(resolve: (String) -> Class<*>?): Method = viewModels.firstNotNullOf { name ->
+        resolve(name)?.declaredMethods?.singleOrNull { method ->
+            method.parameterTypes.contentEquals(arrayOf(ArrayList::class.java, IntArray::class.java, Int::class.javaPrimitiveType)) &&
+                method.returnType == ArrayList::class.java && !Modifier.isStatic(method.modifiers)
+        }
+    }
+
     val options = MediaUnlockCatalog.options.filter { it.styles.isNotEmpty() }
     val keys = options.map { it.key }
     val methods = mapOf("getAllBuiltInStyles" to 4, "getBuiltInPersonalStyles" to 6,

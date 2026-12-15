@@ -24,11 +24,9 @@ internal object GalleryWatermarkCatalogHooker {
         }
     }
 
-    fun visibleTarget(loader: ClassLoader): Method = loader.loadClass(GalleryWatermarkCatalogRules.VIEW_MODEL)
-        .declaredMethods.single { method ->
-            method.parameterTypes.toList() == listOf(ArrayList::class.java, IntArray::class.java, Int::class.javaPrimitiveType) &&
-                method.returnType == ArrayList::class.java && !Modifier.isStatic(method.modifiers)
-        }
+    fun visibleTarget(loader: ClassLoader): Method = GalleryWatermarkCatalogRules.visibleTarget { name ->
+        runCatching { loader.loadClass(name) }.getOrNull()
+    }
 
     fun preview(resources: Resources, packageName: String, id: String, camera: Boolean, landscape: Boolean): Int {
         val name = GalleryWatermarkCatalogRules.previewName(id, camera, landscape) ?: return 0
@@ -83,7 +81,7 @@ internal object GalleryWatermarkCatalogHooker {
             }
             val metadata = HostDexMetadata.methods(loader, path, "watermark-pack-callers", "native-visible-style-v2") { dex ->
                 val data = checkNotNull(dex.getClassData(GalleryWatermarkCatalogRules.OWNER))
-                val vm = checkNotNull(dex.getClassData(GalleryWatermarkCatalogRules.VIEW_MODEL))
+                val vm = checkNotNull(dex.getClassData(visible.declaringClass.name))
                 val builder = vm.methods.single { method ->
                     method.isMethod && runCatching { method.getMethodInstance(loader) == visible }.getOrDefault(false)
                 }
@@ -132,7 +130,8 @@ internal object GalleryWatermarkCatalogHooker {
                 } else null
                 if (arguments != null) chain.proceed(arguments) else chain.proceed()
             })
-            if (BuildConfig.DEBUG) traceAdapter(loader, prefix, tag, reached)
+            if (BuildConfig.DEBUG) runCatching { traceAdapter(loader, prefix, tag, reached) }
+                .onFailure { HookLog.w(tag, "Optional watermark adapter tracing unavailable", it) }
             metadata.getValue("callers").forEach { runCatching { ModernHookRuntime.requireModule().deoptimize(it) }
                 .onFailure { error -> HookLog.w(tag, "Native style caller deoptimization unavailable", error) } }
             HotReloadLifecycle.register("${prefix}targets", capture = { (methods + visible).toTypedArray() })
@@ -146,16 +145,19 @@ internal object GalleryWatermarkCatalogHooker {
     /** Temporary debug-only evidence at the final native adapter, never photo contents. */
     private fun traceAdapter(loader: ClassLoader, prefix: String, tag: String, reached: MutableSet<String>) {
         val adapter = loader.loadClass("com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.adapter.WatermarkMasterStyleAdapter")
-        val row = loader.loadClass("com.oplus.aiunit.vision.byg0")
-        val styleId = row.getDeclaredField("a").apply { isAccessible = true }
         adapter.declaredConstructors.filter { it.parameterTypes.count { t -> t == List::class.java } == 1 }.forEach { constructor ->
             val index = constructor.parameterTypes.indexOf(List::class.java)
             ModernHookRegistry.installFast("${prefix}adapter:${constructor.parameterCount}", constructor, XposedInterface.Hooker { chain ->
                 val result = chain.proceed()
                 runCatching {
-                    val ids = (chain.getArg(index) as? List<*>)?.mapNotNull {
+                    // R8 reuses short class names for unrelated objects across Gallery releases.
+                    val rows = chain.getArg(index) as? List<*> ?: return@runCatching
+                    val row = rows.firstOrNull()?.javaClass ?: return@runCatching
+                    val styleId = row.getDeclaredField("a").apply { isAccessible = true }
+                    if (styleId.type != String::class.java) return@runCatching
+                    val ids = rows.mapNotNull {
                         if (row.isInstance(it)) styleId.get(it) as? String else null
-                    }.orEmpty()
+                    }
                     val extras = ids.filter { it.startsWith("personalize_film_realme_") }
                     if (extras.isNotEmpty() && reached.add("adapter:${ids.joinToString()}"))
                         HookLog.i(tag, "Native adapter received ${ids.size} choices; added IDs=${extras.joinToString()}")

@@ -4,6 +4,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GalleryWatermarkCatalogRulesTest {
+    private class PreviewBuilder {
+        fun h0(ids: ArrayList<String>, resources: IntArray, mode: Int) = ArrayList(ids.take(resources.size + mode))
+        fun other(ids: ArrayList<String>, resources: IntArray) = ArrayList(ids.take(resources.size))
+    }
+
+    @Test fun visibleChooserSupportsNamedAndMinifiedGalleryEditors() {
+        val minified = "com.oplus.gallery.photoeditor.editingvvm.watermarkmaster.a"
+        for (target in listOf(GalleryWatermarkCatalogRules.VIEW_MODEL, minified)) {
+            val selected = GalleryWatermarkCatalogRules.visibleTarget { name ->
+                if (name == target) PreviewBuilder::class.java else null
+            }
+            assertEquals("h0", selected.name)
+            assertEquals(PreviewBuilder::class.java, selected.declaringClass)
+        }
+    }
+
+    @Test(expected = NoSuchElementException::class)
+    fun unrelatedClassesAreNeverAcceptedAsThePreviewBuilder() {
+        GalleryWatermarkCatalogRules.visibleTarget { String::class.java }
+    }
+
     @Test fun brandPacksUseOnlyTheirOwnAvailableTemplatesInMatchingNativeCategories() {
         val option = GalleryWatermarkCatalogRules.options.single { it.key == "gallery_unlock_watermark_realme_film" }
         val available = option.styles.take(1).toSet()
