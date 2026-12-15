@@ -5,6 +5,8 @@ import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import io.github.libxposed.api.XposedInterface
+import java.lang.reflect.Field
+import java.lang.reflect.Member
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicReference
@@ -15,17 +17,22 @@ internal object SmartSidebarHooker {
     fun hook(loader: ClassLoader, apkPath: String) {
         val prefix = "$TAG@${System.identityHashCode(loader)}"
         val stateKey = "$prefix:targets-v1"
-        runCatching {
+        SystemUiHookActivation.installReversible(
+            stateKey, SmartSidebarSettings.keys,
+            enabled = { SmartSidebarSettings.keys.any(SmartSidebarSettings::active) },
+        ) {
             val saved = DexTargetCache.restoredState(stateKey) as? Map<*, *>
-            val restored = saved?.takeIf { it.containsKey(SmartSidebarTargets.SCHEMA) }?.mapNotNull { (name, value) ->
-                (name as? String)?.let { it to ((value as? Array<*>)?.filterIsInstance<Method>()?.toTypedArray() ?: emptyArray()) }
+            val restored = saved?.takeIf {
+                it.containsKey(SmartSidebarTargets.SCHEMA) || it.containsKey(SmartSidebarTargets.LEGACY_SCHEMA)
+            }?.mapNotNull { (name, value) ->
+                (name as? String)?.let { it to (value as? Array<*>)?.filterIsInstance<Member>().orEmpty() }
             }?.toMap().orEmpty()
             val groups = if (restored["apps"].orEmpty().size >= 2 && restored["display"].orEmpty().size >= 2) {
                 restored
             } else {
                 // A partially resolved previous generation may still own working hooks.
                 val resolved = runCatching {
-                    HostDexMetadata.methods(loader, apkPath, "smart-sidebar", SmartSidebarTargets.SCHEMA) {
+                    HostDexMetadata.members(loader, apkPath, "smart-sidebar", SmartSidebarTargets.SCHEMA) {
                         SmartSidebarTargets.resolve(it, loader)
                     }
                 }.getOrElse { error ->
@@ -33,11 +40,15 @@ internal object SmartSidebarHooker {
                     HookLog.w(TAG, "Could not retry missing sidebar interfaces", error)
                     emptyMap()
                 }
-                restored + resolved.filterValues { it.isNotEmpty() } + (SmartSidebarTargets.SCHEMA to emptyArray<Method>())
+                restored + resolved.filterValues { it.isNotEmpty() } + (SmartSidebarTargets.SCHEMA to emptyList<Member>())
             }
-            fun install(name: String, count: Int, action: (Array<Method>) -> Unit) {
-                val methods = groups[name] ?: return
-                runCatching {
+            fun install(name: String, key: String, count: Int, action: (Array<Method>) -> Unit) {
+                val methods = groups[name]?.filterIsInstance<Method>()?.toTypedArray() ?: return
+                val owner = if (name == "apps") "$prefix:app-cache" else "$prefix:display"
+                SystemUiHookActivation.installReversible(
+                    owner, setOf(key), enabled = { SmartSidebarSettings.active(key) },
+                    legacyTarget = { it == methods.firstOrNull() },
+                ) {
                     require(methods.size >= count)
                     action(methods)
                     methods.drop(count).forEach {
@@ -45,15 +56,16 @@ internal object SmartSidebarHooker {
                             .onFailure { error -> HookLog.w(TAG, "Sidebar caller deoptimization failed", error) }
                     }
                     HookLog.i(TAG, "Sidebar $name restriction hooks installed")
-                }.onFailure {
-                    ModernHookRegistry.unhookPrefix("$prefix:$name:")
-                    HookLog.w(TAG, "Sidebar $name hooks unavailable; native behavior retained", it)
                 }
             }
-            val hiddenMethod = groups["apps"]?.getOrNull(2)?.takeIf { it.name == "isHiddenFromLauncherIconList" }
-            install("apps", if (hiddenMethod == null) 2 else 3) { methods ->
-                val loaded = methods[1].declaringClass.getDeclaredField("hasLoadedAllApp").apply { isAccessible = true }
-                require(loaded.type == Boolean::class.javaPrimitiveType && Modifier.isStatic(loaded.modifiers))
+            val hiddenMethod = (groups["apps"]?.getOrNull(2) as? Method)?.takeIf { it.name == "isHiddenFromLauncherIconList" }
+            install("apps", SmartSidebarSettings.ALLOW_APPS, if (hiddenMethod == null) 2 else 3) { methods ->
+                // v2 hot reload snapshots had method arrays only, with a named cache flag.
+                val proxy = methods[1].declaringClass
+                val loaded = (groups["loaded"]?.singleOrNull() as? Field ?: proxy.getDeclaredField("hasLoadedAllApp"))
+                    .apply { isAccessible = true }
+                require(loaded.declaringClass == proxy && loaded.type == Boolean::class.javaPrimitiveType &&
+                    Modifier.isStatic(loaded.modifiers) && !Modifier.isFinal(loaded.modifiers))
                 val lastEnabled = AtomicReference<Boolean?>(null)
                 ModernHookRegistry.installFast("$prefix:apps:available", methods[0], XposedInterface.Hooker { chain ->
                     val native = chain.proceed()
@@ -71,14 +83,14 @@ internal object SmartSidebarHooker {
                 })
                 HotReloadLifecycle.register("$prefix:app-cache", detach = { loaded.setBoolean(null, false) })
             }
-            install("display", 2) { methods ->
+            install("display", SmartSidebarSettings.ALLOW_IN_APPS, 2) { methods ->
                 methods.take(2).forEachIndexed { index, method ->
                     ModernHookRegistry.installFast("$prefix:display:$index", method, XposedInterface.Hooker { chain ->
                         if (SmartSidebarSettings.active(SmartSidebarSettings.ALLOW_IN_APPS)) false else chain.proceed()
                     })
                 }
             }
-            HotReloadLifecycle.register(stateKey, capture = { groups })
-        }.onFailure { HookLog.w(TAG, "Sidebar interfaces unavailable; native behavior retained", it) }
+            HotReloadLifecycle.register(stateKey, capture = { groups.mapValues { it.value.toTypedArray() } })
+        }
     }
 }
