@@ -20,7 +20,7 @@ class CorePatchIntegrationTest {
         assertTrue(integration.contains("if (!CorePatchSettings.captureBootOptions()) return"))
         assertTrue(integration.contains("canReload = { false }"))
         val helper = File("src/main/java/org/lsposed/corepatch/XposedHelper.kt").readText()
-        assertTrue(helper.contains("ModernHookRegistry.installCompat"))
+        assertTrue(helper.contains("ModernHookRegistry.installFast"))
         assertFalse(helper.contains("getRemotePreferences"))
         val digest = File("src/main/java/org/lsposed/corepatch/hook/MessageDigestHook.kt").readText()
         assertTrue(digest.contains("it.className.startsWith(\"android.util.apk.\")"))

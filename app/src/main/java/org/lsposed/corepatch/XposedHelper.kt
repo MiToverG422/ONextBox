@@ -1,12 +1,13 @@
 // API 102 / ONextBox lifecycle adapter for LSPosed/CorePatch (GPL v2.0).
 package org.lsposed.corepatch
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.annotation.SuppressLint
 import android.graphics.Point
 import com.mi.onextbox.lsp.HookLog
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Executable
 import java.lang.reflect.Field
@@ -21,12 +22,12 @@ internal object XposedHelper {
     private val fieldOffsetValue by lazy { getFieldOffsetOffset() }
     fun setHostClassLoader(loader: ClassLoader) { hostClassLoader = loader }
 
-    class BeforeHookCallback(private val param: ModernMethodHook.MethodHookParam) {
+    class BeforeHookCallback(private val param: HookCall) {
         val thisObject get() = param.thisObject
         val args get() = param.args
         fun returnAndSkip(result: Any?) { param.result = result }
     }
-    class AfterHookCallback(private val param: ModernMethodHook.MethodHookParam) {
+    class AfterHookCallback(private val param: HookCall) {
         val thisObject get() = param.thisObject
         val args get() = param.args
         var result: Any?
@@ -37,13 +38,9 @@ internal object XposedHelper {
             set(value) { param.throwable = value }
     }
     fun hookBefore(member: Executable, callback: BeforeCallback): XposedInterface.HookHandle =
-        ModernHookRegistry.installCompat("corepatch:before:$member", member, object : ModernMethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) { callback(BeforeHookCallback(param)) }
-        })
+        ModernHookRegistry.installFast("corepatch:before:$member", member, HookInterceptor(before = fun(param: HookCall) { callback(BeforeHookCallback(param)) }))
     fun hookAfter(member: Executable, callback: AfterCallback): XposedInterface.HookHandle =
-        ModernHookRegistry.installCompat("corepatch:after:$member", member, object : ModernMethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) { callback(AfterHookCallback(param)) }
-        })
+        ModernHookRegistry.installFast("corepatch:after:$member", member, HookInterceptor(after = fun(param: HookCall) { callback(AfterHookCallback(param)) }))
     fun log(message: String, throwable: Throwable? = null) {
         if (throwable == null) HookLog.i("ONextBox-CorePatch", message)
         else HookLog.w("ONextBox-CorePatch", message, throwable)
