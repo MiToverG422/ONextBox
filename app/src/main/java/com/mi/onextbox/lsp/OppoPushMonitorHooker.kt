@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.app.Application
 import android.app.Instrumentation
 import android.app.Notification
@@ -12,7 +14,6 @@ import android.os.Bundle
 import android.os.Process
 import androidx.core.content.ContextCompat
 import com.mi.onextbox.lsp.compat.ModernHookBridge
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernReflect
 import com.mi.onextbox.push.MCS_PACKAGE
@@ -61,13 +62,13 @@ internal object OppoPushMonitorHooker {
         if (!installed.compareAndSet(false, true)) return
         runCatching {
             val method = Instrumentation::class.java.getDeclaredMethod("callApplicationOnCreate", Application::class.java)
-            ModernHookBridge.hookMethod(method, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookBridge.hookMethodFast(method, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable != null) return
-                    val app = param.args.firstOrNull() as? Application ?: return
+                    val app = param.argOrNull(0) as? Application ?: return
                     if (app.packageName == MCS_PACKAGE) initialize(app)
-                }
-            })
+                },
+            ))
         }.onFailure { warn() }
         runCatching {
             val proxy = HostClassLookup.load("android.app.INotificationManager\$Stub\$Proxy", false, loader)
@@ -76,15 +77,15 @@ internal object OppoPushMonitorHooker {
             val method = proxy.declaredMethods.single {
                 it.name == "enqueueNotificationWithTag" && it.parameterTypes.contentEquals(signature)
             }
-            ModernHookBridge.hookMethod(method, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookBridge.hookMethodFast(method, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable != null || appContext == null) return
-                    if (param.args.getOrNull(5) != Process.myUid() / 100_000) return
-                    val pkg = param.args.firstOrNull() as? String ?: return
+                    if (param.argOrNull(5) != Process.myUid() / 100_000) return
+                    val pkg = param.argOrNull(0) as? String ?: return
                     if (!PushMonitorRules.validPackage(pkg) || pkg == MCS_PACKAGE) return
                     queuePush(pkg)
-                }
-            })
+                },
+            ))
         }.onFailure { warn() }
     }
 

@@ -12,11 +12,9 @@ import java.lang.reflect.Modifier
 internal object OShareVisibilityHooker {
     private const val TAG = "ONextBox-OShare"
 
-    fun hook(loader: ClassLoader) = install(loader, colorOs16 = false)
+    fun hook(loader: ClassLoader) = install(loader)
 
-    fun hookColorOs16(loader: ClassLoader) = install(loader, colorOs16 = true)
-
-    private fun install(loader: ClassLoader, colorOs16: Boolean) {
+    private fun install(loader: ClassLoader) {
         val key = "$TAG:visibility-timeout@${System.identityHashCode(loader)}"
         val keys = mutableListOf<String>()
         runCatching {
@@ -26,9 +24,9 @@ internal object OShareVisibilityHooker {
             require(method.returnType == Void.TYPE && !Modifier.isStatic(method.modifiers))
             val countdowns = listOf(
                 resolveCountdown(loader, "com.oplus.oshare.ui.ShareSettingsFragment",
-                    if (colorOs16) "e" else "d", if (colorOs16) "Z" else "Y"),
+                    "d", "Y"),
                 resolveCountdown(loader, "com.oplus.oshare.OShareSysUiInlineViewService", "f",
-                    *if (colorOs16) arrayOf("P") else arrayOf("Q", "R")),
+                    *arrayOf("Q", "R")),
             )
             keys += key
             ModernHookRegistry.installFast(key, method, XposedInterface.Hooker { chain ->
@@ -53,7 +51,7 @@ internal object OShareVisibilityHooker {
                 })
             }
             HookLog.i(TAG, "Everyone visibility hooks installed: alarm, settings countdown, inline countdown")
-            installLabelHook(loader, key, colorOs16)
+            installLabelHook(loader, key)
         }.onFailure {
             keys.forEach(ModernHookRegistry::unhook)
             HookLog.w(TAG, "Visibility timeout hook unavailable; stock behavior retained", it)
@@ -81,10 +79,10 @@ internal object OShareVisibilityHooker {
         return Countdown(run, ownerField, clear)
     }
 
-    private fun installLabelHook(loader: ClassLoader, key: String, colorOs16: Boolean) {
+    private fun installLabelHook(loader: ClassLoader, key: String) {
         val labelKeys = mutableListOf<String>()
         runCatching {
-            val strings = HostClassLookup.load(if (colorOs16) "com.oplus.oshare.f0" else "com.oplus.oshare.x", false, loader)
+            val strings = HostClassLookup.load("com.oplus.oshare.x", false, loader)
             val allId = strings.getDeclaredField("reception_range_all").getInt(null)
             labelKeys += "$key:label"
             ModernHookRegistry.installFast("$key:label", Resources::class.java.getDeclaredMethod("getText", Int::class.javaPrimitiveType),
