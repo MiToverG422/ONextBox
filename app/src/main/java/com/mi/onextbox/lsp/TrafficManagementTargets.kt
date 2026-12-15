@@ -5,7 +5,7 @@ import org.luckypray.dexkit.result.MethodData
 import java.lang.reflect.Method
 
 /** Strict, independently verifiable lookups for obfuscated OEM methods. */
-internal class TrafficManagementTargets(private val dex: DexKitBridge, private val colorOs16: Boolean = false) {
+internal class TrafficManagementTargets(private val dex: DexKitBridge) {
     /** Only host reflection objects survive a module reload; no DexKit/JNI object is exported. */
     fun resolve(loader: ClassLoader): Map<String, Array<Method>> {
         val resolved = linkedMapOf<String, Array<Method>>()
@@ -33,8 +33,9 @@ internal class TrafficManagementTargets(private val dex: DexKitBridge, private v
             matcher { usingStrings(text); returnType = result; paramTypes(parameters.toList()) }
         }.single()
 
-    fun google(): MethodData = if (colorOs16) anchored("IgnoreGmsUserSet", "boolean", "java.lang.String")
-        else anchored("IgnoreGmsUserSet", "boolean")
+    fun google(): MethodData = dex.findMethod {
+        matcher { usingStrings("IgnoreGmsUserSet"); returnType = "boolean" }
+    }.single { it.paramTypeNames.isEmpty() || it.paramTypeNames == listOf(CONTEXT, "java.lang.String") }
 
     fun ota(): List<MethodData> {
         val packageCheck = anchored("isKeepWifiAppByPackageInfo: context or packageInfo is null",
@@ -49,42 +50,58 @@ internal class TrafficManagementTargets(private val dex: DexKitBridge, private v
         return listOf(nameCheck, packageCheck, uidCheck)
     }
 
-    fun preinstalled(): List<MethodData> = if (colorOs16) listOf(
-        dex.findMethod {
+    fun preinstalled(): List<MethodData> {
+        val filter = dex.findMethod {
             matcher {
-                declaredClass = "V2.a"; returnType = "boolean"; paramTypes(CONTEXT, "java.lang.String")
+                returnType = "boolean"; paramTypes(CONTEXT, "java.lang.String")
                 usingStrings("android.permission.INTERNET")
             }
-        }.single(),
-        dex.findMethod {
-            matcher { declaredClass = "V2.a"; name = "w"; returnType = "int"; paramTypes() }
-        }.single(),
-    ) else listOf(
-        dex.findMethod {
-            matcher {
-                declaredClass = MODEL; returnType = "boolean"; paramTypes(CONTEXT, "java.lang.String")
-                usingStrings("android.permission.INTERNET")
-            }
-        }.single(),
-        dex.findMethod {
-            matcher { declaredClass = MODEL; returnType = "int"; paramTypes(); usingStrings("com.oplus.games") }
-        }.single(),
-    )
+        }.single { target ->
+            target.className == MODEL || target.className.startsWith("com.oplus.trafficmonitor.model.") &&
+                target.usingStrings.any { it == "NetworkControlLoader" }
+        }
+        // 17.7.1 removed the separate games UID method from this model.
+        val gamesUid = dex.findMethod {
+            matcher { declaredClass = filter.className; returnType = "int"; paramTypes(); usingStrings("com.oplus.games") }
+        }.singleOrNull()
+        return listOfNotNull(filter, gamesUid)
+    }
 
     fun cloud(): List<MethodData> = listOf(
         anchored("/api/client/app-disabled/v1/query-all", "void", CONTEXT),
         anchored("setAppNetworkStateList", "void", CONTEXT, "java.lang.String"),
     )
 
-    fun hidden(): List<MethodData> = listOf(
-        anchored("oplus.simsettings.restrict_hide", "java.util.List"),
-        anchored("com.oplus.trafficmonitor.disable_close_restrict_background", "java.util.List"),
-    )
+    fun hidden(): List<MethodData> {
+        val named = TrafficManagementRules.hiddenFeatures.mapNotNull { key ->
+            dex.findMethod { matcher { usingStrings(key); returnType = "java.util.List"; paramCount = 0 } }
+                .singleOrNull()
+        }
+        if (named.size == TrafficManagementRules.hiddenFeatures.size) return named
+        val lists = anchored("getStringListForFeature error:", "java.util.ArrayList", "java.lang.String")
+        return named + lists
+    }
 
-    fun limit(): MethodData = anchored("com.oplus.trafficmonitor.customize_traffic_limit", "boolean")
+    fun limit(): MethodData {
+        val flag = TrafficManagementRules.LIMIT_FEATURE
+        val direct = dex.findMethod { matcher { usingStrings(flag); returnType = "boolean"; paramCount = 0 } }
+        if (direct.isNotEmpty()) return direct.single()
+        // The implicit 100 GiB default is now in the long-valued limit reader.
+        // Only intercept its boolean feature query, never the saved limit itself.
+        val reader = anchored(flag, "long", CONTEXT, "int")
+        return reader.invokes.single { method ->
+            method.returnTypeName == "boolean" && method.paramTypeNames == listOf(
+                "android.content.ContentResolver", "com.oplus.coreapp.appfeature.AppFeatureProviderUtils\$FeatureID",
+                "java.lang.String",
+            )
+        }
+    }
 
     fun roaming(): List<MethodData> {
         val flag = anchored("com.oplus.trafficmonitor.customize_roaming_reduction", "boolean")
+        if (flag.className == CUSTOM && flag.callers.any { it.className == USAGE && it.name == "onCreate" }) {
+            return inlineRoaming(flag)
+        }
         val region = flag.callers.single { it.returnTypeName == "boolean" && it.paramTypeNames.isEmpty() }
         val ui = region.callers.single { it.className == CUSTOM && it.paramTypeNames.isEmpty() }
         val write = anchored("setBackgroundDataType uid: ", "void", CONTEXT, "int", "int")
@@ -103,7 +120,38 @@ internal class TrafficManagementTargets(private val dex: DexKitBridge, private v
         return listOf(region, ui, write, read, readWrapper, writeWrapper)
     }
 
+    // 17.7.1 keeps the gate but inlines both preference wrappers. Resolve the
+    // brand and region checks from the actual call graph, never by name alone.
+    private fun inlineRoaming(flag: MethodData): List<MethodData> {
+        val create = flag.callers.single { it.className == USAGE && it.name == "onCreate" }
+        val write = anchored("setBackgroundDataType uid: ", "void", CONTEXT, "int", "int")
+        val choose = write.callers.single {
+            it.className == USAGE && it.paramTypeNames == listOf(USAGE, "android.content.DialogInterface", "int")
+        }
+        val receive = dex.findMethod {
+            matcher {
+                declaredClass = "com.oplus.trafficmonitor.backgrounddata.RoamingStatusReceiver"
+                name = "onReceive"
+                usingStrings(TrafficManagementRules.ROAMING_FEATURE, TrafficManagementRules.ROAMING_ACTION)
+            }
+        }.single()
+        val checks = flag.invokes.filter { it.paramTypeNames.isEmpty() && it.returnTypeName == "boolean" }
+        val brand = checks.single { check ->
+            create.invokes.any { it.descriptor == check.descriptor } &&
+                choose.invokes.any { it.descriptor == check.descriptor }
+        }
+        val region = checks.single { check ->
+            check.descriptor != brand.descriptor && receive.invokes.any { it.descriptor == check.descriptor }
+        }
+        val feature = flag.invokes.single { query ->
+            query.paramTypeNames.size == 3 && query.paramTypeNames.last() == "java.lang.String" &&
+                query.returnTypeName == "boolean" && receive.invokes.any { it.descriptor == query.descriptor }
+        }
+        return listOf(flag, create, choose, brand, receive, region, feature)
+    }
+
     companion object {
+        const val USAGE = "com.oplus.trafficmonitor.view.datausagelist.appdatausage.OplusAppDataUsage"
         const val CONTEXT = "android.content.Context"
         const val CUSTOM = "com.oplus.trafficmonitor.CustomTrafficSetting"
         const val MODEL = "com.oplus.trafficmonitor.model.NetworkControlDataModel"

@@ -6,6 +6,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TrafficManagementRulesTest {
+    @Test fun sharedFeatureReadersLeaveUnrelatedListsAndLimitsAlone() {
+        assertTrue(TrafficManagementRules.overrideList("oplus.simsettings.restrict_hide"))
+        assertTrue(TrafficManagementRules.overrideList("com.oplus.trafficmonitor.disable_close_restrict_background"))
+        assertFalse(TrafficManagementRules.overrideList(TrafficManagementRules.LIMIT_FEATURE))
+        assertFalse(TrafficManagementRules.overrideList(null))
+        assertTrue(TrafficManagementRules.overrideLimit("com.oplus.trafficmonitor.customize_traffic_limit"))
+        assertFalse(TrafficManagementRules.overrideLimit("com.oplus.trafficmonitor.customize_roaming_reduction"))
+        assertFalse(TrafficManagementRules.overrideLimit(null))
+    }
+
     @Test fun roamingChooserIsMatchedByNativeAdapterAndLocalizedLabels() {
         listOf(listOf("从不", "总是", "仅在漫游时"), listOf("Never", "Always", "Only when roaming")).forEach { labels ->
             assertTrue(TrafficManagementRules.isRoamingChoiceAdapter(
