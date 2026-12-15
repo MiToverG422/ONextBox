@@ -8,22 +8,60 @@ import android.os.IBinder
 import com.mi.onextbox.BuildConfig
 import com.topjohnwu.superuser.Shell
 import java.util.IdentityHashMap
-import java.util.concurrent.Executors
+import com.mi.onextbox.lsp.compat.HotReloadLifecycle
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 internal object WalletNfcSession {
-    private val io = Executors.newSingleThreadExecutor()
+    private val io = ThreadPoolExecutor(0, 1, 10L, TimeUnit.SECONDS, LinkedBlockingQueue())
+    private val pending = AtomicInteger()
     private val sessions = IdentityHashMap<Activity, IBinder>() // activity callbacks run on main
     private val clients = mutableMapOf<IBinder, ContentProviderClient>() // io thread only
+
+    // Calls to the card provider are serialized. Do not transfer a half-acquired lease.
+    // Hand the platform handles to the new class loader without toggling NFC again.
+    fun registerLifecycle() {
+        HotReloadLifecycle.register("wallet:nfc", canReload = { pending.get() == 0 }, capture = {
+            sessions.entries.map { (activity, token) ->
+                arrayOf(activity, token, clients[token])
+            }.toTypedArray()
+        }, detach = {
+            sessions.clear()
+            clients.clear()
+        }, restore = { state ->
+            (state as? Array<*>)?.filterIsInstance<Array<*>>()?.forEach { row ->
+                val owner = row.getOrNull(0) as? Activity ?: return@forEach
+                val token = row.getOrNull(1) as? IBinder ?: return@forEach
+                sessions[owner] = token
+                (row.getOrNull(2) as? ContentProviderClient)?.let { clients[token] = it }
+            }
+            sessions.keys.filter { it.isFinishing || it.isDestroyed }.forEach(::leave)
+        })
+    }
+
+    private fun submit(action: () -> Unit) {
+        pending.incrementAndGet()
+        try {
+            io.execute {
+                try { action() } finally { pending.decrementAndGet() }
+            }
+        } catch (failure: Throwable) {
+            pending.decrementAndGet()
+            throw failure
+        }
+    }
 
     fun enter(activity: Activity) {
         if (sessions.containsKey(activity)) return
         val token = Binder()
         sessions[activity] = token
         val resolver = activity.applicationContext.contentResolver
-        io.execute {
+        submit {
             runCatching {
                 val client = resolver.acquireContentProviderClient(BuildConfig.APPLICATION_ID + ArtworkTarget.WALLET.authority)
-                    ?: return@execute
+                    ?: return@submit
                 try {
                     client.call("enterSwipe", null, Bundle().apply { putBinder("session", token) })
                     clients[token] = client
@@ -36,7 +74,7 @@ internal object WalletNfcSession {
 
     fun leave(activity: Activity) {
         val token = sessions.remove(activity) ?: return
-        io.execute {
+        submit {
             clients.remove(token)?.use { client ->
                 runCatching { client.call("leaveSwipe", null, Bundle().apply { putBinder("session", token) }) }
             }

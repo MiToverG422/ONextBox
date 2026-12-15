@@ -10,15 +10,34 @@ import android.widget.ImageView
 import com.mi.onextbox.lsp.compat.HookConfigSnapshot
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
-import java.util.concurrent.Executors
+import com.mi.onextbox.lsp.compat.HotReloadLifecycle
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 /** Attached only to the background image of a known card layout. Wallet still owns its binding and siblings. */
 internal object WalletCardArtwork {
-    private val worker = Executors.newSingleThreadExecutor()
+    private val worker = ThreadPoolExecutor(0, 1, 10L, TimeUnit.SECONDS, LinkedBlockingQueue())
     private val main = Handler(Looper.getMainLooper())
     private var cached: Pair<String, Bitmap>? = null // worker thread only
     private val bindings = WeakHashMap<ImageView, WeakReference<Binding>>()
+
+    fun registerLifecycle() {
+        HotReloadLifecycle.register("wallet:card-art", capture = {
+            bindings.values.mapNotNull { it.get()?.snapshot() }.toTypedArray()
+        }, detach = {
+            bindings.values.mapNotNull { it.get() }.forEach(Binding::dispose)
+            bindings.clear()
+            worker.queue.clear()
+            main.removeCallbacksAndMessages(null)
+        }, restore = { state ->
+            (state as? Array<*>)?.filterIsInstance<Array<*>>()?.forEach { row ->
+                val image = row.getOrNull(0) as? ImageView ?: return@forEach
+                bind(image, row.getOrNull(1) as? String)
+            }
+        })
+    }
 
     fun bind(image: ImageView, key: String?) {
         val current = bindings[image]?.get()
@@ -34,7 +53,16 @@ internal object WalletCardArtwork {
     }
 
     private class Binding(val image: ImageView, private var key: String?) : ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener {
+        @Volatile private var disposed = false
         private var encoded: String? = null
+
+        fun snapshot(): Array<Any?> = arrayOf(image, key)
+
+        fun dispose() {
+            disposed = true
+            image.removeOnAttachStateChangeListener(this)
+            onViewDetachedFromWindow(image)
+        }
         private var layer: CardLayer? = null
 
         fun rebind(next: String?) {
@@ -45,6 +73,7 @@ internal object WalletCardArtwork {
         }
 
         override fun onViewAttachedToWindow(v: View) {
+            if (disposed) return
             image.viewTreeObserver.addOnPreDrawListener(this)
             onPreDraw()
         }
@@ -61,6 +90,7 @@ internal object WalletCardArtwork {
         }
 
         override fun onPreDraw(): Boolean {
+            if (disposed || HotReloadLifecycle.isRetiring) return true
             val next = key?.let(WalletCardReader::preference)?.let { HookConfigSnapshot.string(it, null) }
             if (next != encoded) {
                 clear()
@@ -84,8 +114,9 @@ internal object WalletCardArtwork {
                         decoder.setTargetSize((size.width * scale).roundToInt().coerceAtLeast(1), (size.height * scale).roundToInt().coerceAtLeast(1))
                     }.also { cached = art.id to it }
                 }.getOrNull() ?: return@execute
+                if (disposed) return@execute
                 main.post {
-                    if (!image.isAttachedToWindow || encoded != expected || layer != null) return@post
+                    if (disposed || HotReloadLifecycle.isRetiring || !image.isAttachedToWindow || encoded != expected || layer != null) return@post
                     layer = CardLayer(bitmap, art.crop, image).also {
                         it.setBounds(0, 0, image.width, image.height)
                         image.overlay.add(it)

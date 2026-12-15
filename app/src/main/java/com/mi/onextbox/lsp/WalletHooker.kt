@@ -12,6 +12,8 @@ import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import io.github.libxposed.api.XposedInterface
 import java.util.concurrent.ConcurrentHashMap
 import java.util.WeakHashMap
+import java.lang.ref.WeakReference
+import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 
 internal object WalletHooker {
     private const val swipe = "com.nearme.wallet.nfc.ui.NfcConsumeActivity"
@@ -21,6 +23,8 @@ internal object WalletHooker {
         "THREE_CARD_NO_BORDER", "LEFT_PIC_RIGHT_DOUBLE", "PIC_CARD", "GRAPHICS_BOARD", "SCROLL_VIEW")
 
     fun hook(loader: ClassLoader) {
+        WalletCardArtwork.registerLifecycle()
+        WalletNfcSession.registerLifecycle()
         fun bind(owner: String, name: String, result: Class<*>, vararg args: Class<*>, callback: XposedInterface.Hooker) {
             runCatching {
                 val method = Class.forName(owner, false, loader).getDeclaredMethod(name, *args)
@@ -130,8 +134,20 @@ internal object WalletHooker {
         val adapters = setOf("com.finshell.quickcardpkg.view.list.DcpMainIndexAdapter",
             "com.finshell.quickcardpkg.view.list.QuickCardPkgAdapter")
         val adTypes = WeakHashMap<Any, MutableSet<Int>>()
-        if (adapter != null && factory != null) {
-            bind(base, "q0", adapter, Int::class.javaPrimitiveType!!, factory) { chain ->
+        // 5.53.0 moved the registration method and the shared row interface together.
+        val feed = if (adapter != null && factory != null) {
+            listOf("q0" to "if.t", "r0" to "gf.t").firstNotNullOfOrNull { (name, row) ->
+                runCatching {
+                    val register = adapter.getDeclaredMethod(name, Int::class.javaPrimitiveType, factory)
+                    val rowType = requireNotNull(type(row)).getMethod("f")
+                    require(register.returnType == adapter && rowType.returnType == Int::class.javaPrimitiveType)
+                    name to rowType
+                }.getOrNull()
+            }
+        } else null
+        if (adapter != null && factory != null && feed != null) {
+            val (register, rowType) = feed
+            bind(base, register, adapter, Int::class.javaPrimitiveType!!, factory) { chain ->
                 val host = chain.thisObject
                 if (host != null && host.javaClass.name in adapters) {
                     val provider = chain.getArg(1)
@@ -144,8 +160,7 @@ internal object WalletHooker {
                 }
                 chain.proceed()
             }
-            val rowType = type("if.t")?.let { runCatching { it.getMethod("f") }.getOrNull() }
-            if (rowType != null) for (owner in adapters) bind(owner, "setData", void, List::class.java) { chain ->
+            for (owner in adapters) bind(owner, "setData", void, List::class.java) { chain ->
                 if (!WalletOptions.FEED.active()) return@bind chain.proceed()
                 val ids = synchronized(adTypes) { adTypes[chain.thisObject]?.toSet() } ?: return@bind chain.proceed()
                 val rows = chain.getArg(0) as? List<*> ?: return@bind chain.proceed()
@@ -167,20 +182,30 @@ internal object WalletHooker {
             chain.proceed()
         }
         bind(swipe, "onStop", void) { chain ->
-            chain.proceed().also { WalletNfcSession.leave(chain.thisObject as Activity) }
+            try { chain.proceed() } finally { WalletNfcSession.leave(chain.thisObject as Activity) }
         }
-        bind(LayoutInflater::class.java.name, "inflate", View::class.java, Int::class.javaPrimitiveType!!,
-            ViewGroup::class.java, boolean) { chain ->
-            val resources = (chain.thisObject as LayoutInflater).context.resources
-            val layout = layoutName(resources, chain.getArg(0) as Int)
-            if (layout.isEmpty()) return@bind chain.proceed()
-            val parent = chain.getArg(1) as? ViewGroup
-            val before = parent?.childCount ?: 0
-            val result = chain.proceed()
-            if (parent != null && result === parent) {
-                for (index in before until parent.childCount) applyLayout(parent.getChildAt(index), layout)
-            } else if (result is View) applyLayout(result, layout)
-            result
+        val layoutOptions = setOf(WalletOptions.HOME, WalletOptions.SWIPE_ADS, WalletOptions.TOOLBAR,
+            WalletOptions.MARKETING, WalletOptions.SHORTCUTS, WalletOptions.FEED)
+        SystemUiHookActivation.installReversible(
+            "wallet:campaigns", layoutOptions.mapTo(mutableSetOf()) { it.key },
+            enabled = { layoutOptions.any(WalletOptions::active) },
+            legacyTarget = { it.declaringClass == LayoutInflater::class.java && it.name == "inflate" &&
+                it.parameterTypes.contentEquals(arrayOf(Integer.TYPE, ViewGroup::class.java, boolean)) },
+        ) {
+            registerCampaigns()
+            bind(LayoutInflater::class.java.name, "inflate", View::class.java, Int::class.javaPrimitiveType!!,
+                ViewGroup::class.java, boolean) { chain ->
+                val resources = (chain.thisObject as LayoutInflater).context.resources
+                val layout = layoutName(resources, chain.getArg(0) as Int)
+                if (layout.isEmpty()) return@bind chain.proceed()
+                val parent = chain.getArg(1) as? ViewGroup
+                val before = parent?.childCount ?: 0
+                val result = chain.proceed()
+                if (parent != null && result === parent) {
+                    for (index in before until parent.childCount) applyLayout(parent.getChildAt(index), layout)
+                } else if (result is View) applyLayout(result, layout)
+                result
+            }
         }
         android.util.Log.i("ONextBox-Wallet", "Wallet presentation hooks ready")
     }
@@ -198,15 +223,55 @@ internal object WalletHooker {
         runCatching { res.getResourceEntryName(id) }.getOrNull()?.takeIf(known::contains).orEmpty()
     }
 
+    private val campaigns = WeakHashMap<View, WeakReference<CampaignVisibility>>()
+
+    private fun watch(view: View, option: WalletOptions) {
+        val current = campaigns[view]?.get()
+        if (current?.option == option) return
+        current?.dispose()
+        campaigns[view] = WeakReference(CampaignVisibility(view, option))
+    }
+
+    private fun registerCampaigns() {
+        HotReloadLifecycle.register("wallet:campaigns", capture = {
+            campaigns.values.mapNotNull { ref ->
+                ref.get()?.let { arrayOf(it.view, it.option.key) }
+            }.toTypedArray()
+        }, detach = {
+            campaigns.values.mapNotNull { it.get() }.forEach(CampaignVisibility::dispose)
+            campaigns.clear()
+        }, restore = { state ->
+            (state as? Array<*>)?.filterIsInstance<Array<*>>()?.forEach { row ->
+                val view = row.getOrNull(0) as? View ?: return@forEach
+                val option = WalletOptions.entries.find { it.key == row.getOrNull(1) } ?: return@forEach
+                watch(view, option)
+            }
+        })
+    }
+
     /** Campaign views can be made visible again after network data or a recycled holder is bound. */
     private class CampaignVisibility(val view: View, val option: WalletOptions) :
         View.OnAttachStateChangeListener, android.view.ViewTreeObserver.OnGlobalLayoutListener {
         private var previous: Int? = null
+        private var disposed = false
+        fun dispose() {
+            disposed = true
+            view.removeOnAttachStateChangeListener(this)
+            onViewDetachedFromWindow(view)
+            restoreVisibility()
+        }
+        private fun restoreVisibility() {
+            val native = previous ?: return
+            previous = null
+            if (view.visibility == View.GONE) view.visibility = native
+        }
+
         init {
             view.addOnAttachStateChangeListener(this)
             if (view.isAttachedToWindow) onViewAttachedToWindow(view)
         }
         override fun onViewAttachedToWindow(v: View) {
+            if (disposed) return
             v.viewTreeObserver.addOnGlobalLayoutListener(this)
             onGlobalLayout()
         }
@@ -214,22 +279,20 @@ internal object WalletHooker {
             if (v.viewTreeObserver.isAlive) v.viewTreeObserver.removeOnGlobalLayoutListener(this)
         }
         override fun onGlobalLayout() {
+            if (disposed || HotReloadLifecycle.isRetiring) return
             if (option.active()) {
                 if (view.visibility != View.GONE) {
                     previous = view.visibility
                     view.visibility = View.GONE
                 }
-            } else previous?.let {
-                previous = null
-                if (view.visibility == View.GONE) view.visibility = it
-            }
+            } else restoreVisibility()
         }
     }
 
     private fun applyLayout(root: View, layout: String) {
         fun child(id: String): View? = root.findViewById(root.resources.getIdentifier(id, "id", WalletOptions.PACKAGE))
         fun hide(child: View?, option: WalletOptions) {
-            if (child != null) CampaignVisibility(child, option)
+            if (child != null) watch(child, option)
         }
         when (layout) {
             "layout_sun_shine", "layout_operate_sun_shine_item" -> hide(root, WalletOptions.HOME)
