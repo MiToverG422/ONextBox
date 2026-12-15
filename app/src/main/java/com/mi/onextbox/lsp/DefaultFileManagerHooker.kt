@@ -1,12 +1,13 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.Context
 import android.content.Intent
 import android.os.Binder
 import android.os.UserHandle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import java.lang.reflect.Field
 
@@ -26,20 +27,20 @@ internal object DefaultFileManagerHooker {
             val execute = starter.getDeclaredMethod("execute")
             val requestField = starter.getDeclaredField("mRequest").apply { isAccessible = true }
             val serviceField = starter.getDeclaredField("mService").apply { isAccessible = true }
-            ModernHookRegistry.installCompat("$prefix:execute", execute, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast("$prefix:execute", execute, HookInterceptor(
+                before = fun(param: HookCall) {
                     val owner = param.thisObject ?: return
                     val request = requestField.get(owner) ?: return
                     redirect(request, fields) { serviceField.get(owner) }
-                }
-            })
-            ModernHookRegistry.installCompat("$prefix:resolve", resolve, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+                },
+            ))
+            ModernHookRegistry.installFast("$prefix:resolve", resolve, HookInterceptor(
+                before = fun(param: HookCall) {
                     val request = param.thisObject ?: return
-                    val supervisor = param.args.firstOrNull() ?: return
+                    val supervisor = param.argOrNull(0) ?: return
                     redirect(request, fields) { ModernReflect.getObjectField(supervisor, "mService") }
-                }
-            })
+                },
+            ))
             runCatching { ModernHookRuntime.requireModule().deoptimize(execute) }
             HookLog.i(TAG, "Default file manager routing installed for resolved and unresolved requests")
         }.onFailure {

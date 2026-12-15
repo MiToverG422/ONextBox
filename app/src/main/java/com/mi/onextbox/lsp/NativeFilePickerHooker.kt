@@ -1,10 +1,11 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.Intent
 import android.content.pm.ResolveInfo
 import android.os.Binder
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 
 internal object NativeFilePickerHooker {
@@ -24,14 +25,14 @@ internal object NativeFilePickerHooker {
                 HookLog.w(TAG, "File picker routing unavailable")
                 return
             }
-            ModernHookRegistry.installCompat(
+            ModernHookRegistry.installFast(
                 key = "$TAG@${System.identityHashCode(classLoader)}:routing",
                 executable = method,
-                callback = object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                hooker = HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable != null) return
-                        val intent = param.args.firstOrNull() as? Intent ?: return
-                        val query = param.args.getOrNull(1) as? List<*> ?: return
+                        val intent = param.argOrNull(0) as? Intent ?: return
+                        val query = param.argOrNull(1) as? List<*> ?: return
                         DefaultFileManagerRouting.preferredPicker(intent, query,
                             DefaultFileManagerSettings.selectedXposed())
                             ?.takeUnless { it.activityInfo.applicationInfo.uid == Binder.getCallingUid() }
@@ -59,8 +60,8 @@ internal object NativeFilePickerHooker {
                             // Skip picker replacement and retain system resolution and URI grants.
                             param.result = null
                         }
-                    }
-                },
+                    },
+                ),
             )
             HookLog.i(TAG, "Native file picker routing installed")
         }.onFailure { HookLog.w(TAG, "File picker routing hook failed", it) }
