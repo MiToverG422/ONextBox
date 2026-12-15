@@ -9,7 +9,7 @@ class KeyboardFlagEmojiHookContractTest {
         val text = source("lsp/KeyboardFlagEmojiHooker.kt")
         assertFalse(text.contains("if (!LspConfig.isKeyboardFlagEmojiEnabledXposed() && saved == null) return"))
         assertTrue(text.contains("if (!LspConfig.isKeyboardFlagEmojiEnabledXposed()) return"))
-        assertTrue(text.contains("ModernHookRegistry.installCompat("))
+        assertTrue(text.contains("ModernHookRegistry.installFast("))
     }
 
     @Test fun onlyTheHostFlagPanelPayloadIsChanged() {
@@ -17,7 +17,7 @@ class KeyboardFlagEmojiHookContractTest {
         assertTrue(text.contains("if (!LspConfig.isKeyboardFlagEmojiEnabledXposed()) return"))
         assertTrue(text.contains("category.declaringClass.isInstance(owner)"))
         assertTrue(text.contains("KeyboardFlagEmojiRules.shouldAugment(true, selected)"))
-        assertTrue(text.contains("models.supplement(param.args[0])"))
+        assertTrue(text.contains("models.supplement(param[0])"))
         assertFalse(text.contains("hasGlyph"))
         assertFalse(text.contains("commitText"))
         assertFalse(text.contains(".set(null"))
@@ -47,7 +47,7 @@ class KeyboardFlagEmojiHookContractTest {
         assertTrue(settings.contains("LspPreferenceStore.readBoolean(context, option.key, false)"))
         assertTrue(text.contains("KeyboardFeatureSettings.reset(context)"))
         assertTrue(settings.contains("Option.entries.forEach { set(context, it, false) }"))
-        assertTrue(text.contains("value = if (isKeyboardFlagEmojiEnabled(context)) \"1\" else \"0\""))
+        assertTrue(settings.contains("LspXposedReads.boolean(option.key, false)"))
         assertTrue(source("ui/screens/KeyboardFeaturesPage.kt").contains("LspConfig.setKeyboardFlagEmojiEnabled(context, checked)"))
     }
 

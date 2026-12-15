@@ -1,12 +1,13 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.WeakHashMap
@@ -16,6 +17,13 @@ internal object KeyboardDismissButtonHooker {
 
     fun hook(loader: ClassLoader) {
         val stateKey = "$TAG:state@${System.identityHashCode(loader)}"
+        SystemUiHookActivation.installReversible(
+            stateKey, setOf(KeyboardFeatureSettings.Option.HideDismiss.key),
+            enabled = LspConfig::isKeyboardDismissHiddenXposed,
+        ) { install(stateKey, loader) }
+    }
+
+    private fun install(stateKey: String, loader: ClassLoader) {
         val saved = DexTargetCache.restoredState(stateKey) as? Array<*>
         if (!LspConfig.isKeyboardDismissHiddenXposed() && saved == null) return
         val hookKey = "$TAG@${System.identityHashCode(loader)}"
@@ -27,25 +35,25 @@ internal object KeyboardDismissButtonHooker {
             (targets[7] as Array<*>).filterIsInstance<Method>().forEach {
                 ModernHookRuntime.requireModule().deoptimize(it)
             }
-            ModernHookRegistry.installCompat(keys[0], targets[0] as Method, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast(keys[0], targets[0] as Method, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable == null) (param.thisObject as? View)?.let {
                         native.refresh(it, nativeUpdated = true)
                     }
-                }
-            })
-            ModernHookRegistry.installCompat(keys[1], targets[2] as Method, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+                },
+            ))
+            ModernHookRegistry.installFast(keys[1], targets[2] as Method, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable == null) native.navigationView(param.thisObject)?.let {
                         native.refresh(it)
                     }
-                }
-            })
-            ModernHookRegistry.installCompat(keys[2], targets[1] as Method, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+                },
+            ))
+            ModernHookRegistry.installFast(keys[2], targets[1] as Method, HookInterceptor(
+                before = fun(param: HookCall) {
                     (param.thisObject as? View)?.let(native::restore)
-                }
-            })
+                },
+            ))
             HotReloadLifecycle.register(stateKey,
                 capture = { arrayOf(targets, native.snapshot()) },
                 detach = { native.restoreAll() },

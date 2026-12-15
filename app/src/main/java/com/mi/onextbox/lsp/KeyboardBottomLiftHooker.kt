@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.res.Configuration
 import android.provider.Settings
 import android.view.View
@@ -8,7 +10,6 @@ import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -19,6 +20,13 @@ internal object KeyboardBottomLiftHooker {
 
     fun hook(loader: ClassLoader, apkPath: String) {
         val stateKey = "$TAG:state-v2@${System.identityHashCode(loader)}"
+        SystemUiHookActivation.installReversible(
+            stateKey, setOf(KeyboardFeatureSettings.Option.BottomLift.key),
+            enabled = LspConfig::isKeyboardBottomLiftFixEnabledXposed,
+        ) { install(stateKey, loader, apkPath) }
+    }
+
+    private fun install(stateKey: String, loader: ClassLoader, apkPath: String) {
         val saved = DexTargetCache.restoredState(stateKey) as? Array<*>
         if (!LspConfig.isKeyboardBottomLiftFixEnabledXposed() && saved == null) return
         val hookKey = "$TAG@${System.identityHashCode(loader)}"
@@ -27,26 +35,26 @@ internal object KeyboardBottomLiftHooker {
         runCatching {
             val targets = saved?.get(0) as? Array<*> ?: resolve(loader, apkPath)
             val native = NativeRefresh(targets).also { refresh = it }
-            ModernHookRegistry.installCompat(keys[0], native.updateInsets, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (param.args[0] != null) return
+            ModernHookRegistry.installFast(keys[0], native.updateInsets, HookInterceptor(
+                before = fun(param: HookCall) {
+                    if (param[0] != null) return
                     val root = native.ownerRoot(param.thisObject) ?: return
                     if (!shouldRefresh(root)) return
-                    native.windowInsets(root)?.let { param.args[0] = it }
-                }
-            })
-            ModernHookRegistry.installCompat(keys[1], targets[0] as Method, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+                    native.windowInsets(root)?.let { param[0] = it }
+                },
+            ))
+            ModernHookRegistry.installFast(keys[1], targets[0] as Method, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable != null) return
                     val root = native.serviceRoot.get(param.thisObject) as? View ?: return
                     native.schedule(root)
-                }
-            })
-            ModernHookRegistry.installCompat(keys[2], targets[1] as Method, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+                },
+            ))
+            ModernHookRegistry.installFast(keys[2], targets[1] as Method, HookInterceptor(
+                before = fun(param: HookCall) {
                     (param.thisObject as? View)?.let(native::cancel)
-                }
-            })
+                },
+            ))
             HotReloadLifecycle.register(stateKey,
                 capture = { arrayOf(targets, native.pendingViews()) },
                 detach = { native.cancelAll() },

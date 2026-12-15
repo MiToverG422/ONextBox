@@ -9,7 +9,7 @@ class KeyboardDismissButtonHookContractTest {
         val text = source("lsp/KeyboardDismissButtonHooker.kt")
         val guard = text.indexOf("if (!LspConfig.isKeyboardDismissHiddenXposed() && saved == null) return")
         assertTrue(guard >= 0 && guard < text.indexOf("resolve(loader)"))
-        assertTrue(guard < text.indexOf("ModernHookRegistry.installCompat("))
+        assertTrue(guard < text.indexOf("ModernHookRegistry.installFast("))
     }
 
     @Test fun onlyNativeBackDispatcherIsModifiedAndNoInsetsOrFlagsAreChanged() {
@@ -47,7 +47,7 @@ class KeyboardDismissButtonHookContractTest {
         val settings = source("lsp/KeyboardFeatureSettings.kt")
         assertTrue(settings.contains("HideDismiss(\"keyboard_hide_dismiss\")"))
         assertTrue(settings.contains("Option.entries.forEach { set(context, it, false) }"))
-        assertTrue(config.contains("value = if (isKeyboardDismissHidden(context)) \"1\" else \"0\""))
+        assertTrue(settings.contains("LspXposedReads.boolean(option.key, false)"))
         assertTrue(source("lsp/OosLspModuleEntry.kt").contains("KeyboardDismissButtonHooker.hook(classLoader)"))
         assertTrue(source("ui/screens/KeyboardFeaturesPage.kt").contains("R.string.keyboard_hide_dismiss_title"))
     }

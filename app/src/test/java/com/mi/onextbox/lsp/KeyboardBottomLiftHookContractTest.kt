@@ -9,13 +9,13 @@ class KeyboardBottomLiftHookContractTest {
         val text = source("lsp/KeyboardBottomLiftHooker.kt")
         val guard = text.indexOf("if (!LspConfig.isKeyboardBottomLiftFixEnabledXposed() && saved == null) return")
         assertTrue(guard >= 0 && guard < text.indexOf("resolve(loader, apkPath)"))
-        assertTrue(guard < text.indexOf("ModernHookRegistry.installCompat("))
+        assertTrue(guard < text.indexOf("ModernHookRegistry.installFast("))
     }
 
     @Test fun reusesHostInsetsAndNativeHeightInsteadOfHardcodedOffsets() {
         val text = source("lsp/KeyboardBottomLiftHooker.kt")
         assertTrue(text.contains("view.rootWindowInsets"))
-        assertTrue(text.contains("if (param.args[0] != null) return"))
+        assertTrue(text.contains("if (param[0] != null) return"))
         assertTrue(text.contains("updateInsets.invoke(delegate.get(view), insets)"))
         assertTrue(text.contains("refreshMargin.invoke(adjustHelper.invoke(view))"))
         assertTrue(!text.contains("bottomMargin ="))
@@ -51,7 +51,7 @@ class KeyboardBottomLiftHookContractTest {
         val settings = source("lsp/KeyboardFeatureSettings.kt")
         assertTrue(settings.contains("BottomLift(\"keyboard_bottom_lift_fix\")"))
         assertTrue(settings.contains("Option.entries.forEach { set(context, it, false) }"))
-        assertTrue(config.contains("value = if (isKeyboardBottomLiftFixEnabled(context)) \"1\" else \"0\""))
+        assertTrue(settings.contains("LspXposedReads.boolean(option.key, false)"))
         assertTrue(source("lsp/OosLspModuleEntry.kt").contains("KeyboardBottomLiftHooker.hook(classLoader, target.sourceDir)"))
         assertTrue(source("ui/screens/KeyboardFeaturesPage.kt").contains("R.string.keyboard_bottom_lift_fix_title"))
     }

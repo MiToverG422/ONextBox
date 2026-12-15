@@ -1,21 +1,30 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.view.View
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal object KeyboardFlagEmojiHooker {
     private const val TAG = "ONextBox-KeyboardEmoji"
 
     fun hook(loader: ClassLoader, apkPath: String) {
         val stateKey = "$TAG:dexkit-v3:targets@${System.identityHashCode(loader)}"
+        SystemUiHookActivation.installReversible(
+            stateKey, setOf(KeyboardFeatureSettings.Option.FlagEmoji.key),
+            enabled = LspConfig::isKeyboardFlagEmojiEnabledXposed,
+        ) { install(stateKey, loader, apkPath) }
+    }
+
+    private fun install(stateKey: String, loader: ClassLoader, apkPath: String) {
         val saved = DexTargetCache.restoredState(stateKey) as? Array<*>
         val hookKey = "$TAG@${System.identityHashCode(loader)}:flags"
         runCatching {
@@ -32,31 +41,29 @@ internal object KeyboardFlagEmojiHooker {
             (targets[11] as Array<*>).filterIsInstance<Method>().forEach { target ->
                 runCatching { ModernHookRuntime.requireModule().deoptimize(target) }
             }
-            ModernHookRegistry.installCompat(hookKey, collector, object : ModernMethodHook() {
-                private var applied = false
-                private var warned = false
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            val applied = AtomicBoolean()
+            val warned = AtomicBoolean()
+            ModernHookRegistry.installFast(hookKey, collector, HookInterceptor(
+                before = fun(param: HookCall) {
                     if (!LspConfig.isKeyboardFlagEmojiEnabledXposed()) return
                     runCatching {
                         val owner = ownerField.get(param.thisObject) ?: return
                         if (!category.declaringClass.isInstance(owner)) return
                         val selected = flowValue.invoke(category.invoke(owner))
                         if (!KeyboardFlagEmojiRules.shouldAugment(true, selected)) return
-                        models.supplement(param.args[0])?.let {
-                            param.args[0] = it
-                            if (!applied) {
-                                applied = true
+                        models.supplement(param[0])?.let {
+                            param[0] = it
+                            if (applied.compareAndSet(false, true)) {
                                 HookLog.i(TAG, "Native flag emoji panel augmented")
                             }
                         }
                     }.onFailure {
-                        if (!warned) {
-                            warned = true
+                        if (warned.compareAndSet(false, true)) {
                             HookLog.w(TAG, "Flag emoji payload changed, stock data retained", it)
                         }
                     }
-                }
-            })
+                },
+            ))
             HotReloadLifecycle.register(stateKey, capture = { targets })
             HookLog.i(TAG, "DexKit flag emoji panel hook installed: ${collector.declaringClass.name}.${collector.name}")
         }.onFailure {
