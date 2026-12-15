@@ -143,7 +143,7 @@ internal class OosLspModuleEntry(private val module: XposedModule) : XposedModul
         com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("CorePatchIntegration.hook") { CorePatchIntegration.hook(loader) }
         com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("VolumeStepsHooker.hook") { VolumeStepsHooker.hook(loader) }
         com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("MultiAppRestrictionHooker.system") { MultiAppRestrictionHooker.hookSystem(loader) }
-        com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ImmersiveNavigationHooker.hook") { ImmersiveNavigationHooker.hook() }
+        com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("ImmersiveNavigationHooker.hook") { ImmersiveNavigationHooker.hookSystemServer() }
         com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("FrameworkHooker.hook") { FrameworkHooker.hook(packageName = PACKAGE_SYSTEM, classLoader = loader) }
         com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("SideKeyHooker.hookSystemServer") { SideKeyHooker.hookSystemServer(loader) }
         com.mi.onextbox.diagnostics.RuntimeDiagnostics.measure("AppErrorTrackingHooker.hookSystemServer") { AppErrorTrackingHooker.hookSystemServer(loader) }

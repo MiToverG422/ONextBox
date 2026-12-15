@@ -11,7 +11,6 @@ import android.util.TypedValue
 import android.view.View
 import com.mi.onextbox.lsp.compat.HookConfigSnapshot
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernHotReloadSession
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Executable
 import java.util.WeakHashMap
@@ -41,21 +40,19 @@ internal object ImmersiveNavigationHooker {
         "com.android.systemui.navigationbar.gestural.NavigationHandle",
     )
 
-    fun hookSystemUi(loader: ClassLoader, oxygen15: Boolean = false) {
-        if (oxygen15) retireOxygen15ColorHooks()
+    fun hookSystemUi(loader: ClassLoader) {
         val immersive = LspConfig.KEY_IMMERSIVE_NAVIGATION
         val dimensions = LspConfig.KEY_NAVIGATION_HANDLE_CUSTOM_LENGTH
         val autoHide = LspConfig.KEY_NAVIGATION_HANDLE_AUTO_HIDE
         SystemUiHookActivation.installReversible("navigation:dimensions", setOf(immersive, dimensions),
             ::dimensionsEnabled, ::isLegacyResourceTarget) {
             installHooks("dimen")
-            if (oxygen15) Oxygen15HandleDimensions.install(loader)
         }
         SystemUiHookActivation.installReversible("navigation:booleans", setOf(immersive),
             LspConfig::isImmersiveNavigationEnabledXposed, ::isLegacyResourceTarget) { installHooks("bool") }
         SystemUiHookActivation.installReversible("navigation:colors", setOf(autoHide),
             LspConfig::isNavigationHandleAutoHideEnabledXposed, ::isLegacyResourceTarget) {
-            if (oxygen15) Oxygen15HandleAutoHide.install(loader) else installHooks("color")
+            installHooks("color")
         }
         SystemUiHookActivation.installReversible("navigation:opacity", setOf(dimensions),
             LspConfig::isNavigationHandleCustomLengthEnabledXposed,
@@ -64,50 +61,29 @@ internal object ImmersiveNavigationHooker {
         }
     }
 
-    // OOS 15 now fades the handle at draw time. A running older generation can
-    // still own the previous resource hooks even after the preference is switched off.
-    private fun retireOxygen15ColorHooks() {
-        val plan = ModernHotReloadSession.current ?: return
-        for (target in plan.previousTargets) {
-            val group = retiredOxygen15ColorGroup(target) ?: continue
-            plan.retireStableHook(target, "onextbox.systemui.v1:immersive-navigation:$group:${target.toGenericString()}")
-        }
-    }
-
-    internal fun retiredOxygen15ColorGroup(target: Executable): String? {
-        if (target.name !in colorMethods || target.parameterTypes.firstOrNull() != Integer.TYPE) return null
-        val parameters = target.parameterTypes
-        return when (target.declaringClass) {
-            Resources::class.java -> if (parameters.size == 1 ||
-                (parameters.size == 2 && parameters[1] == Resources.Theme::class.java)) "resources" else null
-            TypedArray::class.java -> if ((target.name == "getColor" && parameters.contentEquals(arrayOf(Integer.TYPE, Integer.TYPE))) ||
-                (target.name == "getColorStateList" && parameters.size == 1)) "typed-array" else null
-            else -> null
-        }
-    }
+    // This exact TypedArray overload identifies the previous combined resource group.
+    // Resources.getDimensionPixelSize alone is also used by the launcher radius feature.
 
     fun isLegacyResourceTarget(target: Executable) =
         target.declaringClass == TypedArray::class.java && target.name == "getLayoutDimension" &&
             target.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType, String::class.java))
 
-    fun hookOxygen15SystemServer() {
-        SystemUiHookActivation.installReversible("navigation:o15-server", setOf(LspConfig.KEY_IMMERSIVE_NAVIGATION),
-            LspConfig::isImmersiveNavigationEnabledXposed, ::isLegacyResourceTarget) {
-            // Replay the same resource overloads as the preceding system_server generation.
-            installHooks(migrateServerHooks = true)
+    fun hookSystemServer() {
+        val immersive = LspConfig.KEY_IMMERSIVE_NAVIGATION
+        // Previous C17 servers attached all three families together. Replay that
+        // exact set during handoff, then drop any family the host no longer uses.
+        SystemUiHookActivation.installReversible("navigation:server-insets", setOf(immersive),
+            LspConfig::isImmersiveNavigationEnabledXposed, ::isLegacyResourceTarget,
+        ) {
+            installHooks("dimen", migrateServerHooks = true)
+            installHooks("bool", migrateServerHooks = true)
         }
-    }
-
-    fun hook(classLoader: ClassLoader? = null) {
-        if (!LspConfig.isImmersiveNavigationEnabledXposed() &&
-            !LspConfig.isNavigationHandleCustomLengthEnabledXposed() &&
-            !LspConfig.isNavigationHandleAutoHideEnabledXposed()
-        ) return
-        runCatching { installHooks() }
-            .onFailure { HookLog.w("ImmersiveNavigation", "Navigation resource hooks unavailable", it) }
-        if (classLoader != null && LspConfig.isNavigationHandleCustomLengthEnabledXposed()) {
-            installOpacityHooks(classLoader)
-        }
+        SystemUiHookActivation.installReversible("navigation:server-colors",
+            setOf(immersive, LspConfig.KEY_NAVIGATION_HANDLE_AUTO_HIDE),
+            enabled = { LspConfig.isImmersiveNavigationEnabledXposed() &&
+                LspConfig.isNavigationHandleAutoHideEnabledXposed() },
+            legacyTarget = ::isLegacyResourceTarget,
+        ) { installHooks("color", migrateServerHooks = true) }
     }
 
     private fun installOpacityHooks(classLoader: ClassLoader) {

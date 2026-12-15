@@ -88,36 +88,6 @@ internal object BackGestureHooker {
 
     private fun field(type: Class<*>, name: String): Field = type.getDeclaredField(name).apply { isAccessible = true }
 
-    fun hookOxygen15Area(loader: ClassLoader) {
-        val motion = MotionRouting(loader, { BackGestureSettings.xposed().copy(aosp = false) }, oxygen15 = true)
-        SystemUiHookActivation.installReversible(
-            "$TAG:o15-motion", setOf(BackGestureSettings.AREA, BackGestureSettings.RELEASE),
-            { BackGestureSettings.xposed().gestureHooks }, canDeactivate = motion::canDetach,
-        ) { motion.install(0) }
-        SystemUiHookActivation.installReversible(
-            "$TAG:o15-area", setOf(BackGestureSettings.AREA), { BackGestureSettings.xposed().area },
-        ) { installArea(loader) }
-        SystemUiHookActivation.installReversible(
-            "$TAG:o15-release", setOf(BackGestureSettings.RELEASE), { BackGestureSettings.xposed().release },
-            canDeactivate = motion::canDetach,
-        ) { installRelease(loader, 0, O15_MANAGER) }
-        SystemUiHookActivation.installReversible(
-            "$TAG:o15-haptics", setOf(BackGestureSettings.HAPTICS),
-            { BackGestureSettings.xposed().haptics == 0 },
-        ) {
-            val side = loader.loadClass("com.oplus.systemui.navigationbar.gesture.sidegesture.SideGestureNavView")
-            val update = side.getDeclaredMethod("onUpdateGestureView", loader.loadClass(POINT))
-            val perform = loader.loadClass(VIBRATION).getDeclaredMethod("onPerformHapticFeedback")
-            install(update) { chain ->
-                withFeedback(chain.thisObject as View, { true }) { chain.proceed() }
-            }
-            install(perform) { chain ->
-                val view = feedback.get()
-                if (view == null || emitting.get() == true || !emit(view, 0, false)) chain.proceed() else null
-            }
-        }
-    }
-
     private fun installArea(loader: ClassLoader) {
         val detector = loader.loadClass(DETECTOR)
         val config = loader.loadClass(CONFIG)
@@ -164,15 +134,14 @@ internal object BackGestureHooker {
         }.onFailure { frame.session.accepted = false }
     }
 
-    private class MotionRouting(private val loader: ClassLoader, private val current: () -> BackGestureSettings.State,
-                                private val oxygen15: Boolean = false) {
+    private class MotionRouting(private val loader: ClassLoader, private val current: () -> BackGestureSettings.State) {
         private val sessions = WeakHashMap<Any, Session>()
         private val detector by lazy { loader.loadClass(DETECTOR) }
-        private val manager by lazy { loader.loadClass(if (oxygen15) O15_MANAGER else MANAGER) }
+        private val manager by lazy { loader.loadClass(MANAGER) }
         private val owner by lazy { field(detector, "mSideGestureViewManager") }
         private val allowed by lazy { field(detector, "mAllowGesture") }
-        private val leftNav by lazy { field(manager, if (oxygen15) "mNavLeftView" else "navLeftView") }
-        private val rightNav by lazy { field(manager, if (oxygen15) "mNavRightView" else "navRightView") }
+        private val leftNav by lazy { field(manager, "navLeftView") }
+        private val rightNav by lazy { field(manager, "navRightView") }
         private val nativePoint by lazy {
             runCatching { NativePoint(loader) }
                 .onFailure { HookLog.w(TAG, "Gesture release contract unavailable", it) }.getOrNull()
@@ -181,8 +150,7 @@ internal object BackGestureHooker {
         private var lastReleaseInput = 0L
 
         fun install(legacySlot: Int) {
-            val input = if (oxygen15) detector.getDeclaredMethod("onMotionEventImpl", MotionEvent::class.java)
-                else detector.getDeclaredMethod("onMotionEventImpl", MotionEvent::class.java, Map::class.java)
+            val input = detector.getDeclaredMethod("onMotionEventImpl", MotionEvent::class.java, Map::class.java)
             BackGestureHooker.install(input, legacySlot) { chain ->
                 val host = chain.thisObject ?: return@install chain.proceed()
                 val event = chain.args.firstOrNull() as? MotionEvent ?: return@install chain.proceed()

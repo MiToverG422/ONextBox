@@ -62,7 +62,7 @@ class AospBackPanelHookContractTest {
         val config = source("lsp/LspConfig.kt")
         assertTrue(config.contains("LspPreferenceStore.readBoolean(context, KEY_AOSP_BACK_PANEL, false)"))
         assertTrue(config.contains("setAospBackPanelEnabled(context, false)"))
-        assertTrue(config.contains("value = if (isAospBackPanelEnabled(context)) \"1\" else \"0\""))
+        assertTrue(config.contains("LspXposedReads.boolean(KEY_AOSP_BACK_PANEL, false)"))
         assertSystemUiColorOs17Registration("AospBackPanelHooker")
         val page = source("ui/screens/SystemUiFeaturesPage.kt")
         val nativePage = page.substringAfter("FeaturePageMode.SystemUiNative ->")
