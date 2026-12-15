@@ -1,5 +1,6 @@
 package com.mi.onextbox.lsp.compat
 
+import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -89,7 +90,7 @@ internal object ModernReflect {
     ): XposedInterfaceHandle {
         val request = parseHookRequest(parameterTypesAndCallback, targetClass.classLoader)
         val method = findMethodExact(targetClass, methodName, request.parameterTypes)
-        return XposedInterfaceHandle(ModernHookBridge.hookMethod(method, request.callback))
+        return XposedInterfaceHandle(ModernHookBridge.hookMethodFast(method, request.callback))
     }
 
     fun findAndHookMethod(
@@ -101,7 +102,7 @@ internal object ModernReflect {
         val targetClass = findClass(className, classLoader)
         val request = parseHookRequest(parameterTypesAndCallback, classLoader)
         val method = findMethodExact(targetClass, methodName, request.parameterTypes)
-        return XposedInterfaceHandle(ModernHookBridge.hookMethod(method, request.callback))
+        return XposedInterfaceHandle(ModernHookBridge.hookMethodFast(method, request.callback))
     }
 
     /** Keeps the framework handle opaque to feature code. */
@@ -109,13 +110,13 @@ internal object ModernReflect {
 
     private data class HookRequest(
         val parameterTypes: Array<Class<*>>,
-        val callback: ModernMethodHook,
+        val callback: XposedInterface.Hooker,
     )
 
     private fun parseHookRequest(values: Array<out Any?>, loader: ClassLoader?): HookRequest {
         require(values.isNotEmpty()) { "Hook callback is missing" }
-        val callback = values.last() as? ModernMethodHook
-            ?: throw IllegalArgumentException("Last hook argument must be ModernMethodHook")
+        val callback = values.last() as? XposedInterface.Hooker
+            ?: throw IllegalArgumentException("Last hook argument must be XposedInterface.Hooker")
         val parameterTypes = values.dropLast(1).map { value ->
             when (value) {
                 is Class<*> -> value

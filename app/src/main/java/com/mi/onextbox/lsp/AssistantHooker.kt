@@ -1,5 +1,8 @@
 package com.mi.onextbox.lsp
 
+import io.github.libxposed.api.XposedInterface
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.Application
@@ -23,10 +26,9 @@ import android.os.Vibrator
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
-import com.mi.onextbox.lsp.compat.ModernHookBridge as XposedBridge
+import com.mi.onextbox.lsp.compat.ModernHookBridge
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook as XC_MethodHook
-import com.mi.onextbox.lsp.compat.ModernReflect as XposedHelpers
+import com.mi.onextbox.lsp.compat.ModernReflect
 import java.lang.reflect.Method
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
@@ -163,7 +165,7 @@ object AssistantHooker {
                     when (name) {
                         SYSTEM_UI_PACKAGE -> {
                             hookSystemUiExperimentalRoutes(loader)
-                            if (isLegacyGestureCircleEnabled() && !LspConfig.isAssistantNativeCircleEnabledXposed()) {
+                            if (LspConfig.isAssistantGestureCircleC17EnabledXposed() && !LspConfig.isAssistantNativeCircleEnabledXposed()) {
                                 hookGestureBar(loader)
                             }
                         }
@@ -193,7 +195,7 @@ object AssistantHooker {
             hookVoiceInteractionServiceRepair(packageName, classLoader)
         }
         if (!nativePowerEnabled && LspConfig.isAssistantNativeCircleEnabledXposed()) {
-            XposedHelpers.findClassIfExists(
+            ModernReflect.findClassIfExists(
                 "com.android.server.voiceinteraction.VoiceInteractionManagerService\$" +
                     "VoiceInteractionManagerServiceStub",
                 classLoader,
@@ -208,11 +210,11 @@ object AssistantHooker {
     private fun hookSystemUi(classLoader: ClassLoader) {
         val nativePowerEnabled = LspConfig.isAssistantNativePowerEnabledXposed()
         val nativeCircleEnabled = LspConfig.isAssistantNativeCircleEnabledXposed()
-        val legacyCircleEnabled = isLegacyGestureCircleEnabled()
-        if (!nativePowerEnabled && !nativeCircleEnabled && !legacyCircleEnabled) return
+        val gestureCircleEnabled = LspConfig.isAssistantGestureCircleC17EnabledXposed()
+        if (!nativePowerEnabled && !nativeCircleEnabled && !gestureCircleEnabled) return
         hookSystemUiAttachRetry()
         hookSystemUiExperimentalRoutes(classLoader)
-        if (legacyCircleEnabled && !nativeCircleEnabled) {
+        if (gestureCircleEnabled && !nativeCircleEnabled) {
             hookGestureBar(classLoader)
         }
     }
@@ -223,7 +225,7 @@ object AssistantHooker {
         hookContextualSearchSystemFeature(LAUNCHER_PACKAGE, classLoader)
         hookLauncherAssistantAvailability(classLoader)
 
-        val featureClass = XposedHelpers.findClassIfExists(
+        val featureClass = ModernReflect.findClassIfExists(
             "com.android.common.config.FeatureOption",
             classLoader,
         ) ?: return
@@ -231,16 +233,16 @@ object AssistantHooker {
         if (!installedHooks.add(key)) return
         runCatching {
             listOf("isSupportCircleToSearch", "isSupportGemini").forEach { methodName ->
-                XposedBridge.hookAllMethods(
+                ModernHookBridge.hookAllMethods(
                     featureClass,
                     methodName,
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
+                    HookInterceptor(
+                        before = fun(param: HookCall) {
                             if (LspConfig.isAssistantNativeCircleEnabledXposed()) {
                                 param.result = true
                             }
-                        }
-                    },
+                        },
+                    ),
                 )
             }
             log("Enabled the ColorOS 17 launcher Circle to Search and Gemini feature gates")
@@ -255,7 +257,7 @@ object AssistantHooker {
 
     /** Assistant availability reporting. */
     private fun hookLauncherAssistantAvailability(classLoader: ClassLoader) {
-        val serviceClass = XposedHelpers.findClassIfExists(
+        val serviceClass = ModernReflect.findClassIfExists(
             "com.android.quickstep.TouchInteractionService",
             classLoader,
         ) ?: return
@@ -270,17 +272,17 @@ object AssistantHooker {
                 val key = "launcher:assistant-available:${method.toGenericString()}"
                 if (!installedHooks.add(key)) return@forEach
                 runCatching {
-                    XposedBridge.hookMethod(
+                    ModernHookBridge.hookMethodFast(
                         method,
-                        object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
+                        HookInterceptor(
+                            before = fun(param: HookCall) {
                                 if (!LspConfig.isAssistantNativeCircleEnabledXposed()) return
                                 val context = findContext(param.thisObject) ?: return
                                 if (!isGestureCornerAssistantEnabled(context)) return
                                 if (resolveDefaultAssistant(context) == null) return
-                                param.args[0] = true
-                            }
-                        },
+                                param[0] = true
+                            },
+                        ),
                     )
                     log("Restored the C17 launcher corner-assistant availability signal")
                 }.onFailure {
@@ -292,7 +294,7 @@ object AssistantHooker {
 
     /** Fallback assistant routing after gesture recognition. */
     private fun hookLauncherNativeCircleEntry(classLoader: ClassLoader) {
-        val companionClass = XposedHelpers.findClassIfExists(
+        val companionClass = ModernReflect.findClassIfExists(
             "com.android.quickstep.inputconsumers.OplusCuiInputConsumer\$Companion",
             classLoader,
         ) ?: return
@@ -308,13 +310,13 @@ object AssistantHooker {
                 val key = "launcher:native-circle-entry:${method.toGenericString()}"
                 if (!installedHooks.add(key)) return@forEach
                 runCatching {
-                    XposedBridge.hookMethod(
+                    ModernHookBridge.hookMethodFast(
                         method,
-                        object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
+                        HookInterceptor(
+                            before = fun(param: HookCall) {
                                 if (!LspConfig.isAssistantNativeCircleEnabledXposed()) return
-                                val startType = param.args.getOrNull(0) as? Int ?: return
-                                val context = param.args.getOrNull(1) as? Context ?: return
+                                val startType = param.argOrNull(0) as? Int ?: return
+                                val context = param.argOrNull(1) as? Context ?: return
                                 if (!isGestureCircleToSearchEnabled(context)) return
                                 val invocationType =
                                     if (startType == 93) {
@@ -328,8 +330,8 @@ object AssistantHooker {
                                     invocationType = invocationType,
                                 )
                                 param.result = null
-                            }
-                        },
+                            },
+                        ),
                     )
                     log("Hooked the ColorOS 17 launcher native assistant entry")
                 }.onFailure {
@@ -346,18 +348,18 @@ object AssistantHooker {
     ) {
         val launch = Runnable {
             runCatching {
-                val proxyClass = XposedHelpers.findClass(
+                val proxyClass = ModernReflect.findClass(
                     "com.android.quickstep.pb",
                     classLoader,
                 )
                 val holder = readStaticField(proxyClass, "T")
                     ?: error("SystemUiProxy holder is unavailable")
-                val proxy = XposedHelpers.callMethod(holder, "get", context)
+                val proxy = ModernReflect.callMethod(holder, "get", context)
                     ?: error("SystemUiProxy is unavailable")
                 val bundle = Bundle().apply {
                     putInt("invocation_type", invocationType)
                 }
-                XposedHelpers.callMethod(proxy, "startAssistant", bundle)
+                ModernReflect.callMethod(proxy, "startAssistant", bundle)
                 log("Forwarded launcher assistant invocation type $invocationType to SystemUI")
             }.onFailure {
                 log("Failed to forward the launcher assistant invocation to SystemUI", it)
@@ -367,20 +369,20 @@ object AssistantHooker {
         // Match C17's own recents-animation hand-off. If an OEM field changes in a later build,
         // launching immediately is safer than falling back to the domestic Breeno service.
         val queued = runCatching {
-            val stateClass = XposedHelpers.findClass("com.android.quickstep.s5", classLoader)
+            val stateClass = ModernReflect.findClass("com.android.quickstep.s5", classLoader)
             val recentsAnimationFinished =
                 readStaticField(stateClass, "f19468r") as? Boolean ?: true
             if (recentsAnimationFinished) return@runCatching false
 
-            val serviceClass = XposedHelpers.findClass(
+            val serviceClass = ModernReflect.findClass(
                 "com.android.quickstep.OplusBaseTouchInteractionService",
                 classLoader,
             )
             val service = readStaticField(serviceClass, "f18246c0")
                 ?: return@runCatching false
-            val gestureState = XposedHelpers.callMethod(service, "t")
+            val gestureState = ModernReflect.callMethod(service, "t")
                 ?: return@runCatching false
-            XposedHelpers.callMethod(gestureState, "x", launch)
+            ModernReflect.callMethod(gestureState, "x", launch)
             true
         }.getOrDefault(false)
         if (!queued) launch.run()
@@ -411,7 +413,7 @@ object AssistantHooker {
     }
 
     private fun hookSettingsPowerMenuDetails(classLoader: ClassLoader) {
-        val controllerClass = XposedHelpers.findClassIfExists(
+        val controllerClass = ModernReflect.findClassIfExists(
             "com.oplus.settings.feature.convenient.PowerMenuPreferenceController",
             classLoader,
         )
@@ -421,16 +423,16 @@ object AssistantHooker {
                 val key = "settings:power-menu-details:${method.toGenericString()}"
                 if (!installedHooks.add(key)) return@forEach
                 runCatching {
-                    XposedBridge.hookMethod(
+                    ModernHookBridge.hookMethodFast(
                         method,
-                        object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
+                        HookInterceptor(
+                            before = fun(param: HookCall) {
                                 if (!LspConfig.isAssistantNativePowerEnabledXposed()) return
                                 val context = findContext(param.thisObject) ?: return
                                 openNativePowerMenuSettings(context)
                                 param.result = null
-                            }
-                        },
+                            },
+                        ),
                     )
                 }.onFailure {
                     installedHooks.remove(key)
@@ -438,7 +440,7 @@ object AssistantHooker {
                 }
             }
 
-        val utilsClass = XposedHelpers.findClassIfExists(
+        val utilsClass = ModernReflect.findClassIfExists(
             "com.android.settings.gestures.PowerMenuSettingsUtils",
             classLoader,
         ) ?: return
@@ -451,13 +453,13 @@ object AssistantHooker {
             val key = "settings:power-menu-utils:$methodName"
             if (!installedHooks.add(key)) return@forEach
             runCatching {
-                XposedBridge.hookAllMethods(
+                ModernHookBridge.hookAllMethods(
                     utilsClass,
                     methodName,
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
+                    HookInterceptor(
+                        before = fun(param: HookCall) {
                             if (!LspConfig.isAssistantNativePowerEnabledXposed()) return
-                            val context = param.args.firstOrNull() as? Context ?: return
+                            val context = param.argOrNull(0) as? Context ?: return
                             when (methodName) {
                                 "isLongPressPowerSettingAvailable" -> param.result = true
                                 "isLongPressPowerForAssistantEnabled" ->
@@ -473,8 +475,8 @@ object AssistantHooker {
                                     param.result = true
                                 }
                             }
-                        }
-                    },
+                        },
+                    ),
                 )
             }.onFailure {
                 installedHooks.remove(key)
@@ -519,23 +521,23 @@ object AssistantHooker {
     }
 
     private fun hookSettingsCircleToSearchFeature(classLoader: ClassLoader) {
-        val featureClass = XposedHelpers.findClassIfExists(
+        val featureClass = ModernReflect.findClassIfExists(
             "com.oplus.settings.utils.CustomizeFeatureUtils",
             classLoader,
         ) ?: return
         val key = "settings:native-circle-feature"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 featureClass,
                 "isSupportCircleToSearch",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (LspConfig.isAssistantNativeCircleEnabledXposed()) {
                             param.result = true
                         }
-                    }
-                },
+                    },
+                ),
             )
             log("Enabled the ColorOS 17 Circle to Search settings category")
         }.onFailure {
@@ -545,23 +547,23 @@ object AssistantHooker {
     }
 
     private fun hookSettingsBreenoSpeechFeature(classLoader: ClassLoader) {
-        val featureClass = XposedHelpers.findClassIfExists(
+        val featureClass = ModernReflect.findClassIfExists(
             "com.oplus.settings.utils.FeatureUtils",
             classLoader,
         ) ?: return
         val key = "settings:disable-breeno-speech-feature"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 featureClass,
                 "isSupportSpeechAssist",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (isAnyNativeAssistantEnabled()) {
                             param.result = false
                         }
-                    }
-                },
+                    },
+                ),
             )
             log("Disabled the conflicting Breeno navigation assistant setting")
         }.onFailure {
@@ -592,7 +594,7 @@ object AssistantHooker {
 
     /** Keep the international one-time tutorial complete instead of resetting it on every radio change. */
     private fun hookSystemUiAssistantTutorialState(classLoader: ClassLoader) {
-        val observerClass = XposedHelpers.findClassIfExists(
+        val observerClass = ModernReflect.findClassIfExists(
             "com.oplus.systemui.shutdown.observer.AssistSettingObserver",
             classLoader,
         )
@@ -600,16 +602,16 @@ object AssistantHooker {
             val key = "systemui:assistant-tutorial-observer"
             if (installedHooks.add(key)) {
                 runCatching {
-                    XposedBridge.hookAllMethods(
+                    ModernHookBridge.hookAllMethods(
                         observerClass,
                         "onChange",
-                        object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
+                        HookInterceptor(
+                            before = fun(param: HookCall) {
                                 if (LspConfig.isAssistantNativePowerEnabledXposed()) {
                                     param.result = null
                                 }
-                            }
-                        },
+                            },
+                        ),
                     )
                 }.onFailure {
                     installedHooks.remove(key)
@@ -618,19 +620,19 @@ object AssistantHooker {
             }
         }
 
-        val managerClass = XposedHelpers.findClassIfExists(
+        val managerClass = ModernReflect.findClassIfExists(
             "com.oplus.systemui.shutdown.AssistManagerImpl",
             classLoader,
         ) ?: return
         val key = "systemui:assistant-tutorial-migration"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllConstructors(
+            ModernHookBridge.hookAllConstructors(
                 managerClass,
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (!LspConfig.isAssistantNativePowerEnabledXposed()) return
-                        val context = param.args.firstOrNull() as? Context
+                        val context = param.argOrNull(0) as? Context
                             ?: findContext(param.thisObject)
                             ?: return
                         val resolver = context.contentResolver
@@ -653,8 +655,8 @@ object AssistantHooker {
                             )
                             log("Migrated the already-seen C17 assistant tutorial state")
                         }
-                    }
-                },
+                    },
+                ),
             )
         }.onFailure {
             installedHooks.remove(key)
@@ -664,23 +666,23 @@ object AssistantHooker {
 
 /** SystemUI assistant feature accessor, overriding cached domestic-route results. */
     private fun hookSystemUiBreenoAssistantFeature(classLoader: ClassLoader) {
-        val featureClass = XposedHelpers.findClassIfExists(
+        val featureClass = ModernReflect.findClassIfExists(
             "com.oplusos.systemui.common.feature.ShutdownFeatureOption",
             classLoader,
         ) ?: return
         val key = "systemui:disable-breeno-power-assistant"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 featureClass,
                 "isBreenoAsVoiceAssistant",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (LspConfig.isAssistantNativePowerEnabledXposed()) {
                             param.result = false
                         }
-                    }
-                },
+                    },
+                ),
             )
             log("Disabled the cached Breeno power-button assistant route in SystemUI")
         }.onFailure {
@@ -691,7 +693,7 @@ object AssistantHooker {
 
 /** Assistant invocation region gate, scoped to the current request rather than global SystemUI state. */
     private fun hookNativeAssistantSystemUiGate(classLoader: ClassLoader) {
-        val assistManagerClass = XposedHelpers.findClassIfExists(
+        val assistManagerClass = ModernReflect.findClassIfExists(
             "com.android.systemui.assist.AssistManager",
             classLoader,
         )
@@ -699,23 +701,22 @@ object AssistantHooker {
             val key = "systemui:native-assistant-route-scope"
             if (installedHooks.add(key)) {
                 runCatching {
-                    val routeHook = object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
-                                val enabled = isEnabledNativeInvocation(param.args.firstOrNull())
+                    val routeHook = HookInterceptor(
+                        before = fun(param: HookCall) {
+                                val enabled = isEnabledNativeInvocation(param.argOrNull(0))
                                 val frames = nativeAssistantRouteFrames.get()
                                     ?: ArrayDeque<Boolean>().also(nativeAssistantRouteFrames::set)
                                 frames.addLast(enabled)
                                 if (!enabled) return
                                 val invocationType =
-                                    (param.args.firstOrNull() as? Bundle)
+                                    (param.argOrNull(0) as? Bundle)
                                         ?.getInt("invocation_type", 0)
                                 log("SystemUI received native assistant invocation type $invocationType")
                                 nativeAssistantRouteDepth.set(
                                     (nativeAssistantRouteDepth.get() ?: 0) + 1,
                                 )
-                            }
-
-                            override fun afterHookedMethod(param: MethodHookParam) {
+                            },
+                        after = fun(param: HookCall) {
                                 val frames = nativeAssistantRouteFrames.get() ?: return
                                 val enabled = frames.pollLast() ?: false
                                 if (frames.isEmpty()) nativeAssistantRouteFrames.remove()
@@ -726,13 +727,9 @@ object AssistantHooker {
                                 } else {
                                     nativeAssistantRouteDepth.remove()
                                 }
-                            }
-                        }
-                    if (SystemAdaptationDetector.current() == SystemAdaptationVersion.ColorOs16) {
-                        val entry = assistManagerClass.getDeclaredMethod("startAssist", Bundle::class.java)
-                        check(entry.returnType == Void.TYPE)
-                        XposedBridge.hookMethod(entry, routeHook)
-                    } else XposedBridge.hookAllMethods(assistManagerClass, "startAssist\$1", routeHook)
+                            },
+                    )
+                    ModernHookBridge.hookAllMethods(assistManagerClass, "startAssist\$1", routeHook)
                     log("Hooked the ColorOS 17 SystemUI native assistant route")
                 }.onFailure {
                     installedHooks.remove(key)
@@ -741,23 +738,23 @@ object AssistantHooker {
             }
         }
 
-        val featureClass = XposedHelpers.findClassIfExists(
+        val featureClass = ModernReflect.findClassIfExists(
             "com.oplusos.systemui.common.feature.FeatureOption",
             classLoader,
         ) ?: return
         val key = "systemui:native-assistant-exp-gate"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 featureClass,
                 "isExpRegion",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    before = fun(param: HookCall) {
                         if ((nativeAssistantRouteDepth.get() ?: 0) > 0) {
                             param.result = true
                         }
-                    }
-                },
+                    },
+                ),
             )
         }.onFailure {
             installedHooks.remove(key)
@@ -788,7 +785,7 @@ object AssistantHooker {
 
 /** Contextual-search interceptor for invocation types 8/1000, other assistant requests keep their normal route. */
     private fun hookSystemUiCircleToSearchInterceptor(classLoader: ClassLoader) {
-        val managerClass = XposedHelpers.findClassIfExists(
+        val managerClass = ModernReflect.findClassIfExists(
             "com.android.systemui.navigationbar.otherbusiness.circlesearch." +
                 "OplusCircleToSearchManagerEx",
             classLoader,
@@ -796,15 +793,15 @@ object AssistantHooker {
         val key = "systemui:native-circle-interceptor"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 managerClass,
                 "interceptStartAssistInternal",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (!LspConfig.isAssistantNativeCircleEnabledXposed()) return
                         val context = findContext(param.thisObject) ?: systemContext
                         if (!isGestureCircleToSearchEnabled(context)) return
-                        val bundle = param.args.firstOrNull() as? Bundle ?: return
+                        val bundle = param.argOrNull(0) as? Bundle ?: return
                         val invocationType = bundle.getInt("invocation_type", 0)
                         if (invocationType != INVOCATION_TYPE_CIRCLE_TO_SEARCH &&
                             invocationType != INVOCATION_TYPE_CIRCLE_TO_SEARCH_ALTERNATE
@@ -818,8 +815,8 @@ object AssistantHooker {
                         if (triggered) {
                             param.result = true
                         }
-                    }
-                },
+                    },
+                ),
             )
             log("Hooked the C17 SystemUI contextual-search interceptor")
         }.onFailure {
@@ -834,7 +831,7 @@ object AssistantHooker {
             "com.android.server.content.OplusFeatureConfigManagerService",
         )
         classNames.forEach { className ->
-            val cls = XposedHelpers.findClassIfExists(className, classLoader) ?: return@forEach
+            val cls = ModernReflect.findClassIfExists(className, classLoader) ?: return@forEach
             cls.declaredMethods
                 .filter { method ->
                     method.name in setOf("hasFeature", "hasFeatureMap") &&
@@ -845,11 +842,11 @@ object AssistantHooker {
                     val key = "$packageName:native-assistant-feature:${method.toGenericString()}"
                     if (!installedHooks.add(key)) return@forEach
                     runCatching {
-                        XposedBridge.hookMethod(
+                        ModernHookBridge.hookMethodFast(
                             method,
-                            object : XC_MethodHook() {
-                                override fun beforeHookedMethod(param: MethodHookParam) {
-                                    val featureName = param.args.firstOrNull() as? String ?: return
+                            HookInterceptor(
+                                before = fun(param: HookCall) {
+                                    val featureName = param.argOrNull(0) as? String ?: return
                                     if (shouldSuppressBreenoSpeechFeature(packageName) &&
                                         featureName == BREENO_SPEECH_FEATURE
                                     ) {
@@ -868,8 +865,8 @@ object AssistantHooker {
                                         // both absent selects POWER_VOLUMEUP (immediate) / POWER.
                                         param.result = false
                                     }
-                                }
-                            },
+                                },
+                            ),
                         )
                     }.onFailure {
                         installedHooks.remove(key)
@@ -890,7 +887,7 @@ object AssistantHooker {
             LspConfig.isAssistantNativeCircleEnabledXposed()
 
     private fun hookGoogleAssistantAppFeature(classLoader: ClassLoader) {
-        val providerClass = XposedHelpers.findClassIfExists(
+        val providerClass = ModernReflect.findClassIfExists(
             "com.oplus.coreapp.appfeature.AppFeatureProviderUtils",
             classLoader,
         )
@@ -904,16 +901,16 @@ object AssistantHooker {
                 val key = "systemui:native-assistant-app-feature:${method.toGenericString()}"
                 if (!installedHooks.add(key)) return@forEach
                 runCatching {
-                    XposedBridge.hookMethod(
+                    ModernHookBridge.hookMethodFast(
                         method,
-                        object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
+                        HookInterceptor(
+                            before = fun(param: HookCall) {
                                 if (!LspConfig.isAssistantNativePowerEnabledXposed()) return
-                                if (param.args.any { it == GOOGLE_ASSISTANT_APP_FEATURE }) {
+                                if (param.argumentsView.any { it == GOOGLE_ASSISTANT_APP_FEATURE }) {
                                     param.result = true
                                 }
-                            }
-                        },
+                            },
+                        ),
                     )
                 }.onFailure {
                     installedHooks.remove(key)
@@ -921,7 +918,7 @@ object AssistantHooker {
                 }
             }
 
-        val optionClass = XposedHelpers.findClassIfExists(
+        val optionClass = ModernReflect.findClassIfExists(
             "com.oplusos.systemui.common.feature.QSFeatureOption",
             classLoader,
         ) ?: return
@@ -929,16 +926,16 @@ object AssistantHooker {
         val key = "systemui:native-assistant-option"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 optionClass,
                 "loadAppFeature",
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (LspConfig.isAssistantNativePowerEnabledXposed()) {
                             forceStaticBoolean(optionClass, "isGoogleAssistantSupport", true)
                         }
-                    }
-                },
+                    },
+                ),
             )
         }.onFailure {
             installedHooks.remove(key)
@@ -961,7 +958,7 @@ object AssistantHooker {
             }
         }
         classNames.forEach { className ->
-            val cls = XposedHelpers.findClassIfExists(className, classLoader) ?: return@forEach
+            val cls = ModernReflect.findClassIfExists(className, classLoader) ?: return@forEach
             cls.declaredMethods
                 .filter { method ->
                     method.name == "hasSystemFeature" &&
@@ -973,16 +970,16 @@ object AssistantHooker {
                         "$packageName:contextual-search-system-feature:${method.toGenericString()}"
                     if (!installedHooks.add(key)) return@forEach
                     runCatching {
-                        XposedBridge.hookMethod(
+                        ModernHookBridge.hookMethodFast(
                             method,
-                            object : XC_MethodHook() {
-                                override fun beforeHookedMethod(param: MethodHookParam) {
+                            HookInterceptor(
+                                before = fun(param: HookCall) {
                                     if (!LspConfig.isAssistantNativeCircleEnabledXposed()) return
-                                    if (param.args.firstOrNull() == CONTEXTUAL_SEARCH_SYSTEM_FEATURE) {
+                                    if (param.argOrNull(0) == CONTEXTUAL_SEARCH_SYSTEM_FEATURE) {
                                         param.result = true
                                     }
-                                }
-                            },
+                                },
+                            ),
                         )
                     }.onFailure {
                         installedHooks.remove(key)
@@ -993,11 +990,11 @@ object AssistantHooker {
     }
 
     private fun hookNativeCircleSystemUi(classLoader: ClassLoader) {
-        val customizeClass = XposedHelpers.findClassIfExists(
+        val customizeClass = ModernReflect.findClassIfExists(
             "com.oplusos.systemui.common.feature.CustomizeFeatureOption",
             classLoader,
         )
-        val featureClass = XposedHelpers.findClassIfExists(
+        val featureClass = ModernReflect.findClassIfExists(
             "com.oplusos.systemui.common.feature.FeatureOption",
             classLoader,
         )
@@ -1008,11 +1005,11 @@ object AssistantHooker {
             val key = "systemui:native-circle-feature-option"
             if (installedHooks.add(key)) {
                 runCatching {
-                    XposedBridge.hookAllMethods(
+                    ModernHookBridge.hookAllMethods(
                         featureClass,
                         "init",
-                        object : XC_MethodHook() {
-                            override fun afterHookedMethod(param: MethodHookParam) {
+                        HookInterceptor(
+                            after = fun(param: HookCall) {
                                 if (LspConfig.isAssistantNativeCircleEnabledXposed()) {
                                     forceStaticBoolean(
                                         customizeClass,
@@ -1020,8 +1017,8 @@ object AssistantHooker {
                                         true,
                                     )
                                 }
-                            }
-                        },
+                            },
+                        ),
                     )
                 }.onFailure {
                     installedHooks.remove(key)
@@ -1040,7 +1037,7 @@ object AssistantHooker {
             "com.oplus.systemui.navigationbar.gesture.otherbusiness.SpeedChassistMainBusiness",
             "com.oplus.systemui.navigationbar.ocrscreen.OplusOcrScreenBusiness",
         ).forEach { className ->
-            val businessClass = XposedHelpers.findClassIfExists(className, classLoader)
+            val businessClass = ModernReflect.findClassIfExists(className, classLoader)
                 ?: return@forEach
             hookNativeCircleSystemUiBusiness(businessClass, classLoader)
         }
@@ -1053,11 +1050,11 @@ object AssistantHooker {
         val key = "systemui:native-circle-business:${businessClass.name}"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 businessClass,
                 "onLongPressed",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (!LspConfig.isAssistantNativeCircleEnabledXposed()) return
                         val context = findContext(param.thisObject) ?: systemContext
                         if (!isGestureCircleToSearchEnabled(context)) return
@@ -1070,8 +1067,8 @@ object AssistantHooker {
                             // have already run in C17. Suppress only the final Breeno/OCR action.
                             param.result = null
                         }
-                    }
-                },
+                    },
+                ),
             )
             log("Hooked C17 gesture-bar recognition: ${businessClass.name}")
         }.onFailure {
@@ -1085,17 +1082,17 @@ object AssistantHooker {
         invocationType: Int,
     ): Boolean {
         return runCatching {
-            val dependencyClass = XposedHelpers.findClass(
+            val dependencyClass = ModernReflect.findClass(
                 "com.android.systemui.Dependency",
                 classLoader,
             )
-            val assistManagerClass = XposedHelpers.findClass(
+            val assistManagerClass = ModernReflect.findClass(
                 "com.android.systemui.assist.AssistManager",
                 classLoader,
             )
             val dependency = readStaticField(dependencyClass, "sDependency")
                 ?: error("SystemUI Dependency is unavailable")
-            val assistManager = XposedHelpers.callMethod(
+            val assistManager = ModernReflect.callMethod(
                 dependency,
                 "getDependencyInner",
                 assistManagerClass,
@@ -1103,7 +1100,7 @@ object AssistantHooker {
             val bundle = Bundle().apply {
                 putInt("invocation_type", invocationType)
             }
-            XposedHelpers.callMethod(assistManager, "startAssist\$1", bundle)
+            ModernReflect.callMethod(assistManager, "startAssist\$1", bundle)
             log("Forwarded gesture-bar invocation type $invocationType inside SystemUI")
             true
         }.onFailure {
@@ -1127,7 +1124,7 @@ object AssistantHooker {
             }
         }
         classNames.forEach { className ->
-            val cls = XposedHelpers.findClassIfExists(className, classLoader) ?: return@forEach
+            val cls = ModernReflect.findClassIfExists(className, classLoader) ?: return@forEach
             hookGestureBarClass(cls)
         }
     }
@@ -1137,25 +1134,21 @@ object AssistantHooker {
         if (!installedHooks.add(key)) return
 
         runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 cls,
                 "onLongPressed",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (!isLegacyGestureCircleEnabled() ||
+                HookInterceptor(
+                    before = fun(param: HookCall) {
+                        if (!LspConfig.isAssistantGestureCircleC17EnabledXposed() ||
                             LspConfig.isAssistantNativeCircleEnabledXposed()
                         ) return
                         findContext(param.thisObject)?.let(::performHapticFeedback)
-                        val triggered = if (LspConfig.isAssistantGestureCircleC17EnabledXposed()) {
-                            triggerCircleToSearchC17()
-                        } else {
-                            triggerCircleToSearchLegacy()
-                        }
+                        val triggered = triggerCircleToSearchC17()
                         if (triggered) {
                             param.result = null
                         }
-                    }
-                }
+                    },
+                )
             )
             log("Gesture bar long press hooked: ${cls.name}")
         }.onFailure {
@@ -1168,13 +1161,13 @@ object AssistantHooker {
         val key = "systemui:application-attach"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedHelpers.findAndHookMethod(
+            ModernReflect.findAndHookMethod(
                 Application::class.java,
                 "attach",
                 Context::class.java,
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val context = param.args.firstOrNull() as? Context ?: return
+                HookInterceptor(
+                    after = fun(param: HookCall) {
+                        val context = param.argOrNull(0) as? Context ?: return
                         if (systemContext == null) {
                             systemContext = context.applicationContext ?: context
                         }
@@ -1186,14 +1179,14 @@ object AssistantHooker {
                             if (HotReloadLifecycle.isRetiring) return@forEach
                             rememberRuntimeLoader(SYSTEM_UI_PACKAGE, classLoader)
                             hookSystemUiExperimentalRoutes(classLoader)
-                            if (isLegacyGestureCircleEnabled() &&
+                            if (LspConfig.isAssistantGestureCircleC17EnabledXposed() &&
                                 !LspConfig.isAssistantNativeCircleEnabledXposed()
                             ) {
                                 hookGestureBar(classLoader)
                             }
                         }
-                    }
-                }
+                    },
+                )
             )
         }.onFailure {
             installedHooks.remove(key)
@@ -1203,18 +1196,18 @@ object AssistantHooker {
 
     private fun hookSystemContext(packageName: String, classLoader: ClassLoader) {
         val key = "$packageName:system-context"
-        val cls = XposedHelpers.findClassIfExists("com.android.server.SystemService", classLoader) ?: return
+        val cls = ModernReflect.findClassIfExists("com.android.server.SystemService", classLoader) ?: return
         if (!installedHooks.add(key)) return
         runCatching {
             cls.declaredMethods
                 .filter { method -> method.name == "getContext" }
                 .forEach { method ->
                     val handleKey = "assistant:system-context:${method.toGenericString()}"
-                    ModernHookRegistry.installCompat(
+                    ModernHookRegistry.installFast(
                         handleKey,
                         method,
-                        object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                        HookInterceptor(
+                            after = fun(param: HookCall) {
                         (param.result as? Context)?.let {
                             systemContext = it
                             sequenceOf(
@@ -1228,8 +1221,8 @@ object AssistantHooker {
                             // capture the first valid context and retry late OEM targets once.
                             ModernHookRegistry.unhookPrefix("assistant:system-context:")
                         }
-                    }
-                        },
+                    },
+                        ),
                     )
                 }
         }.onFailure {
@@ -1257,44 +1250,43 @@ object AssistantHooker {
 
     /** Select C17's built-in EXP shutdown styles without replacing its key-combination rule. */
     private fun hookInternationalPowerStrategy(packageName: String, classLoader: ClassLoader) {
-        val cls = XposedHelpers.findClassIfExists(
+        val cls = ModernReflect.findClassIfExists(
             "com.android.server.policy.StrategyShutdown",
             classLoader,
         ) ?: return
         val key = "$packageName:international-power-strategy"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 cls,
                 "refreshShutdownStyle",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (!LspConfig.isAssistantNativePowerEnabledXposed() ||
                             !LspConfig.isAssistantInternationalPowerChordEnabledXposed()
                         ) return
                         val source = param.thisObject ?: return
-                        XposedHelpers.setObjectField(source, "mShutdownByPowerEnabled", false)
-                        XposedHelpers.setObjectField(
+                        ModernReflect.setObjectField(source, "mShutdownByPowerEnabled", false)
+                        ModernReflect.setObjectField(
                             source,
                             "mShutDownByLongPressPowerEnabled",
                             false,
                         )
-                    }
-
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                    },
+                    after = fun(param: HookCall) {
                         if (!LspConfig.isAssistantNativePowerEnabledXposed() ||
                             !LspConfig.isAssistantInternationalPowerChordEnabledXposed()
                         ) return
                         val source = param.thisObject ?: return
                         val style = runCatching {
-                            XposedHelpers.getObjectField(
+                            ModernReflect.getObjectField(
                                 source,
                                 "mCurrentShutdownStyle",
                             )
                         }.getOrNull()
                         log("Selected native C17 international shutdown style: $style")
-                    }
-                },
+                    },
+                ),
             )
             log("Hooked the native C17 international power-key strategy")
         }.onFailure {
@@ -1305,7 +1297,7 @@ object AssistantHooker {
 
     /** Power-key assistant routing. */
     private fun hookNativePowerLongPress(packageName: String, classLoader: ClassLoader) {
-        val cls = XposedHelpers.findClassIfExists(
+        val cls = ModernReflect.findClassIfExists(
             "com.android.server.policy.PhoneWindowManagerExtImpl",
             classLoader,
         ) ?: return
@@ -1325,41 +1317,41 @@ object AssistantHooker {
                 }
             check(targets.isNotEmpty()) { "C17 startSpeech(int, int, long) was not found" }
             targets.forEach { method ->
-                    XposedBridge.hookMethod(
+                    ModernHookBridge.hookMethodFast(
                         method,
-                        object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
+                        HookInterceptor(
+                            before = fun(param: HookCall) {
                                 if (!LspConfig.isAssistantNativePowerEnabledXposed()) return
                                 val source = param.thisObject ?: return
                                 val context = findContext(source) ?: return
                                 applyC17NativePowerConfiguration(source, context)
-                            }
-                        },
+                            },
+                        ),
                     )
                 }
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 cls,
                 "isSpeechDisabled",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (!LspConfig.isAssistantNativePowerEnabledXposed()) return
                         val context = findContext(param.thisObject) ?: systemContext ?: return
                         param.result = !isPowerAssistantEnabled(context)
-                    }
-                },
+                    },
+                ),
             )
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 cls,
                 "registerSettingsForOplusLocked",
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (!LspConfig.isAssistantNativePowerEnabledXposed()) return
                         val source = param.thisObject ?: return
                         val context = findContext(source) ?: systemContext ?: return
                         registerPowerSettingBridge(source, context)
                         applyC17NativePowerConfiguration(source, context)
-                    }
-                },
+                    },
+                ),
             )
             log("Hooked the ColorOS 17 native power-button assistant entry")
         }.onFailure {
@@ -1371,8 +1363,8 @@ object AssistantHooker {
     @Suppress("UNCHECKED_CAST")
     private fun applyC17NativePowerConfiguration(source: Any, context: Context) {
         runCatching {
-            XposedHelpers.setObjectField(source, "mSpeechAsssistForBreeno", false)
-            XposedHelpers.setObjectField(
+            ModernReflect.setObjectField(source, "mSpeechAsssistForBreeno", false)
+            ModernReflect.setObjectField(
                 source,
                 "mhasGoogleAssistant",
                 resolveDefaultAssistant(context) != null,
@@ -1385,8 +1377,8 @@ object AssistantHooker {
                 SECURE_DISABLE_GOOGLE_ASSIST_POWER_WAKEUP,
                 -1,
             )
-            val currentUser = XposedHelpers.getObjectField(source, "mCurrentUserId") as? Int ?: 0
-            val enabledMap = XposedHelpers.getObjectField(source, "mSpeechEnabledMap")
+            val currentUser = ModernReflect.getObjectField(source, "mCurrentUserId") as? Int ?: 0
+            val enabledMap = ModernReflect.getObjectField(source, "mSpeechEnabledMap")
                 as? MutableMap<Any?, Any?>
             enabledMap?.set(currentUser, internationalPowerState)
             log("Selected the ColorOS 17 native type-6 power assistant route")
@@ -1400,7 +1392,7 @@ object AssistantHooker {
         packageName: String,
         classLoader: ClassLoader,
     ) {
-        val cls = XposedHelpers.findClassIfExists(
+        val cls = ModernReflect.findClassIfExists(
             "com.android.server.voiceinteraction.VoiceInteractionManagerService\$" +
                 "VoiceInteractionManagerServiceStub",
             classLoader,
@@ -1409,18 +1401,18 @@ object AssistantHooker {
         val key = "$packageName:voice-interaction-service-repair:${cls.name}"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 cls,
                 "systemRunning",
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    after = fun(param: HookCall) {
                         voiceInteractionManagerStub = param.thisObject
                         val context = systemContext ?: findContext(param.thisObject) ?: return
                         val userId = resolveCurrentUserId()
                         reconcileAssistantRoleState(context, userId)
                         scheduleAssistantRoleReconciliation(context, userId)
-                    }
-                },
+                    },
+                ),
             )
             log("Hooked C17 voice-interaction service restoration")
         }.onFailure {
@@ -1428,32 +1420,32 @@ object AssistantHooker {
             log("Failed to hook C17 voice-interaction service restoration", it)
         }
 
-        val serviceClass = XposedHelpers.findClassIfExists(
+        val serviceClass = ModernReflect.findClassIfExists(
             "com.android.server.voiceinteraction.VoiceInteractionManagerService",
             classLoader,
         ) ?: return
         val unlockKey = "$packageName:voice-interaction-service-user-unlock"
         if (!installedHooks.add(unlockKey)) return
         runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 serviceClass,
                 "onUserUnlocking",
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    after = fun(param: HookCall) {
                         val context = systemContext ?: findContext(param.thisObject) ?: return
-                        val userId = extractUserId(param.args.firstOrNull())
+                        val userId = extractUserId(param.argOrNull(0))
                             ?: resolveCurrentUserId()
                         reconcileAssistantRoleState(context, userId)
                         scheduleAssistantRoleReconciliation(context, userId)
-                    }
-                },
+                    },
+                ),
             )
         }.onFailure {
             installedHooks.remove(unlockKey)
             log("Failed to restore the voice-interaction service after user unlock", it)
         }
 
-        val roleObserverClass = XposedHelpers.findClassIfExists(
+        val roleObserverClass = ModernReflect.findClassIfExists(
             "com.android.server.voiceinteraction.VoiceInteractionManagerService\$" +
                 "VoiceInteractionManagerServiceStub\$RoleObserver",
             classLoader,
@@ -1461,19 +1453,19 @@ object AssistantHooker {
         val roleKey = "$packageName:assistant-role-reconciliation"
         if (!installedHooks.add(roleKey)) return
         runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 roleObserverClass,
                 "onRoleHoldersChanged",
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        if (param.args.firstOrNull() != ASSISTANT_ROLE) return
+                HookInterceptor(
+                    after = fun(param: HookCall) {
+                        if (param.argOrNull(0) != ASSISTANT_ROLE) return
                         val context = systemContext ?: findContext(param.thisObject) ?: return
-                        val userId = extractUserId(param.args.getOrNull(1))
+                        val userId = extractUserId(param.argOrNull(1))
                             ?: resolveCurrentUserId()
                         reconcileAssistantRoleState(context, userId)
                         scheduleAssistantRoleReconciliation(context, userId)
-                    }
-                },
+                    },
+                ),
             )
             log("Hooked the C17 Assistant Role state reconciliation")
         }.onFailure {
@@ -1495,45 +1487,44 @@ object AssistantHooker {
             }
             check(showMethods.isNotEmpty()) { "Native assistant show method not found" }
             showMethods.forEach { method ->
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                ModernHookBridge.hookMethodFast(method, HookInterceptor(
+                    before = fun(param: HookCall) {
                         val stub = param.thisObject ?: return
                         NativeAssistantSessionRecovery.prepare(stub, method, param.args)
-                    }
-
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                    },
+                    after = fun(param: HookCall) {
                         NativeAssistantSessionRecovery.finishRequest(
-                            param.args.getOrNull(3),
+                            param.argOrNull(3),
                             param.result == true,
                             param.throwable,
                         )
-                    }
-                })
+                    },
+                ))
             }
-            val implClass = XposedHelpers.findClass(
+            val implClass = ModernReflect.findClass(
                 "com.android.server.voiceinteraction.VoiceInteractionManagerServiceImpl",
                 classLoader,
             )
-            XposedBridge.hookAllMethods(implClass, "showSessionLocked", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookBridge.hookAllMethods(implClass, "showSessionLocked", HookInterceptor(
+                before = fun(param: HookCall) {
                     val impl = param.thisObject ?: return
                     NativeAssistantSessionRecovery.prepareCornerSession(
                         impl,
-                        param.args.firstOrNull() as? Bundle,
+                        param.argOrNull(0) as? Bundle,
                     )
-                }
-            })
+                },
+            ))
             listOf("hideCurrentSession", "hideSessionFromSession", "finish").forEach { name ->
-                XposedBridge.hookAllMethods(cls, name, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                ModernHookBridge.hookAllMethods(cls, name, HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (name == "hideCurrentSession") {
                             NativeAssistantSessionRecovery.cancel()
                         } else {
                             val stub = param.thisObject ?: return
-                            NativeAssistantSessionRecovery.cancelSession(stub, param.args.firstOrNull())
+                            NativeAssistantSessionRecovery.cancelSession(stub, param.argOrNull(0))
                         }
-                    }
-                })
+                    },
+                ))
             }
             log("Hooked native Google assistant session timeout recovery")
         }.onFailure {
@@ -1782,7 +1773,7 @@ object AssistantHooker {
                 return@post
             }
             runCatching {
-                XposedHelpers.callMethod(stub, "switchImplementationIfNeeded", true)
+                ModernReflect.callMethod(stub, "switchImplementationIfNeeded", true)
                 log("Refreshed the live C17 Assistant Role binding for user $userId")
             }.onFailure {
                 log("Failed to refresh the live C17 Assistant Role binding for user $userId", it)
@@ -1884,26 +1875,26 @@ object AssistantHooker {
     )
 
     private fun hookPowerLongPress(packageName: String, classLoader: ClassLoader) {
-        XposedHelpers.findClassIfExists(
+        ModernReflect.findClassIfExists(
             "com.android.server.policy.PhoneWindowManagerExtImpl\$OplusSpeechHandler",
             classLoader
         )?.let { cls ->
             val key = "$packageName:power-long-press:${cls.name}"
             if (!installedHooks.add(key)) return@let
             runCatching {
-                XposedHelpers.findAndHookMethod(
+                ModernReflect.findAndHookMethod(
                     cls,
                     "handleMessage",
                     Message::class.java,
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            val message = param.args.firstOrNull() as? Message ?: return
+                    HookInterceptor(
+                        before = fun(param: HookCall) {
+                            val message = param.argOrNull(0) as? Message ?: return
                             if (message.what != MSG_POWER_LONG_PRESS_FOR_SPEECH) return
                             if (interceptPowerLongPress(param.thisObject)) {
                                 param.result = null
                             }
-                        }
-                    }
+                        },
+                    )
                 )
                 log("OPlus speech handler hooked")
             }.onFailure {
@@ -1912,21 +1903,21 @@ object AssistantHooker {
             }
         }
 
-        XposedHelpers.findClassIfExists("com.android.server.policy.PhoneWindowManager", classLoader)
+        ModernReflect.findClassIfExists("com.android.server.policy.PhoneWindowManager", classLoader)
             ?.let { cls ->
                 val key = "$packageName:power-long-press:${cls.name}"
                 if (!installedHooks.add(key)) return@let
                 runCatching {
-                    XposedBridge.hookAllMethods(
+                    ModernHookBridge.hookAllMethods(
                         cls,
                         "powerLongPress",
-                        object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
+                        HookInterceptor(
+                            before = fun(param: HookCall) {
                                 if (interceptPowerLongPress(param.thisObject)) {
                                     param.result = null
                                 }
-                            }
-                        }
+                            },
+                        )
                     )
                     log("PhoneWindowManager.powerLongPress hooked")
                 }.onFailure {
@@ -1944,24 +1935,24 @@ object AssistantHooker {
             contextualSearchConfigId = findContextualSearchConfigId(classLoader)
         }
 
-        XposedHelpers.findClassIfExists("com.android.server.SystemServer", classLoader)?.let { cls ->
+        ModernReflect.findClassIfExists("com.android.server.SystemServer", classLoader)?.let { cls ->
             val key = "$packageName:contextual-search-config:${cls.name}"
             if (!installedHooks.add(key)) return@let
             runCatching {
-                XposedHelpers.findAndHookMethod(
+                ModernReflect.findAndHookMethod(
                     cls,
                     "deviceHasConfigString",
                     Context::class.java,
                     Int::class.javaPrimitiveType,
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
+                    HookInterceptor(
+                        before = fun(param: HookCall) {
                             if (!isCircleFeatureEnabled()) return
-                            val resId = param.args.getOrNull(1) as? Int ?: return
+                            val resId = param.argOrNull(1) as? Int ?: return
                             if (resId == contextualSearchConfigId) {
                                 param.result = true
                             }
-                        }
-                    }
+                        },
+                    )
                 )
             }.onFailure {
                 installedHooks.remove(key)
@@ -1969,7 +1960,7 @@ object AssistantHooker {
             }
         }
 
-        XposedHelpers.findClassIfExists(
+        ModernReflect.findClassIfExists(
             "com.android.server.contextualsearch.ContextualSearchManagerService",
             classLoader
         )?.let { cls ->
@@ -1985,37 +1976,37 @@ object AssistantHooker {
             cls.declaredMethods
                 .filter { it.name == "getContextualSearchPackageName" }
                 .forEach { method ->
-                    XposedBridge.hookMethod(
+                    ModernHookBridge.hookMethodFast(
                         method,
-                        object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
+                        HookInterceptor(
+                            before = fun(param: HookCall) {
                                 if (isCircleFeatureEnabled()) {
                                     param.result = GOOGLE_APP_PACKAGE
                                 }
-                            }
-                        }
+                            },
+                        )
                     )
                 }
             cls.declaredMethods
                 .filter { it.name == "enforcePermission" }
                 .forEach { method ->
-                    XposedBridge.hookMethod(
+                    ModernHookBridge.hookMethodFast(
                         method,
-                        object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
+                        HookInterceptor(
+                            before = fun(param: HookCall) {
                                 if (isCircleFeatureEnabled() &&
                                     isTrustedContextualSearchCaller()
                                 ) {
                                     param.result = null
                                 }
-                            }
-                        }
+                            },
+                        )
                     )
                 }
             cls.declaredMethods
                 .filter { it.name == "startContextualSearch" }
                 .forEach { method ->
-                    XposedBridge.hookMethod(method, ContextualSearchIdentityHook)
+                    ModernHookBridge.hookMethodFast(method, contextualSearchIdentityHook)
                 }
         }.onFailure {
             installedHooks.remove(key)
@@ -2023,18 +2014,12 @@ object AssistantHooker {
         }
     }
 
-    private object ContextualSearchIdentityHook : XC_MethodHook() {
-        private val identity = ThreadLocal<Long?>()
-
-        override fun beforeHookedMethod(param: MethodHookParam) {
-            if (!isCircleFeatureEnabled() || !isTrustedContextualSearchCaller()) return
-            identity.set(Binder.clearCallingIdentity())
-        }
-
-        override fun afterHookedMethod(param: MethodHookParam) {
-            identity.get()?.let(Binder::restoreCallingIdentity)
-            identity.remove()
-        }
+    // Binder can re-enter the same service on this thread. A token belongs
+    // to one invocation, and must survive an exception in the host.
+    private val contextualSearchIdentityHook = XposedInterface.Hooker { chain ->
+        if (!isCircleFeatureEnabled() || !isTrustedContextualSearchCaller()) return@Hooker chain.proceed()
+        val identity = Binder.clearCallingIdentity()
+        try { chain.proceed() } finally { Binder.restoreCallingIdentity(identity) }
     }
 
     private fun hookOriginalAssistantStart(packageName: String, classLoader: ClassLoader) {
@@ -2044,25 +2029,25 @@ object AssistantHooker {
             "com.heytap.voiceassistant.service.VoiceAssistantService"
         )
         classNames.forEach { className ->
-            val cls = XposedHelpers.findClassIfExists(className, classLoader) ?: return@forEach
+            val cls = ModernReflect.findClassIfExists(className, classLoader) ?: return@forEach
             val key = "$packageName:original-assistant-block:${cls.name}"
             if (!installedHooks.add(key)) return@forEach
             runCatching {
                 cls.declaredMethods
                     .filter { it.name.startsWith("start", ignoreCase = true) }
                     .forEach { method ->
-                        XposedBridge.hookMethod(
+                        ModernHookBridge.hookMethodFast(
                             method,
-                            object : XC_MethodHook() {
-                                override fun beforeHookedMethod(param: MethodHookParam) {
+                            HookInterceptor(
+                                before = fun(param: HookCall) {
                                     if (!LspConfig.isAssistantNativePowerEnabledXposed() &&
                                         LspConfig.getAssistantPowerModeXposed() !=
                                         LspConfig.ASSISTANT_POWER_MODE_NONE
                                     ) {
                                         param.result = null
                                     }
-                                }
-                            }
+                                },
+                            )
                         )
                     }
             }.onFailure {
@@ -2378,27 +2363,6 @@ object AssistantHooker {
         val isVoiceInteractionService: Boolean,
     )
 
-    private fun triggerCircleToSearchLegacy(): Boolean {
-        val token = Binder.clearCallingIdentity()
-        return runCatching {
-            val binder = getService("contextual_search") ?: return@runCatching false
-            val stubClass = HostClassLookup.load("android.app.contextualsearch.IContextualSearchManager\$Stub")
-            val service = stubClass
-                .getMethod("asInterface", IBinder::class.java)
-                .invoke(null, binder)
-                ?: return@runCatching false
-            val method = service.javaClass.methods.firstOrNull {
-                it.name == "startContextualSearch" && it.parameterTypes.size == 1
-            } ?: return@runCatching false
-            method.invoke(service, 1)
-            true
-        }.onFailure {
-            log("Failed to trigger Circle to Search through the ColorOS 16 API", it)
-        }.also {
-            Binder.restoreCallingIdentity(token)
-        }.getOrDefault(false)
-    }
-
     private fun triggerCircleToSearchC17(): Boolean {
         val token = Binder.clearCallingIdentity()
         return runCatching {
@@ -2413,7 +2377,7 @@ object AssistantHooker {
             } ?: return@runCatching false
             // Android 17 added ContextualSearchConfig as the second Binder argument. A null
             // config intentionally selects the framework's DEFAULT_CONFIG, matching the public
-            // one-argument manager overload while keeping the ColorOS 16 path untouched.
+            // one-argument manager overload.
             method.invoke(service, 1, null)
             true
         }.onFailure {
@@ -2433,8 +2397,8 @@ object AssistantHooker {
 
     private fun findContextualSearchConfigId(classLoader: ClassLoader): Int? {
         return runCatching {
-            val cls = XposedHelpers.findClass("com.android.internal.R\$string", classLoader)
-            XposedHelpers.getStaticIntField(cls, "config_defaultContextualSearchPackageName")
+            val cls = ModernReflect.findClass("com.android.internal.R\$string", classLoader)
+            ModernReflect.getStaticIntField(cls, "config_defaultContextualSearchPackageName")
         }.getOrNull()
     }
 
@@ -2442,12 +2406,8 @@ object AssistantHooker {
         return isAnyGestureCircleEnabled()
     }
 
-    private fun isLegacyGestureCircleEnabled(): Boolean =
-        LspConfig.isAssistantGestureCircleEnabledXposed() ||
-            LspConfig.isAssistantGestureCircleC17EnabledXposed()
-
     private fun isAnyGestureCircleEnabled(): Boolean =
-        isLegacyGestureCircleEnabled() || LspConfig.isAssistantNativeCircleEnabledXposed()
+        LspConfig.isAssistantGestureCircleC17EnabledXposed() || LspConfig.isAssistantNativeCircleEnabledXposed()
 
     private fun isTrustedContextualSearchCaller(): Boolean {
         val uid = Binder.getCallingUid()
