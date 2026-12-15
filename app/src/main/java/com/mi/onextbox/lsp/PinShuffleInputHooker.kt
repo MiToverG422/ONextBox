@@ -1,11 +1,12 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -88,9 +89,7 @@ internal object PinShuffleInputHooker {
     }
 
     private fun after(key: String, method: Method, action: (Any?) -> Unit) {
-        ModernHookRegistry.installCompat("$TAG:$key", method, object : ModernMethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) = action(param.thisObject)
-        })
+        ModernHookRegistry.installFast("$TAG:$key", method, HookInterceptor(after = fun(param: HookCall) = action(param.thisObject)))
     }
 
     private fun begin(dial: ViewGroup, targets: Targets) {

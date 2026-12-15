@@ -1,9 +1,10 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import com.mi.onextbox.lsp.LspConfig.KeyguardFeature
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.lang.reflect.Method
 
@@ -50,17 +51,17 @@ internal object PasswordDialHighlightHooker {
         check(callerTargets.isNotEmpty()) { "No password dial effect caller resolved" }
         (gates + stroke + callerTargets).forEach(::deoptimize)
         gates.forEach { gate ->
-            ModernHookRegistry.installCompatMigrating("$TAG:${gate.name}", gate, 0, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFastMigrating("$TAG:${gate.name}", gate, 0, HookInterceptor(
+                before = fun(param: HookCall) {
                     if (enabled()) param.result = false
-                }
-            })
+                },
+            ))
         }
-        ModernHookRegistry.installCompatMigrating("$TAG:stroke", stroke, 0, object : ModernMethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                if (enabled()) param.args[1] = false
-            }
-        })
+        ModernHookRegistry.installFastMigrating("$TAG:stroke", stroke, 0, HookInterceptor(
+            before = fun(param: HookCall) {
+                if (enabled()) param[1] = false
+            },
+        ))
     }
 
     private fun deoptimize(method: Method) {

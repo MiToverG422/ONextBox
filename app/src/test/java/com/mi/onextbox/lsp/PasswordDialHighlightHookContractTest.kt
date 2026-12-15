@@ -28,8 +28,8 @@ class PasswordDialHighlightHookContractTest {
         assertTrue(text.contains("check(gates.size == getters.size)"))
         assertTrue(text.contains("check(callerTargets.isNotEmpty())"))
         assertTrue(text.contains("if (enabled()) param.result = false"))
-        assertTrue(text.contains("if (enabled()) param.args[1] = false"))
-        assertEquals(2, Regex("ModernHookRegistry\\.installCompatMigrating\\(").findAll(text).count())
+        assertTrue(text.contains("if (enabled()) param[1] = false"))
+        assertEquals(2, Regex("ModernHookRegistry\\.installFastMigrating\\(").findAll(text).count())
         assertFalse("Blur must stay stock", text.contains("getBlurEnabled"))
         for (mutation in listOf("setObjectField", "BlurDrawable", "disableEnvLight", "applySourceInternal",
             "View.GONE", "setBackground")) {

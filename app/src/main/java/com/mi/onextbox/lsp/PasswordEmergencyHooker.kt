@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
@@ -7,7 +9,6 @@ import android.telecom.TelecomManager
 import android.view.View
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import java.util.WeakHashMap
 
@@ -41,22 +42,22 @@ internal object PasswordEmergencyHooker {
     private fun install(loader: ClassLoader, late: Boolean) {
         runCatching {
             val targets = Targets(loader)
-            ModernHookRegistry.installCompat("$TAG:visibility", targets.visibility, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast("$TAG:visibility", targets.visibility, HookInterceptor(
+                before = fun(param: HookCall) {
                     if (applying) return
                     val button = param.thisObject as? View ?: return
-                    val requested = param.args.firstOrNull() as? Int ?: return
+                    val requested = param.argOrNull(0) as? Int ?: return
                     val state = state(button)
-                    param.args[0] = state.visibility.nativeRequest(requested, hide(button, state))
-                }
-            })
-            ModernHookRegistry.installCompat("$TAG:update", targets.update, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+                    param[0] = state.visibility.nativeRequest(requested, hide(button, state))
+                },
+            ))
+            ModernHookRegistry.installFast("$TAG:update", targets.update, HookInterceptor(
+                before = fun(param: HookCall) {
                     val button = param.thisObject as? View ?: return
-                    state(button).inCall = param.args.firstOrNull() as? Boolean
-                }
-                override fun afterHookedMethod(param: MethodHookParam) { (param.thisObject as? View)?.let(::reconcile) }
-            })
+                    state(button).inCall = param.argOrNull(0) as? Boolean
+                },
+                after = fun(param: HookCall) { (param.thisObject as? View)?.let(::reconcile) },
+            ))
             fun watch(button: View) {
                 if (passwordHost(button) != null) visibilityObservers.watch(button)
                 reconcile(button)

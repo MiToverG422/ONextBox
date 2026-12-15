@@ -20,30 +20,25 @@ internal object RetainLockscreenNotificationsHooker {
     private const val PROVIDER = "com.oplus.systemui.statusbar.notification.interruption.OplusKeyguardNotificationVisibilityProviderExImpl"
     private val checkingLockscreen = ThreadLocal<Boolean>()
 
-    fun hook(loader: ClassLoader, oxygen15: Boolean = false) = SystemUiHookActivation.installReversible(
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
         TAG, setOf(RetainLockscreenNotificationsSettings.KEY), RetainLockscreenNotificationsSettings::enabledXposed,
         legacyTarget = { it.declaringClass.name == PROVIDER && it.name == "shouldHideNotification" && it.parameterCount == 1 },
     ) {
-        RuntimeDiagnostics.measure("RetainLockscreenNotificationsHooker.hook") { install(loader, oxygen15) }
+        RuntimeDiagnostics.measure("RetainLockscreenNotificationsHooker.hook") { install(loader) }
     }
 
-    private fun install(loader: ClassLoader, oxygen15: Boolean) {
+    private fun install(loader: ClassLoader) {
         runCatching {
             val entry = loader.loadClass("com.android.systemui.statusbar.notification.collection.NotificationEntry")
             val provider = loader.loadClass(PROVIDER)
             val visibility = provider.getDeclaredMethod("shouldHideNotification", entry)
-            val ageCheck = if (oxygen15) {
-                loader.loadClass("com.android.systemui.statusbar.notification.helper.NotificationCommHelper")
-                    .getDeclaredMethod("getLastGoKeyguardTime")
-            } else {
-                loader.loadClass("com.oplus.systemui.notification.debug.OplusNotificationDebug")
+            val ageCheck = loader.loadClass("com.oplus.systemui.notification.debug.OplusNotificationDebug")
                     .getDeclaredMethod("getSkipCheckPostedBeforeLock")
-            }
             require(visibility.returnType == Boolean::class.javaPrimitiveType &&
-                ageCheck.returnType == (if (oxygen15) Long::class.javaPrimitiveType else Boolean::class.javaPrimitiveType))
+                ageCheck.returnType == Boolean::class.javaPrimitiveType)
             ModernHookRegistry.installFastMigrating("$TAG:age-check", ageCheck, 0, XposedInterface.Hooker { chain ->
                 if (checkingLockscreen.get() != true) chain.proceed()
-                else if (oxygen15) 0L else true
+                else true
             })
             ModernHookRegistry.installFastMigrating("$TAG:visibility", visibility, 0, XposedInterface.Hooker { chain ->
                 val enabled = RetainLockscreenNotificationsSettings.enabledXposed()

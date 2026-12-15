@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -9,7 +11,6 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import java.util.IdentityHashMap
 
@@ -52,25 +53,25 @@ internal object PinSwipeInputHooker {
             ModernHookRegistry.installFast("$TAG:release-click", View::class.java.getDeclaredMethod("performClick")) { chain ->
                 if (PinSwipeNativeClick.suppressesClick(chain.thisObject)) false else chain.proceed()
             }
-            ModernHookRegistry.installCompat(TAG, keyClass.getDeclaredMethod("dispatchTouchEvent", MotionEvent::class.java),
-                object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast(TAG, keyClass.getDeclaredMethod("dispatchTouchEvent", MotionEvent::class.java),
+                HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (dispatchingNativeTouch) return
                         val key = param.thisObject as? View ?: return
-                        val event = param.args[0] as? MotionEvent ?: return
+                        val event = param[0] as? MotionEvent ?: return
                         if (handle(key, event)) param.result = true
-                    }
-                })
+                    },
+                ))
             val dialClass = ModernReflect.findClass(DIAL, loader)
-            ModernHookRegistry.installCompat("$TAG:detach", dialClass.getDeclaredMethod("onDetachedFromWindow"),
-                object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast("$TAG:detach", dialClass.getDeclaredMethod("onDetachedFromWindow"),
+                HookInterceptor(
+                    before = fun(param: HookCall) {
                         gestures.entries.removeAll {
                             if (it.value.dial !== param.thisObject) false
                             else { nativeTouch { it.value.feedback.release(cancelled = true) }; true }
                         }
-                    }
-                })
+                    },
+                ))
             HotReloadLifecycle.register(TAG, detach = ::cancelGestures)
         }.onFailure {
             ModernHookRegistry.unhook(TAG)
