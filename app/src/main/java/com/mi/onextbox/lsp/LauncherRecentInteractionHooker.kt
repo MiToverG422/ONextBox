@@ -21,58 +21,53 @@ import java.util.WeakHashMap
 /** Recent-task navigation and task-icon interactions; workspace icons are never hooked. */
 internal object LauncherRecentInteractionHooker {
     private const val TAG = "LauncherRecentInteraction"
-    private var installed = false
 
     fun hook(loader: ClassLoader) {
-        // Do not bootstrap or deoptimize OEM methods when neither feature is requested.
-        if (!enabled(LauncherFeature.DisablePreviousTaskAutoFocus) &&
-            !enabled(LauncherFeature.RecentIconAppDetails)
-        ) return
-
-        install("startup") {
+        val focus = LauncherFeature.DisablePreviousTaskAutoFocus
+        val details = LauncherFeature.RecentIconAppDetails
+        var pressIdle: () -> Boolean = { true }
+        SystemUiHookActivation.installReversible(
+            "launcher:recent-bootstrap", setOf(focus.key, details.key),
+            enabled = { enabled(focus) || enabled(details) },
+            canDeactivate = { pressIdle() },
+        ) { late ->
+            val scope = checkNotNull(com.mi.onextbox.lsp.compat.HookActivationScope.current)
+            var installed = false
             val application = ModernReflect.findClass("com.android.common.LauncherApplication", loader)
             fun installReadyHooks() {
                 if (installed || HotReloadLifecycle.isRetiring) return
                 installed = true
-                if (enabled(LauncherFeature.DisablePreviousTaskAutoFocus)) {
-                    install("auto-focus") { hookAutoFocus(loader) }
+                // Only the legacy handoff may need the obfuscated focus gate identity.
+                val previous by lazy {
+                    runCatching { LauncherDynamicTargets.autoFocusGates(loader) }.getOrDefault(emptyList())
                 }
-                if (enabled(LauncherFeature.RecentIconAppDetails)) {
-                    install("app-details") { hookAppDetails(loader) }
+                SystemUiHookActivation.installReversible(
+                    "launcher:recent-focus", setOf(focus.key),
+                    enabled = { enabled(focus) },
+                    legacyTarget = { method -> HotReloadLifecycle.isStaging && method is Method && method in previous },
+                ) { hookAutoFocus(loader) }
+                SystemUiHookActivation.installReversible(
+                    "launcher:recent-long-press", setOf(details.key),
+                    enabled = { enabled(details) },
+                    canDeactivate = { pressIdle() },
+                ) {
+                    com.mi.onextbox.lsp.compat.HookActivationScope.current?.own { pressIdle = { true } }
+                    hookAppDetails(loader) { pressIdle = it }
                 }
             }
             HotReloadLifecycle.registerReplay("launcher:recent-bootstrap",
                 capture = { installed },
                 replay = { saved -> if (saved == true) installReadyHooks() })
-            if (SystemAdaptationDetector.current() == SystemAdaptationVersion.OxygenOs15 &&
-                com.mi.onextbox.lsp.compat.ModernHotReloadSession.current != null) {
-                val current = runCatching { Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null) }.getOrNull()
-                if (application.isInstance(current)) installReadyHooks()
-            }
             hook("startup", application.getDeclaredMethod("onCreate")) { chain ->
                 val result = chain.proceed()
                 // OEM feature classes must only be touched after the launcher context is initialized.
-                installReadyHooks()
+                scope.run { installReadyHooks() }
                 result
             }
-        }
-    }
-
-    fun whenOxygen15Ready(loader: ClassLoader, register: () -> Unit) {
-        val application = ModernReflect.findClass("com.android.common.LauncherApplication", loader)
-        var registered = false
-        fun ready() {
-            if (registered) return
-            registered = true
-            register()
-        }
-        HotReloadLifecycle.registerReplay("launcher:recent-bootstrap", capture = { registered },
-            replay = { saved -> if (saved == true) ready() })
-        val onCreate = application.getDeclaredMethod("onCreate")
-        hook("startup", onCreate) { chain -> chain.proceed().also { ready() } }
-        if (HotReloadLifecycle.isStaging || application.isInstance(
-                runCatching { Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null) }.getOrNull())) {
-            ready()
+            if (late) {
+                val thread = ModernReflect.findClass("android.app.ActivityThread", loader)
+                if (application.isInstance(ModernReflect.callStaticMethod(thread, "currentApplication"))) installReadyHooks()
+            }
         }
     }
 
@@ -113,7 +108,7 @@ internal object LauncherRecentInteractionHooker {
         var cancelingNativeTouch = false
     }
 
-    internal fun hookAppDetails(loader: ClassLoader) {
+    internal fun hookAppDetails(loader: ClassLoader, onPending: (() -> Boolean) -> Unit = {}) {
         val legacy = ModernReflect.findClassIfExists("com.android.quickstep.views.TaskView", loader)
         val taskView = legacy ?: ModernReflect.findClass("com.android.quickstep.views.c", loader)
         val taskType = ModernReflect.findClass("com.android.systemui.shared.recents.model.Task", loader)
@@ -144,9 +139,6 @@ internal object LauncherRecentInteractionHooker {
         fun taskAt(owner: View, index: Int): Any? =
             (containers.invoke(owner) as? Array<*>)?.getOrNull(index)?.let { containerTask.get(it) }
 
-        val overviewField = if (SystemAdaptationDetector.current() == SystemAdaptationVersion.OxygenOs15)
-            loader.loadClass("com.android.quickstep.views.RecentsView").getDeclaredField("mOverviewStateEnabled").apply { isAccessible = true }
-        else null
         fun ready(owner: View): Boolean {
             if (!owner.isAttachedToWindow || !owner.isShown || owner.alpha <= 0f) return false
             val recents = ModernReflect.callMethod(owner, "getRecentsView") ?: return false
@@ -157,7 +149,7 @@ internal object LauncherRecentInteractionHooker {
             }
             return ModernReflect.callMethod(recents, "canLaunchFullscreenTask") == true &&
                 ModernReflect.callMethod(recents, "isSplitSelectionActive") == false &&
-                (overviewField?.getBoolean(recents) ?: (ModernReflect.callMethod(recents, "getOverviewStateEnabled") == true))
+                ModernReflect.callMethod(recents, "getOverviewStateEnabled") == true
         }
 
         fun iconAt(owner: View, event: MotionEvent): Pair<Int, View>? {
@@ -181,6 +173,8 @@ internal object LauncherRecentInteractionHooker {
             owner.removeCallbacks(it.timeout)
             it.press.cancel()
         }
+        // A canceled native tap still needs its terminal event. Never keep hooks for a dead window.
+        onPending { pending.none { (view, press) -> press.press.handled && view.isAttachedToWindow && view.hasWindowFocus() } }
         HotReloadLifecycle.register("launcher:recent-long-press",
             canReload = { pending.isEmpty() },
             detach = { pending.keys.toList().forEach(::clear) })
@@ -235,7 +229,7 @@ internal object LauncherRecentInteractionHooker {
                                 }.onFailure { HookLog.w(TAG, "Unable to open recent-task app details", it) }
                             }
                             pending[owner] = target
-                            owner.postDelayed(target.timeout, ViewConfiguration.getLongPressTimeout().toLong())
+                            if (!owner.postDelayed(target.timeout, ViewConfiguration.getLongPressTimeout().toLong())) clear(owner)
                         }.onFailure { HookLog.w(TAG, "Unable to track recent-task icon press", it) }
                     }
                 }
@@ -265,12 +259,5 @@ internal object LauncherRecentInteractionHooker {
 
     private fun hook(group: String, method: Method, callback: (XposedInterface.Chain) -> Any?) {
         ModernHookRegistry.installFast("$TAG:$group:${method.toGenericString()}", method, XposedInterface.Hooker(callback))
-    }
-
-    private fun install(group: String, block: () -> Unit) {
-        runCatching(block).onSuccess { HookLog.i(TAG, "$group hooks installed") }.onFailure {
-            ModernHookRegistry.unhookPrefix("$TAG:$group:")
-            HookLog.w(TAG, "$group hooks unavailable", it)
-        }
     }
 }

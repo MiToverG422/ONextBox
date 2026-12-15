@@ -1,9 +1,10 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernHotReloadSession
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import java.lang.reflect.Modifier
@@ -15,6 +16,14 @@ internal object HideRecentAppsHooker {
     private const val TASK = "com.android.systemui.shared.recents.model.Task"
 
     fun hook(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible(
+            "$TAG:types@${System.identityHashCode(loader)}",
+            setOf(HideRecentAppsSettings.ENABLED, HideRecentAppsSettings.PACKAGES),
+            enabled = { HideRecentAppsSettings.hiddenXposed().isNotEmpty() },
+        ) { installFilters(loader) }
+    }
+
+    private fun installFilters(loader: ClassLoader) {
         runCatching {
             val base = ModernReflect.findClassIfExists("com.android.quickstep.RecentTasksList", loader)
                 ?: ModernReflect.findClass("com.android.quickstep.g", loader).also { type ->
@@ -30,10 +39,6 @@ internal object HideRecentAppsHooker {
             HotReloadLifecycle.registerReplay("$TAG:types@${System.identityHashCode(loader)}",
                 capture = replay::capture, replay = { replay.restore(it) })
             replay.restore(null, ModernHotReloadSession.current?.previousTargets.orEmpty())
-            if (SystemAdaptationDetector.current() == SystemAdaptationVersion.OxygenOs15) {
-                listOf("com.android.quickstep.OplusRecentTasksListImpl", "com.android.quickstep.OplusRecentTasksListTaskBarImpl")
-                    .mapNotNull { ModernReflect.findClassIfExists(it, loader) }.forEach(replay::discover)
-            }
             if (base.name == "com.android.quickstep.g") {
                 runCatching {
                     LauncherDexResolver.type(loader, "recent-task-list") { dex ->
@@ -45,15 +50,15 @@ internal object HideRecentAppsHooker {
             }
             // The concrete ColorOS subclass is obfuscated; discover it from construction.
             base.declaredConstructors.forEach { constructor ->
-                ModernHookRegistry.installCompat("$TAG:ctor:${constructor.parameterCount}", constructor,
-                    object : ModernMethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFast("$TAG:ctor:${constructor.parameterCount}", constructor,
+                    HookInterceptor(
+                        after = fun(param: HookCall) {
                             if (param.throwable != null) return
                             val concrete = param.thisObject?.javaClass ?: return
                             runCatching { if (owner == null) replay.discover(concrete) else owner.run { replay.discover(concrete) } }
                                 .onFailure { HookLog.w(TAG, "Unsupported recent-task presentation; stock list retained", it) }
-                        }
-                    })
+                        },
+                    ))
             }
         }.onFailure { HookLog.w(TAG, "Recent-task filtering unavailable", it) }
     }
@@ -76,17 +81,17 @@ internal object HideRecentAppsHooker {
             runCatching {
                 val gate = owner.getDeclaredMethod(if (legacyOwners.isEmpty()) "W2" else "shouldAddStubTaskView", taskArray)
                 check(gate.returnType == Boolean::class.javaPrimitiveType)
-                ModernHookRegistry.installCompat("$TAG:running:$name", gate, object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFast("$TAG:running:$name", gate, HookInterceptor(
+                    before = fun(param: HookCall) {
                         val hidden = HideRecentAppsSettings.hiddenXposed()
                         if (hidden.isEmpty()) return
-                        val tasks = param.args[0] as? Array<*> ?: return
+                        val tasks = param[0] as? Array<*> ?: return
                         val packages = tasks.map { value ->
                             value?.let { runCatching { packageGetter.invoke(it) as? String }.getOrNull() }
                         }
                         if (HideRecentAppsRules.hideGroup(packages, hidden)) param.result = false
-                    }
-                })
+                    },
+                ))
                 (owner.declaredMethods.filter { it.name == "showCurrentTask" ||
                     (legacyOwners.isEmpty() && it.name == "C2" && it.parameterTypes.firstOrNull() == taskArray) } + gate).forEach {
                     ModernHookRuntime.requireModule().deoptimize(it)
@@ -114,9 +119,9 @@ internal object HideRecentAppsHooker {
         check(panorama.size <= 1) { "Ambiguous panorama task getter" }
         val fields = ConcurrentHashMap<Class<*>, List<java.lang.reflect.Field>>()
         (copies + panorama).forEach { method ->
-            ModernHookRegistry.installCompat("$TAG:${concrete.name}:${method.name}", method,
-                object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast("$TAG:${concrete.name}:${method.name}", method,
+                HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable != null) return
                         val hidden = HideRecentAppsSettings.hiddenXposed()
                         if (hidden.isEmpty()) return
@@ -135,8 +140,8 @@ internal object HideRecentAppsHooker {
                             }.getOrDefault(false)
                         }
                         if (filtered.size != original.size) param.result = ArrayList(filtered)
-                    }
-                })
+                    },
+                ))
         }
         // Inlined callers of the presentation-copy method must also be invalidated.
         (base.declaredMethods + concrete.declaredMethods).forEach {

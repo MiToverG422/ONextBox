@@ -9,51 +9,30 @@ class LauncherRecentInteractionHookContractTest {
     @Test fun disabledFeaturesReturnBeforeResolvingLauncherOrRegisteringHooks() {
         val entry = source().substringAfter("fun hook(loader: ClassLoader)")
             .substringBefore("fun hookAutoFocus")
-        val guard = entry.indexOf(
-            "if (!enabled(LauncherFeature.DisablePreviousTaskAutoFocus) &&\n" +
-                "            !enabled(LauncherFeature.RecentIconAppDetails)\n" +
-                "        ) return",
-        )
+        val guard = entry.indexOf("enabled = { enabled(focus) || enabled(details) }")
         assertTrue("Both disabled features must skip the bootstrap", guard >= 0)
-        assertTrue(guard < entry.indexOf("install(\"startup\")"))
+        assertTrue(guard < entry.indexOf("val application ="))
         assertTrue(guard < entry.indexOf("ModernReflect.findClass("))
         assertTrue(guard < entry.indexOf("HotReloadLifecycle.registerReplay("))
     }
 
     @Test fun enablingAppDetailsAloneDoesNotInstallOrDeoptimizeAutoFocus() {
-        assertTrue(source().contains(
-            "if (enabled(LauncherFeature.DisablePreviousTaskAutoFocus)) {\n" +
-                "                    install(\"auto-focus\") { hookAutoFocus(loader) }\n" +
-                "                }",
-        ))
+        val focus = source().substringAfter("\"launcher:recent-focus\"").substringBefore("hookAutoFocus(loader)")
+        assertTrue(focus.contains("setOf(focus.key)"))
+        assertTrue(focus.contains("enabled = { enabled(focus) }"))
         val bootstrap = source().substringBefore("fun hookAutoFocus")
         assertTrue("Deoptimization must remain inside the guarded auto-focus installer",
             !bootstrap.contains("deoptimize("))
     }
 
     @Test fun enablingAutoFocusAloneDoesNotInstallTouchHooksAndReloadRetainsTheSameGuards() {
-        assertTrue(source().contains(
-            "if (enabled(LauncherFeature.RecentIconAppDetails)) {\n" +
-                "                    install(\"app-details\") { hookAppDetails(loader) }\n" +
-                "                }",
-        ))
+        val details = source().substringAfter("\"launcher:recent-long-press\"").substringBefore("hookAppDetails(loader)")
+        assertTrue(details.contains("setOf(details.key)"))
+        assertTrue(details.contains("enabled = { enabled(details) }"))
+        assertTrue(details.contains("canDeactivate = { pressIdle() }"))
+        assertTrue(source().contains("scope.run { installReadyHooks() }"))
         assertTrue(source().contains("if (saved == true) installReadyHooks()"))
         assertTrue(source().contains("if (installed || HotReloadLifecycle.isRetiring) return"))
-    }
-
-    @Test fun oxygen15RegistersEachRecentsFeatureIndependently() {
-        val adapter = listOf(
-            File("src/main/java/com/mi/onextbox/lsp/Oxygen15Launcher.kt"),
-            File("app/src/main/java/com/mi/onextbox/lsp/Oxygen15Launcher.kt"),
-        ).first { it.isFile }.readText()
-        val focus = adapter.substringAfter("activate(LauncherFeature.DisablePreviousTaskAutoFocus,")
-            .substringBefore("activate(LauncherFeature.RecentIconAppDetails,")
-        assertTrue(focus.contains("hookAutoFocus(loader)"))
-        assertTrue(!focus.contains("hookAppDetails(loader)"))
-        val details = adapter.substringAfter("activate(LauncherFeature.RecentIconAppDetails,")
-            .substringBefore("activate(\"hide-recent-apps\"")
-        assertTrue(details.contains("hookAppDetails(loader)"))
-        assertTrue(!details.contains("hookAutoFocus(loader)"))
     }
 
     private fun source(): String = listOf(

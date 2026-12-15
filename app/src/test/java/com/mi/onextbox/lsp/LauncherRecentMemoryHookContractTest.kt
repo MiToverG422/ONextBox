@@ -20,16 +20,17 @@ class LauncherRecentMemoryHookContractTest {
             .substringBefore("private fun installTargets")
         assertTrue(bootstrap.contains("if (values != null || enabled()) installTargets(values)"))
         val changed = source("LauncherRecentMemoryHooker.kt").substringAfter("private val update = Runnable")
-            .substringBefore("private val listener")
-        assertTrue(changed.contains("if (targets == null && enabled()) installTargets(null)"))
+            .substringBefore("fun restoreTargets")
+        assertFalse(changed.contains("installTargets("))
     }
 
     @Test fun preferencesAreCoalescedOnMainAndReleasedWithOldGenerationCallbacks() {
         val text = source("LauncherRecentMemoryHooker.kt")
-        assertTrue(text.contains("key == LauncherFeature.RecentMemory.key"))
+        assertTrue(text.contains("stateKey, setOf(LauncherFeature.RecentMemory.key), enabled = ::enabled"))
         assertTrue(text.contains("main.removeCallbacks(update)"))
         assertTrue(text.contains("main.postDelayed(update, 80L)"))
-        assertTrue(text.contains("unregisterOnSharedPreferenceChangeListener(listener)"))
+        assertFalse(text.contains("registerOnSharedPreferenceChangeListener"))
+        assertTrue(text.contains("reconcile(discover = false, active = false)"))
         assertTrue(text.contains("HotReloadLifecycle.withHook<Unit>"))
         assertTrue(text.contains("resumeAfterRejection = session::schedule"))
     }

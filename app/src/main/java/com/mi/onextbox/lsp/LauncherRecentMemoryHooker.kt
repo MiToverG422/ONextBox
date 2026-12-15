@@ -1,13 +1,11 @@
 package com.mi.onextbox.lsp
 
 import android.app.Activity
-import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import android.view.View
 import com.mi.onextbox.lsp.LspConfig.LauncherFeature
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
-import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_READY_KEY
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernReflect
@@ -17,10 +15,15 @@ import java.util.WeakHashMap
 
 internal object LauncherRecentMemoryHooker {
     private const val TAG = "LauncherRecentMemory"
-    private const val PREFERENCES = "lsp_features"
 
     fun hook(loader: ClassLoader, apkPath: String) {
         val stateKey = "$TAG:state@${System.identityHashCode(loader)}"
+        SystemUiHookActivation.installReversible(
+            stateKey, setOf(LauncherFeature.RecentMemory.key), enabled = ::enabled,
+        ) { late -> installSession(loader, apkPath, stateKey, late) }
+    }
+
+    private fun installSession(loader: ClassLoader, apkPath: String, stateKey: String, late: Boolean) {
         val saved = DexTargetCache.restoredState(stateKey) as? Array<*>
         val session = Session(loader, apkPath)
         HotReloadLifecycle.register(stateKey,
@@ -32,6 +35,7 @@ internal object LauncherRecentMemoryHooker {
         session.restoreTargets(saved)
         HotReloadLifecycle.afterCommit {
             if (saved == null) session.restore(null)
+            if (late) session.schedule()
         }
     }
 
@@ -43,20 +47,14 @@ internal object LauncherRecentMemoryHooker {
         @Volatile private var targets: LauncherMemoryTargets? = null
         private var memory: LauncherMemoryState? = null
         private val panels = WeakHashMap<View, Boolean>()
-        private var preferences: SharedPreferences? = null
         private var reportedUpdateFailure = false
         private val update = Runnable {
             HotReloadLifecycle.withHook<Unit>({}) {
                 runCatching {
-                    if (targets == null && enabled()) installTargets(null)
                     reconcile(discover = true)
                 }.onFailure { HookLog.w(TAG, "Native memory display update unavailable", it) }
             }
         }
-        private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == LauncherFeature.RecentMemory.key || key == MODERN_PREFERENCES_READY_KEY) schedule()
-        }
-
         fun restoreTargets(saved: Array<*>?) {
             val values = saved?.getOrNull(0) as? Array<*>
             if (values != null || enabled()) installTargets(values)
@@ -133,21 +131,13 @@ internal object LauncherRecentMemoryHooker {
 
         fun detach() {
             main.removeCallbacks(update)
-            preferences?.let { it.unregisterOnSharedPreferenceChangeListener(listener) }
-            preferences = null
-            releaseMemory()
+            if (HotReloadLifecycle.isRetiring) releaseMemory() else reconcile(discover = false, active = false)
         }
 
         fun restore(saved: Any?) {
             val rows = saved as? Array<*>
             (rows?.getOrNull(1) as? Array<*>)?.let { memory?.import(it) }
             (rows?.getOrNull(2) as? Array<*>)?.filterIsInstance<View>()?.forEach { panels[it] = true }
-            if (preferences == null) {
-                ModernHookRuntime.remotePreferences(PREFERENCES)?.let {
-                    it.registerOnSharedPreferenceChangeListener(listener)
-                    preferences = it
-                }
-            }
             reconcile(discover = false)
         }
 
@@ -160,10 +150,10 @@ internal object LauncherRecentMemoryHooker {
             }
         }
 
-        private fun reconcile(discover: Boolean) {
+        private fun reconcile(discover: Boolean, active: Boolean = enabled()) {
             val native = targets ?: return
             val state = memory ?: return
-            if (enabled()) {
+            if (active) {
                 state.export().forEach { state.force(it[0]) }
             } else releaseMemory()
             if (discover) {
