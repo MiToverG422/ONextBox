@@ -80,8 +80,9 @@ internal fun NativeFiveGaSettingsRows(hasDividerAbove: Boolean = true) {
         } else {
             current.slots.sortedBy { it.phoneId }.joinToString("\n") { slot ->
                 val code = if (!slot.qualified && slot.reason in setOf("qualified", "holding")) "waiting_native" else slot.reason
-                resources.getString(R.string.native_5ga_slot_status, slot.phoneId + 1,
-                    resources.getString(nativeFiveGaStatusResource(code)))
+                val slotNumber: Int = slot.phoneId + 1
+                val description = resources.getString(nativeFiveGaStatusResource(code))
+                resources.getString(R.string.native_5ga_slot_status, slotNumber, description)
             }
         }
         SettingsCardRow(title = stringResource(R.string.native_5ga_status_title), summary = status,
