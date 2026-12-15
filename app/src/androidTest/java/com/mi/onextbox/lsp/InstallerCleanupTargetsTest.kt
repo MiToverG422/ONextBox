@@ -18,7 +18,10 @@ class InstallerCleanupTargetsTest {
             PackageManager.ApplicationInfoFlags.of(PackageManager.GET_SHARED_LIBRARY_FILES.toLong()))
         val loader = PathClassLoader((listOf(info.sourceDir) + info.splitSourceDirs.orEmpty() + info.sharedLibraryFiles.orEmpty())
             .joinToString(File.pathSeparator), ClassLoader.getSystemClassLoader())
-        return ApkDexSession.withSession(info.sourceDir) { open -> InstallerCleanupTargets.resolve(open(), loader, packageName) }
+        val groups = InstallerHookPlan.forPackage(packageName).values.flatten().toSet()
+        return ApkDexSession.withSession(info.sourceDir) { open ->
+            InstallerCleanupTargets.resolve(open(), loader, packageName, groups)
+        }
     }
 
     @Test fun appInstallerResolvesTheNativeNoScanRouteAndBothAdPipelines() {

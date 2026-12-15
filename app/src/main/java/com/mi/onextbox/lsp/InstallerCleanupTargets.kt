@@ -8,9 +8,10 @@ import android.view.View
 
 internal object InstallerCleanupTargets {
     const val SCHEMA = "installer-targets:10"
-    fun resolve(dex: DexKitBridge, loader: ClassLoader, packageName: String): Map<String, Array<Method>> {
+    fun resolve(dex: DexKitBridge, loader: ClassLoader, packageName: String, requested: Set<String>): Map<String, Array<Method>> {
         val result = linkedMapOf(SCHEMA to emptyArray<Method>())
         fun group(name: String, find: () -> List<MethodData>) {
+            if (name !in requested) return
             runCatching {
                 val methods = find()
                 require(methods.isNotEmpty())
@@ -21,11 +22,11 @@ internal object InstallerCleanupTargets {
             }.onFailure { HookLog.w("ONextBox-InstallerCleanup", "$name targets unavailable; native behavior retained", it) }
         }
         if (packageName == InstallerCleanupSettings.APP_DETAIL) {
-            result["market-card"] = arrayOf(
+            if ("market-card" in requested) result["market-card"] = arrayOf(
                 View::class.java.getDeclaredMethod("setVisibility", Int::class.javaPrimitiveType),
                 Activity::class.java.getDeclaredMethod("onResume"),
             )
-            runCatching {
+            if ("network" in requested) runCatching {
                 result["network"] = InstallerNetworkAccess.targets(loader)
             }.onFailure { HookLog.w("ONextBox-InstallerCleanup", "Network targets unavailable; native behavior retained", it) }
             group("fast-prepare") {
