@@ -78,6 +78,15 @@ class AppLockDelayPolicyTest {
         assertTrue(lease.requiresRelock(60_100, 60_000))
         assertNull(policy.defer(app, 200, 300_000, true))
     }
+    @Test fun backendGuardsPartialInstallationAndRetainsAccessChecksForOutstandingGrants() {
+        val source = File("src/main/java/com/mi/onextbox/lsp/AppLockDelaySystemHooker.kt").readText()
+        assertTrue(source.contains("canDeactivate = { session?.releaseGrants() != false }"))
+        assertTrue(source.contains("@Volatile private var retired = true"))
+        assertTrue(source.substringAfter("fun releaseGrants()").substringBefore("fun install()").contains("return !policy.hasPending()"))
+        assertTrue(source.contains("check(!policy.hasPending())"))
+        assertTrue(source.contains("HotReloadLifecycle.afterCommit {"))
+    }
+
     @Test fun backendOnlyRevokesExistingGrantsAndDoesNotOverrideAuthenticationOrPermissions() {
         val source = File("src/main/java/com/mi/onextbox/lsp/AppLockDelaySystemHooker.kt").readText()
         assertFalse(source.contains("param.result = true"))

@@ -16,10 +16,24 @@ import java.util.function.Consumer
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 
 internal object AppLockDelaySystemHooker {
-    fun hook(loader: ClassLoader, colorOs16: Boolean = false) = runCatching { Session(loader, colorOs16).install() }
-        .onFailure { HookLog.w("ONextBox-AppLock", "Native delay backend unavailable", it) }.let { }
+    private const val STATE = "applock:delay-system"
 
-    private class Session(private val loader: ClassLoader, private val colorOs16: Boolean) {
+    fun hook(loader: ClassLoader) {
+        var session: Session? = null
+        SystemUiHookActivation.installReversible(
+            STATE, setOf(AppLockDelaySettings.ENABLED), AppLockDelaySettings::active,
+            legacyTarget = { it.declaringClass.name == "com.android.server.wm.OplusAccessControlManagerService" &&
+                it.name == "clearPassPackages" },
+            canDeactivate = { session?.releaseGrants() != false },
+        ) {
+            val current = Session(loader)
+            session = current
+            HookActivationScope.current?.own { session = null }
+            current.install()
+        }
+    }
+
+    private class Session(private val loader: ClassLoader) {
         private val policy = AppLockDelayPolicy()
         private val main = Handler(Looper.getMainLooper())
         private val tasks = hashMapOf<AppLockDelayPolicy.Key, Runnable>()
@@ -27,9 +41,11 @@ internal object AppLockDelaySystemHooker {
         private val bypass = ThreadLocal<Boolean>()
         private var service = WeakReference<Any>(null)
         private var prefs: SharedPreferences? = null
-        private var observedContext: Context? = null
+        @Volatile private var observedContext: Context? = null
+        private var nextReleaseAttempt = 0L
         private var observerFailed = false
-        @Volatile private var retired = false
+        // Never suppress an OEM relock until the entire hook group and cleanup are ready.
+        @Volatile private var retired = true
         private lateinit var nativeClear: Method
         private val prefix = "ONextBox-AppLock:system@${System.identityHashCode(loader)}:"
         private val secureObserver = object : ContentObserver(main) {
@@ -120,7 +136,24 @@ internal object AppLockDelaySystemHooker {
             policy.cancel(key)
             return false
         }
-        private fun drain(owner: Any) = withLocks(owner) { policy.snapshot().keys.forEach { revoke(owner, it) } }
+        private fun drain(owner: Any) = withLocks(owner) {
+            policy.snapshot().keys.forEach { key ->
+                runCatching { revoke(owner, key) }
+                    .onFailure { HookLog.w("ONextBox-AppLock", "Native grant cleanup failed", it) }
+            }
+        }
+
+        // Keep the access check until every deferred grant is revoked. A failed
+        // native call must not turn a temporary grant into an indefinite one.
+        fun releaseGrants(): Boolean {
+            if (!policy.hasPending()) return true
+            val now = SystemClock.elapsedRealtime()
+            if (now < nextReleaseAttempt) return false
+            nextReleaseAttempt = now + 1_000L
+            runCatching { service.get()?.let(::drain) }
+                .onFailure { HookLog.w("ONextBox-AppLock", "Native relock unavailable; retaining access check", it) }
+            return !policy.hasPending()
+        }
 
         fun install() {
             val host = Reflect.findClass("com.android.server.wm.OplusAccessControlManagerService", loader)
@@ -131,9 +164,7 @@ internal object AppLockDelaySystemHooker {
             nativeClear = host.getDeclaredMethod("clearPassPackages", String::class.java, int).apply { isAccessible = true }
             val access = host.getDeclaredMethod("isEncryptPass", String::class.java, int)
             val resumed = host.getDeclaredMethod("interceptResumeActivity", activity, int)
-            val visible = if (colorOs16) {
-                activity.getDeclaredMethod("setVisibility", Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-            } else activity.getDeclaredMethod("setVisibilityInner", Boolean::class.javaPrimitiveType)
+            val visible = activity.getDeclaredMethod("setVisibilityInner", Boolean::class.javaPrimitiveType)
             val setVisibility = activity.getDeclaredMethod("setVisibility", Boolean::class.javaPrimitiveType)
             val add = host.getDeclaredMethod("addEncryptPass", String::class.java, int, int)
             val remove = host.getDeclaredMethod("removeAccessControlPassAsUser", String::class.java, int, Boolean::class.javaPrimitiveType)
@@ -146,7 +177,7 @@ internal object AppLockDelaySystemHooker {
             })
             ModernHookRegistry.installFast(prefix + "defer-native-clear", nativeClear, XposedInterface.Hooker { chain ->
                 val owner = chain.thisObject ?: return@Hooker chain.proceed()
-                if (retired || bypass.get() == true || clearing.get() !== owner) return@Hooker chain.proceed()
+                if (retired || !AppLockDelaySettings.active() || bypass.get() == true || clearing.get() !== owner) return@Hooker chain.proceed()
                 val pkg = chain.getArg(0) as? String ?: return@Hooker chain.proceed()
                 val key = AppLockDelayPolicy.Key(chain.getArg(1) as Int, pkg)
                 val deferred = runCatching {
@@ -159,38 +190,38 @@ internal object AppLockDelaySystemHooker {
                 }.getOrDefault(false)
                 if (deferred) null else chain.proceed()
             })
-            ModernHookRegistry.installCompat(prefix + "access", access, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast(prefix + "access", access, HookInterceptor(
+                before = fun(param: HookCall) {
                     val owner = param.thisObject ?: return
                     runCatching { remember(owner) }
                     if (!policy.hasPending()) return
-                    val key = AppLockDelayPolicy.Key(param.args[1] as Int, param.args[0] as String? ?: return)
+                    val key = AppLockDelayPolicy.Key(param[1] as Int, param[0] as String? ?: return)
                     synchronized(owner) {
                         val lease = policy.current(key) ?: return
                         if (lease.requiresRelock(SystemClock.elapsedRealtime(), runCatching { delay(owner, key.user) }.getOrDefault(0L))) {
                             runCatching { revoke(owner, key) }.onFailure { param.result = false }
                         }
                     }
-                }
-            })
-            ModernHookRegistry.installCompat(prefix + "resume", resumed, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+                },
+            ))
+            ModernHookRegistry.installFast(prefix + "resume", resumed, HookInterceptor(
+                before = fun(param: HookCall) {
                     if (retired || !policy.hasPending()) return
                     runCatching {
                         val owner = param.thisObject ?: return
-                        val record = param.args[0] ?: return
+                        val record = param[0] ?: return
                         val key = AppLockDelayPolicy.Key(Reflect.getIntField(record, "mUserId"), Reflect.getObjectField(record, "packageName") as? String ?: return)
                         synchronized(owner) {
                             val lease = policy.current(key) ?: return
                             if (lease.requiresRelock(SystemClock.elapsedRealtime(), runCatching { delay(owner, key.user) }.getOrDefault(0L))) revoke(owner, key)
                         }
                     }
-                }
-            })
+                },
+            ))
             // A permitted resume attempt is not proof that the app actually became visible.
-            ModernHookRegistry.installCompat(prefix + "visible", visible, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    if (retired || param.throwable != null || param.args[0] != true || !policy.hasPending()) return
+            ModernHookRegistry.installFast(prefix + "visible", visible, HookInterceptor(
+                after = fun(param: HookCall) {
+                    if (retired || param.throwable != null || param[0] != true || !policy.hasPending()) return
                     runCatching {
                         val owner = service.get() ?: return
                         val record = param.thisObject ?: return
@@ -203,42 +234,53 @@ internal object AppLockDelaySystemHooker {
                             else if (!lease.expired(SystemClock.elapsedRealtime()) && authenticated(owner, key)) cancel(key)
                         }
                     }
-                }
-            })
-            ModernHookRegistry.installCompat(prefix + "authenticated", add, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+                },
+            ))
+            ModernHookRegistry.installFast(prefix + "authenticated", add, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable != null) return
                     val owner = param.thisObject ?: return
-                    synchronized(owner) { cancel(AppLockDelayPolicy.Key(param.args[2] as Int, param.args[0] as String? ?: return)) }
-                }
-            })
-            ModernHookRegistry.installCompat(prefix + "native-revoke", remove, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+                    synchronized(owner) { cancel(AppLockDelayPolicy.Key(param[2] as Int, param[0] as String? ?: return)) }
+                },
+            ))
+            ModernHookRegistry.installFast(prefix + "native-revoke", remove, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable != null) return
                     val owner = param.thisObject ?: return
                     synchronized(owner) {
-                        val user = param.args[1] as Int
-                        val pkg = param.args[0] as? String
-                        val all = param.args[2] == true
+                        val user = param[1] as Int
+                        val pkg = param[0] as? String
+                        val all = param[2] == true
                         policy.snapshot().keys.filter { all || (it.user == user && it.pkg == pkg) }.forEach(::cancel)
                     }
-                }
-            })
+                },
+            ))
             listOf(clear, nativeClear, access, resumed, visible, setVisibility, add, remove).forEach { runCatching { ModernHookRuntime.requireModule().deoptimize(it) } }
-            HotReloadLifecycle.register("applock:delay-system", capture = { service.get() },
+            HotReloadLifecycle.register(STATE, capture = { service.get() },
                 detach = {
                     retired = true
                     main.removeCallbacksAndMessages(null)
-                    service.get()?.let(::drain)
-                    prefs?.unregisterOnSharedPreferenceChangeListener(listener); prefs = null
-                    observedContext?.contentResolver?.unregisterContentObserver(secureObserver); observedContext = null
+                    try {
+                        if (policy.hasPending()) service.get()?.let(::drain)
+                        check(!policy.hasPending()) { "Native app lock still has deferred grants" }
+                    } finally {
+                        try {
+                            prefs?.unregisterOnSharedPreferenceChangeListener(listener)
+                        } finally {
+                            prefs = null
+                            observedContext?.contentResolver?.unregisterContentObserver(secureObserver)
+                            observedContext = null
+                            observerFailed = false
+                        }
+                    }
                 },
-                restore = { retired = false; observe(); reschedule() },
-                resumeAfterRejection = { retired = false; observe(); reschedule() },
+                restore = { observe(); retired = false; reschedule() },
+                resumeAfterRejection = { observe(); retired = false; reschedule() },
             )
             HotReloadLifecycle.afterCommit {
-                HotReloadLifecycle.restoredState("applock:delay-system")?.let { service = WeakReference(it) }
+                HotReloadLifecycle.restoredState(STATE)?.let { service = WeakReference(it) }
                 observe()
+                retired = false
             }
         }
         private fun observe() {

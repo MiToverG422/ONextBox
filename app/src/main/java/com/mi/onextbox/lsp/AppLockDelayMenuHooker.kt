@@ -75,49 +75,49 @@ internal object AppLockDelayMenuHooker {
             val change = preference.getDeclaredMethod("callChangeListener", Any::class.java)
             val persist = preference.getDeclaredMethod("persistString", String::class.java)
             menu.getDeclaredField("mGroupIds")
-            ModernHookRegistry.installCompat(prefix + "entries", entries, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast(prefix + "entries", entries, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable == null && !updating && !retired) runCatching { if (matches(param.thisObject)) refresh(param.thisObject!!) }
-                }
-            })
-            ModernHookRegistry.installCompat(prefix + "value", value, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+                },
+            ))
+            ModernHookRegistry.installFast(prefix + "value", value, HookInterceptor(
+                before = fun(param: HookCall) {
                     if (updating || retired) return
                     runCatching {
                         val row = param.thisObject ?: return
                         if (!matches(row)) return
                         val state = remember(row) ?: return
-                        if (AppLockDelaySettings.active() || AppLockDelaySettings.fromToken(param.args[0]) != null) {
-                            param.args[0] = selected(row, state)
+                        if (AppLockDelaySettings.active() || AppLockDelaySettings.fromToken(param[0]) != null) {
+                            param[0] = selected(row, state)
                         }
                     }
-                }
-                override fun afterHookedMethod(param: MethodHookParam) {
+                },
+                after = fun(param: HookCall) {
                     if (param.throwable == null && !updating && !retired) runCatching { if (matches(param.thisObject)) refresh(param.thisObject!!) }
-                }
-            })
+                },
+            ))
             // Never persist extension tokens into native preferences: uninstall must remain safe.
-            ModernHookRegistry.installCompat(prefix + "persist-stock-value", persist, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (AppLockDelaySettings.fromToken(param.args[0]) == null) return
+            ModernHookRegistry.installFast(prefix + "persist-stock-value", persist, HookInterceptor(
+                before = fun(param: HookCall) {
+                    if (AppLockDelaySettings.fromToken(param[0]) == null) return
                     runCatching {
                         val row = param.thisObject ?: return
                         if (matches(row)) {
                             val stock = remember(row)?.values?.firstOrNull()?.toString()
                             if (stock == null) param.result = false
-                            else param.args[0] = AppLockDelayMenuOptions.persist(param.args[0] as String, stock)
+                            else param[0] = AppLockDelayMenuOptions.persist(param[0] as String, stock)
                         }
                     }.onFailure { param.result = false }
-                }
-            })
-            ModernHookRegistry.installCompat(prefix + "choice", change, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+                },
+            ))
+            ModernHookRegistry.installFast(prefix + "choice", change, HookInterceptor(
+                before = fun(param: HookCall) {
                     if (retired || !AppLockDelaySettings.active()) return
                     runCatching {
                         val row = param.thisObject ?: return
                         if (!menu.isInstance(row) || !matches(row) || remember(row) == null) return
                         val context = context(row)
-                        val delay = AppLockDelaySettings.fromToken(param.args[0])
+                        val delay = AppLockDelaySettings.fromToken(param[0])
                         if (delay == null) {
                             check(Settings.Secure.putLong(context.contentResolver, AppLockDelaySettings.DELAY, 0L))
                         } else {
@@ -135,8 +135,8 @@ internal object AppLockDelayMenuHooker {
                         } }
                         HookLog.w("ONextBox-AppLock", "Lock-time selection was not saved", it)
                     }
-                }
-            })
+                },
+            ))
             listOf(entries, value, change, persist).forEach { runCatching { ModernHookRuntime.requireModule().deoptimize(it) } }
             HotReloadLifecycle.register("applock:delay-menu", capture = { rows.keys.toTypedArray() },
                 detach = {
