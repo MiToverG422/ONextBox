@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.Context
 import android.graphics.drawable.Drawable
 import android.text.TextUtils
@@ -9,9 +11,9 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ImageView
 import android.widget.TextView
-import com.mi.onextbox.lsp.compat.ModernHookBridge as XposedBridge
-import com.mi.onextbox.lsp.compat.ModernMethodHook as XC_MethodHook
-import com.mi.onextbox.lsp.compat.ModernReflect as XposedHelpers
+import com.mi.onextbox.lsp.compat.ModernHookBridge
+import com.mi.onextbox.lsp.compat.ModernReflect
+import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import java.lang.ref.WeakReference
 import java.util.Collections
@@ -88,6 +90,19 @@ internal object C15AboutGridHooker {
     )
 
     fun hook(classLoader: ClassLoader) {
+        SystemUiHookActivation.installReversible("settings:c15-square-cards", setOf(LspConfig.KEY_SETTINGS_C15_ABOUT_LAYOUT),
+            enabled = { LspConfig.isSettingsC15AboutLayoutEnabledXposed() },
+        ) { install(classLoader) }
+    }
+
+    private fun install(classLoader: ClassLoader) {
+        val activation = checkNotNull(HookActivationScope.current)
+        activation.own {
+            hookedLoaders.remove(classLoader)
+            hookedSpanClasses.clear()
+            fragmentBySpanLookup.clear()
+            boundHalfCards.clear()
+        }
         HotReloadLifecycle.register("settings:c15-square-cards", capture = {
             boundHalfCards.values.mapNotNull { binding ->
                 val preference = binding.preference.get() ?: return@mapNotNull null
@@ -123,45 +138,47 @@ internal object C15AboutGridHooker {
                 fragmentBySpanLookup[lookup] = WeakReference(fragment)
             }
         })
-        val fragmentClass = XposedHelpers.findClassIfExists(FRAGMENT_CLASS, classLoader)
+        val fragmentClass = ModernReflect.findClassIfExists(FRAGMENT_CLASS, classLoader)
             ?: return
         if (!hookedLoaders.add(classLoader)) return
 
         runCatching {
-            val handles = XposedBridge.hookAllMethods(
+            val handles = ModernHookBridge.hookAllMethods(
                 fragmentClass,
                 "onCreate",
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (!LspConfig.isSettingsC15AboutLayoutEnabledXposed()) return
                         val fragment = param.thisObject ?: return
                         runCatching { arrangePreferences(fragment) }
                             .onFailure { log("arrange About device preferences failed", it) }
-                    }
-                },
+                    },
+                ),
             )
             if (handles.isEmpty()) log("DeviceInfoFragment has no onCreate method")
         }.onFailure { log("hook DeviceInfoFragment.onCreate failed", it) }
 
         runCatching {
-            val handles = XposedBridge.hookAllMethods(
+            val handles = ModernHookBridge.hookAllMethods(
                 fragmentClass,
                 "onCreateLayoutManager",
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (!LspConfig.isSettingsC15AboutLayoutEnabledXposed()) return
                         val fragment = param.thisObject ?: return
                         val layoutManager = param.result ?: return
                         runCatching {
-                            val lookup = XposedHelpers.callMethod(
+                            val lookup = ModernReflect.callMethod(
                                 layoutManager,
                                 "getSpanSizeLookup",
                             ) ?: return@runCatching
-                            fragmentBySpanLookup[lookup] = WeakReference(fragment)
-                            hookSpanLookup(lookup.javaClass)
+                            activation.run {
+                                fragmentBySpanLookup[lookup] = WeakReference(fragment)
+                                hookSpanLookup(lookup.javaClass)
+                            }
                         }.onFailure { log("hook About device grid spans failed", it) }
-                    }
-                },
+                    },
+                ),
             )
             if (handles.isEmpty()) log("DeviceInfoFragment has no onCreateLayoutManager method")
         }.onFailure { log("hook DeviceInfoFragment.onCreateLayoutManager failed", it) }
@@ -171,29 +188,28 @@ internal object C15AboutGridHooker {
     }
 
     private fun hookSquareCard(classLoader: ClassLoader, className: String, key: String) {
-        val preferenceClass = XposedHelpers.findClassIfExists(className, classLoader) ?: return
+        val preferenceClass = ModernReflect.findClassIfExists(className, classLoader) ?: return
         runCatching {
-            val handles = XposedBridge.hookAllMethods(
+            val handles = ModernHookBridge.hookAllMethods(
                 preferenceClass,
                 "onBindViewHolder",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        val holder = param.args.firstOrNull() ?: return
+                HookInterceptor(
+                    before = fun(param: HookCall) {
+                        val holder = param.argOrNull(0) ?: return
                         val card = runCatching {
-                            XposedHelpers.getObjectField(holder, "itemView") as? LinearLayout
+                            ModernReflect.getObjectField(holder, "itemView") as? LinearLayout
                         }.getOrNull() ?: return
                         restoreHalfCard(card)
-                    }
-
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                    },
+                    after = fun(param: HookCall) {
                         if (HotReloadLifecycle.isRetiring ||
                             !LspConfig.isSettingsC15AboutLayoutEnabledXposed()
                         ) return
-                        val holder = param.args.firstOrNull() ?: return
+                        val holder = param.argOrNull(0) ?: return
                         val preference = param.thisObject ?: return
                         adaptHalfCard(preference, holder, key)
-                    }
-                },
+                    },
+                ),
             )
             if (handles.isEmpty()) log("$className has no onBindViewHolder method")
         }.onFailure { log("hook $className.onBindViewHolder failed", it) }
@@ -201,7 +217,7 @@ internal object C15AboutGridHooker {
 
     private fun adaptHalfCard(preference: Any, holder: Any, key: String) {
         val card = runCatching {
-            XposedHelpers.getObjectField(holder, "itemView") as? LinearLayout
+            ModernReflect.getObjectField(holder, "itemView") as? LinearLayout
         }.getOrNull() ?: return
         if (card.javaClass.name != COUI_CARD_LAYOUT) return
         if (!isModernSquareCard(card, key)) {
@@ -263,12 +279,12 @@ internal object C15AboutGridHooker {
         }
         capture(card)
         val position = runCatching {
-            val top = XposedHelpers.getObjectField(card, "mTopRounded") as Boolean
-            val bottom = XposedHelpers.getObjectField(card, "mBottomRounded") as Boolean
+            val top = ModernReflect.getObjectField(card, "mTopRounded") as Boolean
+            val bottom = ModernReflect.getObjectField(card, "mBottomRounded") as Boolean
             when { top && bottom -> 4; top -> 1; bottom -> 3; else -> 2 }
         }.getOrNull()
         return HalfCardState(views, groups,
-            runCatching { XposedHelpers.callMethod(card, "getMarginHorizontal") as? Int }.getOrNull(),
+            runCatching { ModernReflect.callMethod(card, "getMarginHorizontal") as? Int }.getOrNull(),
             position)
     }
 
@@ -290,8 +306,8 @@ internal object C15AboutGridHooker {
                 }
             }
         }
-        state.marginHorizontal?.let { runCatching { XposedHelpers.callMethod(card, "setMarginHorizontal", it) } }
-        state.positionInGroup?.let { runCatching { XposedHelpers.callMethod(card, "setPositionInGroup", it) } }
+        state.marginHorizontal?.let { runCatching { ModernReflect.callMethod(card, "setMarginHorizontal", it) } }
+        state.positionInGroup?.let { runCatching { ModernReflect.callMethod(card, "setPositionInGroup", it) } }
         views.forEach { (view, node) ->
             node.layout?.let { original ->
                 view.layoutParams?.let { params ->
@@ -517,10 +533,10 @@ internal object C15AboutGridHooker {
         val params = card.layoutParams as? ViewGroup.MarginLayoutParams ?: return false
         // The C17 card draws its background 16dp inside its View by default.
         // Our grid cell margins already provide the outer 16dp and inner 5dp.
-        XposedHelpers.callMethod(card, "setMarginHorizontal", 0)
+        ModernReflect.callMethod(card, "setMarginHorizontal", 0)
         // These were vertically grouped as HEAD and TAIL in C17. Each is now
         // an independent half-width card and needs all four native C17 corners.
-        XposedHelpers.callMethod(card, "setPositionInGroup", 4)
+        ModernReflect.callMethod(card, "setPositionInGroup", 4)
         params.marginStart = dp(card, if (isLeftCard) 16 else 5)
         params.marginEnd = dp(card, if (isLeftCard) 5 else 16)
         card.layoutParams = params
@@ -541,24 +557,24 @@ internal object C15AboutGridHooker {
         (amount * view.resources.displayMetrics.density + 0.5f).toInt()
 
     private fun arrangePreferences(fragment: Any) {
-        val screen = XposedHelpers.callMethod(fragment, "getPreferenceScreen") ?: return
+        val screen = ModernReflect.callMethod(fragment, "getPreferenceScreen") ?: return
         val nameStorageCategory = findPreference(fragment, NAME_STORAGE_CATEGORY)
         val deviceName = findPreference(fragment, DEVICE_NAME)
         val deviceStorage = findPreference(fragment, DEVICE_STORAGE)
 
         // C15 has two sibling half-width cards immediately below the OTA preference.
         if (nameStorageCategory != null && deviceName != null && deviceStorage != null) {
-            val nameOriginalParent = XposedHelpers.callMethod(deviceName, "getParent")
-            val storageOriginalParent = XposedHelpers.callMethod(deviceStorage, "getParent")
+            val nameOriginalParent = ModernReflect.callMethod(deviceName, "getParent")
+            val storageOriginalParent = ModernReflect.callMethod(deviceStorage, "getParent")
             val nameMoved = movePreference(deviceName, screen)
             val storageMoved = movePreference(deviceStorage, screen)
             if (nameMoved && storageMoved &&
-                XposedHelpers.callMethod(deviceName, "getParent") === screen &&
-                XposedHelpers.callMethod(deviceStorage, "getParent") === screen
+                ModernReflect.callMethod(deviceName, "getParent") === screen &&
+                ModernReflect.callMethod(deviceStorage, "getParent") === screen
             ) {
-                XposedHelpers.callMethod(deviceName, "setOrder", 200)
-                XposedHelpers.callMethod(deviceStorage, "setOrder", 300)
-                XposedHelpers.callMethod(nameStorageCategory, "setVisible", false)
+                ModernReflect.callMethod(deviceName, "setOrder", 200)
+                ModernReflect.callMethod(deviceStorage, "setOrder", 300)
+                ModernReflect.callMethod(nameStorageCategory, "setVisible", false)
             } else {
                 if (nameOriginalParent != null) movePreference(deviceName, nameOriginalParent)
                 if (storageOriginalParent != null) {
@@ -571,19 +587,19 @@ internal object C15AboutGridHooker {
         // C15 puts hardware details in one section. Keep C17's current preference
         // implementations and new information while restoring that section's order.
         val camera = findPreference(fragment, CAMERA_INFO) ?: return
-        val hardwareCategory = XposedHelpers.callMethod(camera, "getParent") ?: return
+        val hardwareCategory = ModernReflect.callMethod(camera, "getParent") ?: return
         if (hardwareCategory === screen) return
-        val context = XposedHelpers.callMethod(fragment, "getContext") as? Context
+        val context = ModernReflect.callMethod(fragment, "getContext") as? Context
         if (context != null && C15AboutLayoutProfile.isModern(context.resources)) {
-            runCatching { XposedHelpers.callMethod(hardwareCategory, "setCustomTopMarginPx", 0) }
+            runCatching { ModernReflect.callMethod(hardwareCategory, "setCustomTopMarginPx", 0) }
                 .onFailure { log("align About device hardware section spacing failed", it) }
         }
         for ((key, order) in hardwareItemsInC15Order) {
             val preference = findPreference(fragment, key) ?: continue
             runCatching {
-                val previousParent = XposedHelpers.callMethod(preference, "getParent")
+                val previousParent = ModernReflect.callMethod(preference, "getParent")
                 if (movePreference(preference, hardwareCategory)) {
-                    XposedHelpers.callMethod(preference, "setOrder", order)
+                    ModernReflect.callMethod(preference, "setOrder", order)
                     if (previousParent != null && previousParent !== hardwareCategory) {
                         hideIfEmptyGroup(previousParent, screen)
                     }
@@ -591,15 +607,15 @@ internal object C15AboutGridHooker {
             }.onFailure { log("arrange About device item $key failed", it) }
         }
         addChargeInfoPreference(fragment, hardwareCategory)
-        XposedHelpers.callMethod(hardwareCategory, "setOrder", 400)
+        ModernReflect.callMethod(hardwareCategory, "setOrder", 400)
     }
 
     private fun addChargeInfoPreference(fragment: Any, hardwareCategory: Any) {
         if (findPreference(fragment, CHARGE_INFO) != null) return
         runCatching {
-            val context = XposedHelpers.callMethod(fragment, "getContext") as? Context
+            val context = ModernReflect.callMethod(fragment, "getContext") as? Context
                 ?: return@runCatching
-            val preferenceClass = XposedHelpers.findClassIfExists(
+            val preferenceClass = ModernReflect.findClassIfExists(
                 CHARGE_PREFERENCE,
                 fragment.javaClass.classLoader,
             ) ?: return@runCatching
@@ -609,12 +625,12 @@ internal object C15AboutGridHooker {
                 context.packageName,
             )
             if (titleId == 0) return@runCatching
-            val chargePreference = XposedHelpers.newInstance(preferenceClass, context)
-            XposedHelpers.callMethod(chargePreference, "setKey", CHARGE_INFO)
-            XposedHelpers.callMethod(chargePreference, "setTitle", context.getString(titleId))
-            XposedHelpers.callMethod(chargePreference, "setSelectable", false)
-            XposedHelpers.callMethod(chargePreference, "setOrder", 420)
-            val added = XposedHelpers.callMethod(
+            val chargePreference = ModernReflect.newInstance(preferenceClass, context)
+            ModernReflect.callMethod(chargePreference, "setKey", CHARGE_INFO)
+            ModernReflect.callMethod(chargePreference, "setTitle", context.getString(titleId))
+            ModernReflect.callMethod(chargePreference, "setSelectable", false)
+            ModernReflect.callMethod(chargePreference, "setOrder", 420)
+            val added = ModernReflect.callMethod(
                 hardwareCategory,
                 "addPreference",
                 chargePreference,
@@ -625,20 +641,20 @@ internal object C15AboutGridHooker {
 
     private fun hideIfEmptyGroup(group: Any, screen: Any) {
         if (group === screen) return
-        val count = XposedHelpers.callMethod(group, "getPreferenceCount") as? Int ?: return
-        if (count == 0) XposedHelpers.callMethod(group, "setVisible", false)
+        val count = ModernReflect.callMethod(group, "getPreferenceCount") as? Int ?: return
+        if (count == 0) ModernReflect.callMethod(group, "setVisible", false)
     }
 
     private fun movePreference(preference: Any, destination: Any): Boolean {
-        val parent = XposedHelpers.callMethod(preference, "getParent") ?: return false
+        val parent = ModernReflect.callMethod(preference, "getParent") ?: return false
         if (parent === destination) return true
-        val removed = XposedHelpers.callMethod(parent, "removePreference", preference) as? Boolean
+        val removed = ModernReflect.callMethod(parent, "removePreference", preference) as? Boolean
         if (removed != true) return false
         val added = runCatching {
-            XposedHelpers.callMethod(destination, "addPreference", preference) as? Boolean
+            ModernReflect.callMethod(destination, "addPreference", preference) as? Boolean
         }.getOrNull()
         if (added == true) return true
-        runCatching { XposedHelpers.callMethod(parent, "addPreference", preference) }
+        runCatching { ModernReflect.callMethod(parent, "addPreference", preference) }
         log("could not move About device preference ${preferenceKey(preference)}")
         return false
     }
@@ -646,30 +662,30 @@ internal object C15AboutGridHooker {
     private fun hookSpanLookup(lookupClass: Class<*>) {
         if (!hookedSpanClasses.add(lookupClass)) return
         runCatching {
-            val handles = XposedBridge.hookAllMethods(
+            val handles = ModernHookBridge.hookAllMethods(
                 lookupClass,
                 "getSpanSize",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (!LspConfig.isSettingsC15AboutLayoutEnabledXposed()) return
                         val lookup = param.thisObject ?: return
                         val fragment = fragmentBySpanLookup[lookup]?.get() ?: return
-                        val position = param.args.firstOrNull() as? Int ?: return
+                        val position = param.argOrNull(0) as? Int ?: return
                         if (position < 0) return
                         runCatching {
-                            val list = XposedHelpers.callMethod(fragment, "getListView")
+                            val list = ModernReflect.callMethod(fragment, "getListView")
                                 ?: return@runCatching
-                            val adapter = XposedHelpers.callMethod(list, "getAdapter")
+                            val adapter = ModernReflect.callMethod(list, "getAdapter")
                                 ?: return@runCatching
-                            val item = XposedHelpers.callMethod(adapter, "getItem", position)
+                            val item = ModernReflect.callMethod(adapter, "getItem", position)
                                 ?: return@runCatching
                             val key = preferenceKey(item)
                             if (key in halfWidthKeys) {
                                 param.result = 1
                             }
                         }.onFailure { log("resolve About device grid item failed", it) }
-                    }
-                },
+                    },
+                ),
             )
             if (handles.isEmpty()) {
                 hookedSpanClasses.remove(lookupClass)
@@ -682,10 +698,10 @@ internal object C15AboutGridHooker {
     }
 
     private fun findPreference(fragment: Any, key: String): Any? =
-        XposedHelpers.callMethod(fragment, "findPreference", key)
+        ModernReflect.callMethod(fragment, "findPreference", key)
 
     private fun preferenceKey(preference: Any): String? =
-        XposedHelpers.callMethod(preference, "getKey") as? String
+        ModernReflect.callMethod(preference, "getKey") as? String
 
     private fun log(message: String, throwable: Throwable? = null) {
         HookLog.i("C15AboutGridHooker", message, throwable)

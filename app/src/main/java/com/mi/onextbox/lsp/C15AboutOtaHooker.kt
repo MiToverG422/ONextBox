@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -18,9 +20,10 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.mi.onextbox.lsp.compat.ModernHookBridge as XposedBridge
-import com.mi.onextbox.lsp.compat.ModernMethodHook as XC_MethodHook
-import com.mi.onextbox.lsp.compat.ModernReflect as XposedHelpers
+import com.mi.onextbox.lsp.compat.ModernHookBridge
+import com.mi.onextbox.lsp.compat.ModernReflect
+import com.mi.onextbox.lsp.compat.HookConfigSnapshot
+import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -40,6 +43,19 @@ object C15AboutOtaHooker {
     private val boundRoots = WeakHashMap<ViewGroup, ClassLoader>()
 
     fun hook(classLoader: ClassLoader) {
+        SystemUiHookActivation.installReversible("settings:c15-ota", setOf(LspConfig.KEY_SETTINGS_C15_ABOUT_LAYOUT, OtaArtwork.KEY, OtaArtwork.HIDE),
+            enabled = { LspConfig.isSettingsC15AboutLayoutEnabledXposed() ||
+                HookConfigSnapshot.boolean(OtaArtwork.HIDE, false) == true ||
+                OtaArtwork.parse(HookConfigSnapshot.string(OtaArtwork.KEY, null)) != null },
+        ) { install(classLoader) }
+    }
+
+    private fun install(classLoader: ClassLoader) {
+        val activation = checkNotNull(HookActivationScope.current)
+        activation.own {
+            hookedLoaders.remove(System.identityHashCode(classLoader))
+            backgroundBitmaps.clear()
+        }
         HotReloadLifecycle.register("settings:c15-ota", capture = {
             boundRoots.entries.map { (root, loader) -> arrayOf(root, loader) }.toTypedArray()
         }, detach = {
@@ -56,25 +72,24 @@ object C15AboutOtaHooker {
         val loaderKey = System.identityHashCode(classLoader)
         synchronized(hookedLoaders) {
             if (loaderKey in hookedLoaders) return
-            val preferenceClass = XposedHelpers.findClassIfExists(PREFERENCE_CLASS, classLoader)
+            val preferenceClass = ModernReflect.findClassIfExists(PREFERENCE_CLASS, classLoader)
             if (preferenceClass == null) {
                 HookLog.w("C15AboutOta", "OTA preference class unavailable")
                 return
             }
             runCatching {
-                val bindHooks = XposedBridge.hookAllMethods(
+                val bindHooks = ModernHookBridge.hookAllMethods(
                     preferenceClass,
                     "onBindViewHolder",
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            val root = rootFromHolder(param.args.firstOrNull()) ?: return
+                    HookInterceptor(
+                        before = fun(param: HookCall) {
+                            val root = rootFromHolder(param.argOrNull(0)) ?: return
                             runCatching { clearOverlay(root) }
                                 .onFailure { HookLog.w("C15AboutOta", "restore before OEM bind failed", it) }
-                        }
-
-                        override fun afterHookedMethod(param: MethodHookParam) {
+                        },
+                        after = fun(param: HookCall) {
                             if (param.throwable != null) return
-                            val root = rootFromHolder(param.args.firstOrNull()) ?: return
+                            val root = rootFromHolder(param.argOrNull(0)) ?: return
                             runCatching {
                                 bindCard(
                                     root = root,
@@ -82,8 +97,8 @@ object C15AboutOtaHooker {
                                     enabled = LspConfig.isSettingsC15AboutLayoutEnabledXposed(),
                                 )
                             }.onFailure { HookLog.w("C15AboutOta", "OTA card bind failed", it) }
-                        }
-                    },
+                        },
+                    ),
                 )
                 if (bindHooks.isEmpty()) {
                     HookLog.w("C15AboutOta", "OTA onBindViewHolder method unavailable")
@@ -91,16 +106,16 @@ object C15AboutOtaHooker {
                 }
                 listOf("isSupportTopVideo", "isSupportEasterEggVideo").forEach { methodName ->
                     runCatching {
-                        val mediaHooks = XposedBridge.hookAllMethods(
+                        val mediaHooks = ModernHookBridge.hookAllMethods(
                             preferenceClass,
                             methodName,
-                            object : XC_MethodHook() {
-                                override fun beforeHookedMethod(param: MethodHookParam) {
+                            HookInterceptor(
+                                before = fun(param: HookCall) {
                                     if (LspConfig.isSettingsC15AboutLayoutEnabledXposed()) {
                                         param.result = false
                                     }
-                                }
-                            },
+                                },
+                            ),
                         )
                         if (mediaHooks.isEmpty()) {
                             HookLog.w("C15AboutOta", "$methodName unavailable; static overlay remains active")
@@ -108,11 +123,11 @@ object C15AboutOtaHooker {
                     }.onFailure { HookLog.w("C15AboutOta", "$methodName hook failed", it) }
                 }
                 runCatching {
-                    val updateHooks = XposedBridge.hookAllMethods(
+                    val updateHooks = ModernHookBridge.hookAllMethods(
                         preferenceClass,
                         "updateFindNewer",
-                        object : XC_MethodHook() {
-                            override fun afterHookedMethod(param: MethodHookParam) {
+                        HookInterceptor(
+                            after = fun(param: HookCall) {
                                 if (param.throwable != null ||
                                     !LspConfig.isSettingsC15AboutLayoutEnabledXposed()
                                 ) return
@@ -121,8 +136,8 @@ object C15AboutOtaHooker {
                                 }.onFailure {
                                     HookLog.w("C15AboutOta", "OTA indicator refresh failed", it)
                                 }
-                            }
-                        },
+                            },
+                        ),
                     )
                     if (updateHooks.isEmpty()) {
                         HookLog.w("C15AboutOta", "updateFindNewer unavailable; bind state remains active")
@@ -150,7 +165,7 @@ object C15AboutOtaHooker {
     )
 
     private fun rootFromHolder(holder: Any?): ViewGroup? = holder?.let {
-        runCatching { XposedHelpers.getObjectField(it, "itemView") as? ViewGroup }.getOrNull()
+        runCatching { ModernReflect.getObjectField(it, "itemView") as? ViewGroup }.getOrNull()
     }
 
     private fun findCard(root: ViewGroup): ViewGroup? = (0 until root.childCount)
@@ -179,7 +194,7 @@ object C15AboutOtaHooker {
     private fun refreshOtaIndicator(preference: Any?, classLoader: ClassLoader) {
         val target = preference ?: return
         val card = runCatching {
-            XposedHelpers.getObjectField(target, "mTopVideoCard") as? ViewGroup
+            ModernReflect.getObjectField(target, "mTopVideoCard") as? ViewGroup
         }.getOrNull() ?: return
         val overlay = findOverlay(card) ?: return
         val root = card.parent as? ViewGroup ?: return
@@ -459,9 +474,9 @@ object C15AboutOtaHooker {
             .trim()
             .ifEmpty { marketName }
         val chineseSuffix = runCatching {
-            val cls = XposedHelpers.findClassIfExists(DEVICE_INFO_UTILS, classLoader)
+            val cls = ModernReflect.findClassIfExists(DEVICE_INFO_UTILS, classLoader)
                 ?: return@runCatching null
-            XposedHelpers.callStaticMethod(cls, "extractLastChineseSubstring", unbranded) as? String
+            ModernReflect.callStaticMethod(cls, "extractLastChineseSubstring", unbranded) as? String
         }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() && it != unbranded }
         val model = chineseSuffix?.let { unbranded.removeSuffix(it).trim() }
             ?.takeIf(String::isNotEmpty) ?: unbranded
@@ -470,9 +485,9 @@ object C15AboutOtaHooker {
 
     private fun readStaticString(classLoader: ClassLoader, methodName: String): String? =
         runCatching {
-            val cls = XposedHelpers.findClassIfExists(DEVICE_INFO_UTILS, classLoader)
+            val cls = ModernReflect.findClassIfExists(DEVICE_INFO_UTILS, classLoader)
                 ?: return@runCatching null
-            (XposedHelpers.callStaticMethod(cls, methodName) as? String)
+            (ModernReflect.callStaticMethod(cls, methodName) as? String)
                 ?.trim()?.takeIf(String::isNotEmpty)
         }.getOrNull()
 

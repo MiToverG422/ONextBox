@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -8,9 +10,9 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.mi.onextbox.lsp.compat.ModernHookBridge as XposedBridge
-import com.mi.onextbox.lsp.compat.ModernMethodHook as XC_MethodHook
-import com.mi.onextbox.lsp.compat.ModernReflect as XposedHelpers
+import com.mi.onextbox.lsp.compat.ModernHookBridge
+import com.mi.onextbox.lsp.compat.ModernReflect
+import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import java.util.Collections
 import java.util.WeakHashMap
@@ -56,6 +58,20 @@ internal object C15AboutHardwareHooker {
     )
 
     fun hook(classLoader: ClassLoader) {
+        SystemUiHookActivation.installReversible("settings:c15-hardware", setOf(LspConfig.KEY_SETTINGS_C15_ABOUT_LAYOUT),
+            enabled = { LspConfig.isSettingsC15AboutLayoutEnabledXposed() },
+        ) { install(classLoader) }
+    }
+
+    private fun install(classLoader: ClassLoader) {
+        val activation = checkNotNull(HookActivationScope.current)
+        activation.own {
+            hookedLoaders.remove(classLoader)
+            hookedAdapterClasses.clear()
+            hookedDividerClasses.clear()
+            modernDividerCards.clear()
+            boundRows.clear()
+        }
         HotReloadLifecycle.registerReplay("settings:c15-adapters",
             capture = { hookedAdapterClasses.toTypedArray() },
             replay = { state -> (state as? Array<*>)?.filterIsInstance<Class<*>>()?.forEach(::hookConcreteAdapter) })
@@ -78,20 +94,20 @@ internal object C15AboutHardwareHooker {
                     if (LspConfig.isSettingsC15AboutLayoutEnabledXposed()) adaptBoundHardwareRow(adapter, holder, position)
                 }
             })
-        val fragmentClass = XposedHelpers.findClassIfExists(FRAGMENT_CLASS, classLoader) ?: return
+        val fragmentClass = ModernReflect.findClassIfExists(FRAGMENT_CLASS, classLoader) ?: return
         if (!hookedLoaders.add(classLoader)) return
-        XposedHelpers.findClassIfExists(DIVIDER_DECORATION_CLASS, classLoader)?.let(::hookDividerDecoration)
+        ModernReflect.findClassIfExists(DIVIDER_DECORATION_CLASS, classLoader)?.let(::hookDividerDecoration)
         runCatching {
-            val handles = XposedBridge.hookAllMethods(
+            val handles = ModernHookBridge.hookAllMethods(
                 fragmentClass,
                 "onCreateAdapter",
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    after = fun(param: HookCall) {
                         val adapter = param.result ?: return
-                        runCatching { hookConcreteAdapter(adapter.javaClass) }
+                        runCatching { activation.run { hookConcreteAdapter(adapter.javaClass) } }
                             .onFailure { log("hook concrete About device adapter failed", it) }
-                    }
-                },
+                    },
+                ),
             )
             if (handles.isEmpty()) {
                 hookedLoaders.remove(classLoader)
@@ -119,17 +135,17 @@ internal object C15AboutHardwareHooker {
                 return
             }
             methods.forEach { method ->
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                ModernHookBridge.hookMethodFast(method, HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (HotReloadLifecycle.isRetiring ||
                             !LspConfig.isSettingsC15AboutLayoutEnabledXposed()
                         ) return
-                        val list = param.args.getOrNull(0) as? ViewGroup ?: return
-                        val index = param.args.getOrNull(1) as? Int ?: return
+                        val list = param.argOrNull(0) as? ViewGroup ?: return
+                        val index = param.argOrNull(1) as? Int ?: return
                         val card = list.getChildAt(index) as? LinearLayout ?: return
                         if (modernDividerCards.contains(card)) param.result = false
-                    }
-                })
+                    },
+                ))
             }
         }.onFailure {
             hookedDividerClasses.remove(decorationClass)
@@ -145,22 +161,21 @@ internal object C15AboutHardwareHooker {
             }
             if (methods.isNotEmpty()) {
                 if (!hookedAdapterClasses.add(declaredBy)) return
-                methods.forEach { method -> XposedBridge.hookMethod(
+                methods.forEach { method -> ModernHookBridge.hookMethodFast(
                     method,
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            restoreCardFromHolder(param.args.firstOrNull())
-                        }
-
-                        override fun afterHookedMethod(param: MethodHookParam) {
+                    HookInterceptor(
+                        before = fun(param: HookCall) {
+                            restoreCardFromHolder(param.argOrNull(0))
+                        },
+                        after = fun(param: HookCall) {
                             if (!LspConfig.isSettingsC15AboutLayoutEnabledXposed()) return
                             val adapter = param.thisObject ?: return
-                            val position = param.args.getOrNull(1) as? Int ?: return
-                            val holder = param.args.firstOrNull() ?: return
+                            val position = param.argOrNull(1) as? Int ?: return
+                            val holder = param.argOrNull(0) ?: return
                             runCatching { adaptBoundHardwareRow(adapter, holder, position) }
                                 .onFailure { log("adapt About device hardware row failed", it) }
-                        }
-                    },
+                        },
+                    ),
                 ) }
                 log("concrete adapter hook installed: ${declaredBy.name}")
                 return
@@ -172,12 +187,12 @@ internal object C15AboutHardwareHooker {
 
     private fun adaptBoundHardwareRow(adapter: Any, holder: Any, position: Int) {
         if (HotReloadLifecycle.isRetiring) return
-        val screen = XposedHelpers.getObjectField(adapter, "mPreferenceGroup") ?: return
-        if (XposedHelpers.callMethod(screen, "getKey") != SCREEN_KEY) return
-        val preference = XposedHelpers.callMethod(adapter, "getItem", position) ?: return
-        val key = XposedHelpers.callMethod(preference, "getKey") as? String ?: return
+        val screen = ModernReflect.getObjectField(adapter, "mPreferenceGroup") ?: return
+        if (ModernReflect.callMethod(screen, "getKey") != SCREEN_KEY) return
+        val preference = ModernReflect.callMethod(adapter, "getItem", position) ?: return
+        val key = ModernReflect.callMethod(preference, "getKey") as? String ?: return
         if (key !in hardwareKeys) return
-        val itemView = XposedHelpers.getObjectField(holder, "itemView") as? View ?: return
+        val itemView = ModernReflect.getObjectField(holder, "itemView") as? View ?: return
         val card = itemView as? LinearLayout ?: return
         if (!inheritsCardLayout(card.javaClass)) return
         val modern = C15AboutLayoutProfile.isModern(card.resources)
@@ -199,7 +214,7 @@ internal object C15AboutHardwareHooker {
         // C17's spec cards all carry an 8dp (model: 16dp) independent-card gap.
         // Keep one section gap above the first row, then join adjacent rows.
         val positionInGroup = nativeGroupPosition(preference, card)
-        XposedHelpers.callMethod(card, "setPositionInGroup", positionInGroup)
+        ModernReflect.callMethod(card, "setPositionInGroup", positionInGroup)
         (card.layoutParams as? ViewGroup.MarginLayoutParams)?.let {
             val top = if (positionInGroup == 1 || positionInGroup == 4) dp(card, 16) else 0
             if (it.topMargin != top || it.bottomMargin != 0) {
@@ -209,9 +224,9 @@ internal object C15AboutHardwareHooker {
             }
         }
         runCatching {
-            XposedHelpers.callMethod(holder, "setDividerAllowedAbove",
+            ModernReflect.callMethod(holder, "setDividerAllowedAbove",
                 positionInGroup != 1 && positionInGroup != 4)
-            XposedHelpers.callMethod(holder, "setDividerAllowedBelow",
+            ModernReflect.callMethod(holder, "setDividerAllowedBelow",
                 positionInGroup != 3 && positionInGroup != 4)
         }
 
@@ -268,8 +283,8 @@ internal object C15AboutHardwareHooker {
             if (positionInGroup != 3 && positionInGroup != 4) addInsetDivider(card)
             modernDividerCards.add(card)
             runCatching {
-                XposedHelpers.callMethod(holder, "setDividerAllowedAbove", false)
-                XposedHelpers.callMethod(holder, "setDividerAllowedBelow", false)
+                ModernReflect.callMethod(holder, "setDividerAllowedAbove", false)
+                ModernReflect.callMethod(holder, "setDividerAllowedBelow", false)
             }
         } else if (key != "camera_info" && positionInGroup != 3 && positionInGroup != 4) {
             addInsetDivider(card)
@@ -278,7 +293,7 @@ internal object C15AboutHardwareHooker {
 
     private fun restoreCardFromHolder(holder: Any?) {
         val card = holder?.let {
-            runCatching { XposedHelpers.getObjectField(it, "itemView") as? LinearLayout }
+            runCatching { ModernReflect.getObjectField(it, "itemView") as? LinearLayout }
                 .getOrNull()
         } ?: return
         boundRows.remove(card)
@@ -350,10 +365,10 @@ internal object C15AboutHardwareHooker {
     }
 
     private fun nativeGroupPosition(preference: Any, card: View): Int {
-        val helper = XposedHelpers.findClassIfExists(CARD_HELPER_CLASS, card.javaClass.classLoader)
+        val helper = ModernReflect.findClassIfExists(CARD_HELPER_CLASS, card.javaClass.classLoader)
             ?: return 4
         return (runCatching {
-            XposedHelpers.callStaticMethod(helper, "getPositionInGroup", preference)
+            ModernReflect.callStaticMethod(helper, "getPositionInGroup", preference)
         }.getOrNull() as? Int)?.takeIf { it in 1..4 } ?: 4
     }
 
@@ -367,7 +382,7 @@ internal object C15AboutHardwareHooker {
             val id = card.resources.getIdentifier(resourceName, "string", "com.android.settings")
             if (id != 0) return card.context.getString(id)
         }
-        return XposedHelpers.callMethod(preference, "getTitle") as? CharSequence
+        return ModernReflect.callMethod(preference, "getTitle") as? CharSequence
     }
 
     private fun boundValues(
@@ -433,7 +448,7 @@ internal object C15AboutHardwareHooker {
 
     private fun boundModel(preference: Any, card: View): String? {
         val model = runCatching {
-            (XposedHelpers.getObjectField(preference, "mDeviceModel") as? CharSequence)
+            (ModernReflect.getObjectField(preference, "mDeviceModel") as? CharSequence)
                 ?.toString()?.trim()?.takeIf { it.isNotEmpty() }
         }.getOrNull()
         if (model != null) return model
