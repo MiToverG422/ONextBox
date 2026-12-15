@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PreferenceSyncBatchTest {
+    @Test fun oldMirrorsRemoveRetiredKeysWithoutChangingSupportedValuesOrProtocolMarkers() {
+        val retired = com.mi.onextbox.lsp.compat.AdaptationRuntimePolicy.retiredKeys
+        val markers = listOf(com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_READY_KEY,
+            com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_REVISION_KEY)
+        (retired + markers).forEach { assertFalse(it, publishablePreference(it)) }
+        val kept = mapOf("settings_account_size" to 85, "theme" to "night", "chosen" to setOf("one", "two"))
+        val old = kept + retired.associateWith { true }
+        val published = frameworkPreferenceValues(old, sideKeyAvailable = true)
+        assertEquals(kept, published)
+        assertEquals(retired.associateWith { null }, preferenceDelta(old, published, null))
+    }
+
     @Test fun repeatedKeysAreCoalescedAndLaterChangesAreNotLost() {
         val batch = PreferenceSyncBatch()
         repeat(100) { batch.add("a") }

@@ -21,11 +21,15 @@ internal fun preferenceDelta(previous: Map<String, *>, desired: Map<String, *>, 
         else key to desired[key]
     }.toMap()
 
+/** Confirmed writes and full restore publications must apply the same key policy. */
+internal fun publishablePreference(key: String): Boolean =
+    key !in com.mi.onextbox.lsp.compat.AdaptationRuntimePolicy.retiredKeys &&
+        key != com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_READY_KEY &&
+        key != com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_REVISION_KEY
+
 /** Defensive publication values, including the global disabled-feature policy. */
 internal fun frameworkPreferenceValues(source: Map<String, *>, sideKeyAvailable: Boolean): Map<String, Any?> =
-    source.filterKeys {
-        it != com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_READY_KEY &&
-            it != com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_REVISION_KEY
-    }.mapValues { (_, value) -> if (value is Set<*>) frameworkStringSet(value) else value }.toMutableMap().apply {
-        if (!sideKeyAvailable) put(SideKeySettings.ENABLED, false)
-    }
+    source.filterKeys(::publishablePreference)
+        .mapValues { (_, value) -> if (value is Set<*>) frameworkStringSet(value) else value }.toMutableMap().apply {
+            if (!sideKeyAvailable) put(SideKeySettings.ENABLED, false)
+        }
