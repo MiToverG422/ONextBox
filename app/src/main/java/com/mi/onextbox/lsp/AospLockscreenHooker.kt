@@ -1,12 +1,13 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.Context
 import android.view.View
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernReflect
 import com.mi.onextbox.lsp.compat.ModernHookBridge
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import io.github.libxposed.api.XposedInterface
 
 internal object AospLockscreenHooker {
@@ -34,8 +35,8 @@ internal object AospLockscreenHooker {
         var hasPublishedClock = false
         val prepared = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
         val repository = type("com.android.systemui.keyguard.data.repository.KeyguardClockRepositoryImpl")
-        ModernHookBridge.hookAllConstructors(repository, object : ModernMethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
+        ModernHookBridge.hookAllConstructors(repository, HookInterceptor(
+            after = fun(param: HookCall) {
                 if (!AospUiSettings.enabledXposed(AospUiSettings.LOCKSCREEN)) return
                 val owner = param.thisObject ?: return
                 runCatching {
@@ -67,8 +68,8 @@ internal object AospLockscreenHooker {
                     hasPublishedClock = true
                     HookLog.i("ONextBox-AospClock", "Prepared native clock repository: ${AospUiSettings.clockXposed()}")
                 }.onFailure { HookLog.w("ONextBox-AospClock", "Clock preparation failed; keeping OEM clock section", it) }
-            }
-        })
+            },
+        ))
         var hasReplacedSections = false
         for (name in listOf("DefaultKeyguardBlueprint", "SplitShadeKeyguardBlueprint")) {
             val blueprint = runCatching { type("com.android.systemui.keyguard.ui.view.layout.blueprints.$name") }.getOrNull() ?: continue
@@ -138,22 +139,22 @@ internal object AospLockscreenHooker {
     private fun probeDataProviders(loader: ClassLoader) {
         runCatching {
             val smartspace = HostClassLookup.load("com.android.systemui.statusbar.lockscreen.LockscreenSmartspaceController", false, loader)
-            ModernHookBridge.hookAllConstructors(smartspace, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookBridge.hookAllConstructors(smartspace, HookInterceptor(
+                after = fun(param: HookCall) {
                     val owner = param.thisObject ?: return
                     val flags = listOf("plugin", "datePlugin", "weatherPlugin").joinToString { field ->
                         "$field=${ModernReflect.getObjectField(owner, field) != null}"
                     }
                     HookLog.i("ONextBox-AospClock", "Smartspace providers: $flags")
-                }
-            })
+                },
+            ))
             val controller = HostClassLookup.load("com.android.keyguard.ClockEventController", false, loader)
-            ModernHookBridge.hookAllMethods(controller, "setClock", object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookBridge.hookAllMethods(controller, "setClock", HookInterceptor(
+                after = fun(param: HookCall) {
                     val owner = param.thisObject ?: return
                     HookLog.i("ONextBox-AospClock", "Clock weather data present=${ModernReflect.getObjectField(owner, "weatherData") != null}")
-                }
-            })
+                },
+            ))
         }.onFailure { HookLog.i("ONextBox-AospClock", "Data capability inspection unavailable: $it") }
     }
 }

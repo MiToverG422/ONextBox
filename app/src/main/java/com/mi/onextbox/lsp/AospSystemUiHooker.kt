@@ -5,7 +5,7 @@ import android.os.Build
 internal object AospSystemUiHooker {
     fun hook(loader: ClassLoader) {
         if (Build.VERSION.SDK_INT < 37) return
-        if (AospUiSettings.enabledXposed(AospUiSettings.CHARGING_EFFECT) || AospUiSettings.enabledXposed(AospUiSettings.CHARGING_SOUND))
-            AospChargingHooker.hook(loader)
+        // A disabled switch can still have a previously registered native ripple controller.
+        AospChargingHooker.hook(loader)
     }
 }

@@ -1,11 +1,12 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.Context
 import android.content.res.Resources
 import android.os.Handler
 import android.os.Looper
 import com.mi.onextbox.lsp.compat.ModernHookBridge
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import java.lang.reflect.Method
 
@@ -37,11 +38,11 @@ internal class AospClockGeometry(loader: ClassLoader) {
         val showing = panelType.getMethod("isKeyguardShowing")
         val position = panelType.getMethod("positionClockAndNotifications", Boolean::class.javaPrimitiveType)
         val interactor = HostClassLookup.load("com.android.systemui.keyguard.domain.interactor.KeyguardClockInteractor", false, loader)
-        ModernHookBridge.hookAllMethods(interactor, "setNotificationStackDefaultTop", object : ModernMethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
+        ModernHookBridge.hookAllMethods(interactor, "setNotificationStackDefaultTop", HookInterceptor(
+            after = fun(param: HookCall) {
                 val selection = selected ?: return
                 if (param.thisObject !== ModernReflect.getObjectField(selection.section, "clockInteractor")) return
-                val top = param.args[0] as? Float ?: return
+                val top = param[0] as? Float ?: return
                 val nextCompact = state.invoke(selection.largeState) == false
                 if (notificationTop == top && compact == nextCompact) return
                 notificationTop = top
@@ -55,10 +56,10 @@ internal class AospClockGeometry(loader: ClassLoader) {
                             .onFailure { HookLog.w("ONextBox-AospClock", "Notification layout refresh unavailable", it) }
                     }
                 }
-            }
-        })
-        ModernHookBridge.hookAllMethods(panelType, "updateClockAppearance", object : ModernMethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
+            },
+        ))
+        ModernHookBridge.hookAllMethods(panelType, "updateClockAppearance", HookInterceptor(
+            after = fun(param: HookCall) {
                 val owner = param.thisObject ?: return
                 panel = owner
                 val selection = selected ?: return
@@ -69,32 +70,32 @@ internal class AospClockGeometry(loader: ClassLoader) {
                 val top = notificationTop.toInt()
                 ModernReflect.setObjectField(result, "stackScrollerPadding", top)
                 ModernReflect.setObjectField(result, "stackScrollerPaddingExpanded", top)
-            }
-        })
+            },
+        ))
         val clock = HostClassLookup.load("com.android.systemui.keyguard.ui.view.layout.sections.ClockSection", false, loader)
-        ModernHookBridge.hookAllMethods(clock, "applyDefaultConstraints", object : ModernMethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
+        ModernHookBridge.hookAllMethods(clock, "applyDefaultConstraints", HookInterceptor(
+            after = fun(param: HookCall) {
                 val selection = selected ?: return
                 if (!AospUiSettings.enabledXposed(AospUiSettings.LOCKSCREEN)) return
                 if (param.thisObject !== selection.section) return
                 val padding = (selection.paddingDp * selection.context.resources.displayMetrics.density).toInt()
-                connect.invoke(param.args[0], selection.smallId, 6, 0, 6, padding)
-            }
-        })
+                connect.invoke(param[0], selection.smallId, 6, 0, 6, padding)
+            },
+        ))
         val notifications = HostClassLookup.load("com.android.systemui.keyguard.ui.view.layout.sections.DefaultNotificationStackScrollLayoutSection", false, loader)
-        ModernHookBridge.hookAllMethods(notifications, "applyConstraints", object : ModernMethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
+        ModernHookBridge.hookAllMethods(notifications, "applyConstraints", HookInterceptor(
+            after = fun(param: HookCall) {
                 val selection = selected ?: return
                 if (!AospUiSettings.enabledXposed(AospUiSettings.LOCKSCREEN)) return
                 if (state.invoke(selection.largeState) == true) return
                 val id = selection.placeholderId
                 if (id == 0) return
-                val constraints = param.args[0] ?: return
+                val constraints = param[0] ?: return
                 val original = constraint.invoke(constraints, id)
                 val layout = original?.let { ModernReflect.getObjectField(it, "layout") }
                 val margin = layout?.let { ModernReflect.getIntField(it, "topMargin").coerceAtLeast(0) } ?: 0
                 connect.invoke(constraints, id, 3, selection.smallId, 4, margin)
-            }
-        })
+            },
+        ))
     }
 }
