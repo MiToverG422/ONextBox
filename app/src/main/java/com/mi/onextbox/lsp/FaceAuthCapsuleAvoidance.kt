@@ -1,10 +1,11 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.graphics.Rect
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
@@ -28,30 +29,30 @@ internal class FaceAuthCapsuleAvoidance {
         locations = listOf(locationType.getDeclaredField("KEYGUARD").get(null)!!)
         type = target; setter = method
         target.declaredConstructors.forEachIndexed { index, constructor ->
-            ModernHookRegistry.installCompatMigrating("FaceCapsule:avoidance:init:$index", constructor, 0, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFastMigrating("FaceCapsule:avoidance:init:$index", constructor, 0, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (!HotReloadLifecycle.isRetiring) runCatching { synchronized(this@FaceAuthCapsuleAvoidance) {
                         param.thisObject?.let(::remember)
                     } }
-                }
-            })
+                },
+            ))
         }
-        ModernHookRegistry.installCompatMigrating("FaceCapsule:avoidance:areas", method, 0, object : ModernMethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
+        ModernHookRegistry.installFastMigrating("FaceCapsule:avoidance:areas", method, 0, HookInterceptor(
+            before = fun(param: HookCall) {
                 if (HotReloadLifecycle.isRetiring) return
                 runCatching { synchronized(this@FaceAuthCapsuleAvoidance) {
                     if (publishing) return@synchronized
                     val owner = param.thisObject ?: return@synchronized
-                    val location = param.args[0] ?: return@synchronized
+                    val location = param[0] ?: return@synchronized
                     if (location !in locations) return@synchronized
                     remember(owner)
-                    val original = (param.args[1] as? List<*>)?.filterIsInstance<Rect>().orEmpty()
+                    val original = (param[1] as? List<*>)?.filterIsInstance<Rect>().orEmpty()
                         .filter { it !== occupied }
                     nativeAreas[location] = original.map(::Rect)
-                    param.args[1] = merged(location)
+                    param[1] = merged(location)
                 } }.onFailure { HookLog.w("FaceCapsule", "Native occupied area update unavailable", it) }
-            }
-        })
+            },
+        ))
         for (name in listOf("com.oplus.systemui.statusbar.seeding.CapsulePluginContainerController",
             "com.oplus.systemui.statusbar.seeding.CapsulePluginContainerController\$setHiddenIconAreas\$1")) {
             Reflect.findClassIfExists(name, loader)?.declaredMethods?.forEach {

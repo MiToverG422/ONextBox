@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.animation.ValueAnimator
 import android.app.KeyguardManager
 import android.content.Context
@@ -11,7 +13,6 @@ import android.os.SystemClock
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHotReloadSession
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
@@ -51,15 +52,13 @@ internal object FaceAuthCapsuleHooker {
     private val tick = Runnable { guarded { reconcile() } }
     private val feature = LspConfig.KeyguardFeature.FaceAuthCapsule
 
-    private var oxygen15Host = false
-    fun hook(loader: ClassLoader, oxygen15: Boolean = false) = SystemUiHookActivation.installReversible(
+    fun hook(loader: ClassLoader) = SystemUiHookActivation.installReversible(
         OWNER, setOf(feature.key), ::configured,
         legacyTarget = { target ->
             target is Method && target.declaringClass.name == MONITOR && target.name == "onFaceAuthenticated" &&
                 target.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType))
         },
     ) {
-        oxygen15Host = oxygen15
         installHooks(loader)
     }
 
@@ -76,12 +75,11 @@ internal object FaceAuthCapsuleHooker {
         val callback = type.getDeclaredField("mFaceAuthenticationListener").type
         val int = Int::class.javaPrimitiveType!!
         val bool = Boolean::class.javaPrimitiveType!!
-        val runChanged = if (oxygen15Host) null else Reflect.findDeclaredMethodExact(callback, "onRunningStateChanged")
+        val runChanged = Reflect.findDeclaredMethodExact(callback, "onRunningStateChanged")
         // This native entry is reached after the current user/sleep checks, before keyguard is dismissed.
         val success = Reflect.findDeclaredMethodExact(type, "onFaceAuthenticated", int, bool)
         val failure = Reflect.findDeclaredMethodExact(type, "handleFaceAuthFailed")
-        val error = if (oxygen15Host) Reflect.findDeclaredMethodExact(type, "-\$\$Nest\$mhandleFaceError", type, int, String::class.java)
-            else Reflect.findDeclaredMethodExact(type, "handleFaceError", int, String::class.java)
+        val error = Reflect.findDeclaredMethodExact(type, "handleFaceError", int, String::class.java)
         val fingerprint = Reflect.findDeclaredMethodExact(type, "onFingerprintAuthenticated", int, bool)
         val viewManager = Reflect.findClass("com.android.systemui.statusbar.phone.StatusBarKeyguardViewManager", loader)
         val monitorField = viewManager.getDeclaredField("mKeyguardUpdateManager").apply { isAccessible = true }
@@ -93,7 +91,7 @@ internal object FaceAuthCapsuleHooker {
         val securityMonitor = security.getDeclaredField("mUpdateMonitor").apply { isAccessible = true }
         listOf("mKeyguardShowing", "mKeyguardOccluded", "mGoingToSleep", "mSwitchingUser", "mContext")
             .forEach(type::getDeclaredField)
-        Reflect.findDeclaredMethodExact(type, if (oxygen15Host) "isFaceDetectionRunning" else "isFaceAuthRunning")
+        Reflect.findDeclaredMethodExact(type, "isFaceAuthRunning")
         Reflect.findDeclaredMethodExact(type, "getUserUnlockedWithBiometric", int)
         Reflect.findDeclaredMethodExact(type, "getCurrentUser")
         val outer = callback.declaredFields.single { type.isAssignableFrom(it.type) }.apply { isAccessible = true }
@@ -139,8 +137,8 @@ internal object FaceAuthCapsuleHooker {
             reconcile()
         } }
         after(error) { p -> onMain {
-            (if (oxygen15Host) p.args[0] else p.thisObject)?.let(::remember)
-            val code = p.args[if (oxygen15Host) 1 else 0] as? Int
+            (p.thisObject)?.let(::remember)
+            val code = p.args[0] as? Int
             if (code == 5 || code == 10) state.stopped(SystemClock.uptimeMillis())
             else if (enabled() && locked()) state.finish(false, SystemClock.uptimeMillis())
             reconcile()
@@ -159,7 +157,7 @@ internal object FaceAuthCapsuleHooker {
                 reconcile()
             } }
         }
-        runCatching { native.hook(loader, oxygen15Host) }.onFailure {
+        runCatching { native.hook(loader) }.onFailure {
             HookLog.w(TAG, "Native face glyph adapter unavailable; other lockscreen tips retained", it)
         }
         avoidance.hook(loader)
@@ -204,7 +202,7 @@ internal object FaceAuthCapsuleHooker {
         return locked && !flag("mKeyguardOccluded")
     }
     private fun running() = monitor.get()?.let {
-        Reflect.callMethod(it, if (oxygen15Host) "isFaceDetectionRunning" else "isFaceAuthRunning") == true
+        Reflect.callMethod(it, "isFaceAuthRunning") == true
     } == true
 
     private fun fingerprintAccepted() = monitor.get()?.let { owner ->
@@ -278,43 +276,42 @@ internal object FaceAuthCapsuleHooker {
     }
 
     private fun observeCredential(method: Method, monitorField: Field) {
-        val attempts = WeakHashMap<ModernMethodHook.MethodHookParam, Long>()
-        ModernHookRegistry.installCompatMigrating("$TAG:${method.declaringClass.name}:${method.name}", method, legacySlot(method),
-            object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+        val attempts = WeakHashMap<HookCall, Long>()
+        ModernHookRegistry.installFastMigrating("$TAG:${method.declaringClass.name}:${method.name}", method, legacySlot(method),
+            HookInterceptor(
+                before = fun(param: HookCall) {
                     if (Looper.myLooper() != Looper.getMainLooper()) return
                     guarded {
-                        if (param.args[0] != true ||
-                            (param.args[3] as? Enum<*>)?.name !in listOf("PIN", "Password", "Pattern")) return@guarded
+                        if (param[0] != true ||
+                            (param[3] as? Enum<*>)?.name !in listOf("PIN", "Password", "Pattern")) return@guarded
                         val owner = param.thisObject ?: return@guarded
                         monitorField.get(owner)?.let(::remember)
-                        if (enabled() && locked() && param.args[1] == currentUser() &&
+                        if (enabled() && locked() && param[1] == currentUser() &&
                             !flag("mGoingToSleep") && !flag("mSwitchingUser")) attempts[param] = sessionEpoch
                     }
-                }
-
-                override fun afterHookedMethod(param: MethodHookParam) { onMain {
+                },
+                after = fun(param: HookCall) { onMain {
                     val epoch = attempts.remove(param) ?: return@onMain
                     // Native finish may already have hidden keyguard; preserve only this call's locked session.
                     if (param.throwable != null || param.result != true || epoch != sessionEpoch) return@onMain
-                    acceptUnlock(param.args[1] as? Int, UnlockSource.Credential, freshNativeSession = true)
+                    acceptUnlock(param[1] as? Int, UnlockSource.Credential, freshNativeSession = true)
                     reconcile()
-                } }
-            })
+                } },
+            ))
     }
 
-    private fun after(method: Method, action: (ModernMethodHook.MethodHookParam) -> Unit) {
+    private fun after(method: Method, action: (HookCall) -> Unit) {
         install(method, before = false, action)
     }
-    private fun before(method: Method, action: (ModernMethodHook.MethodHookParam) -> Unit) {
+    private fun before(method: Method, action: (HookCall) -> Unit) {
         install(method, before = true, action)
     }
-    private fun install(method: Method, before: Boolean, action: (ModernMethodHook.MethodHookParam) -> Unit) {
-        ModernHookRegistry.installCompatMigrating("$TAG:${method.declaringClass.name}:${method.name}", method, legacySlot(method),
-            object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) { if (before) guarded { action(param) } }
-                override fun afterHookedMethod(param: MethodHookParam) { if (!before) guarded { action(param) } }
-            })
+    private fun install(method: Method, before: Boolean, action: (HookCall) -> Unit) {
+        ModernHookRegistry.installFastMigrating("$TAG:${method.declaringClass.name}:${method.name}", method, legacySlot(method),
+            HookInterceptor(
+                before = fun(param: HookCall) { if (before) guarded { action(param) } },
+                after = fun(param: HookCall) { if (!before) guarded { action(param) } },
+            ))
     }
 
     private fun legacySlot(method: Method): Int {

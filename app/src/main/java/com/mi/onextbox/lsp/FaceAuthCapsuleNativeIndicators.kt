@@ -1,11 +1,12 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.LayoutInflater
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.lang.ref.WeakReference
 
@@ -23,20 +24,17 @@ internal class FaceAuthCapsuleNativeIndicators(
     private var iconVisibility: Int? = null
     private var nextCapsuleSearch = 0L
 
-    private var oxygen15Plugin = false
-
-    fun hook(loader: ClassLoader, oxygen15: Boolean = false) {
-        oxygen15Plugin = oxygen15
+    fun hook(loader: ClassLoader) {
         val type = Reflect.findClass("com.oplus.keyguard.OplusLockIconViewControllerExImpl", loader)
         listOf("lockIconView", "keyguardUpdateMonitor").forEach(type::getDeclaredField)
         val methods = type.declaredMethods.filter { it.name == "init" || it.name == "checkUpdateStateAndVisibility" }
         require(methods.any { it.name == "checkUpdateStateAndVisibility" })
         methods.forEach { method ->
-            ModernHookRegistry.installCompatMigrating("FaceCapsule:native-tips:${method.name}", method, 0, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFastMigrating("FaceCapsule:native-tips:${method.name}", method, 0, HookInterceptor(
+                before = fun(param: HookCall) {
                     if (param.thisObject === controller.get()) restoreIcon()
-                }
-                override fun afterHookedMethod(param: MethodHookParam) {
+                },
+                after = fun(param: HookCall) {
                     runCatching {
                         val owner = param.thisObject ?: return
                         val host = Reflect.getObjectField(owner, "lockIconView") as? View ?: return
@@ -49,8 +47,8 @@ internal class FaceAuthCapsuleNativeIndicators(
                         Reflect.getObjectField(owner, "keyguardUpdateMonitor")?.let(observeMonitor)
                         reconcile()
                     }.onFailure { HookLog.w("FaceCapsule", "Native indicator update unavailable", it) }
-                }
-            })
+                },
+            ))
         }
     }
 
@@ -89,8 +87,8 @@ internal class FaceAuthCapsuleNativeIndicators(
         // On the C17 plugin these are the backing fields of setIsAnimatorRunning and
         // setIsAnimatorContinuity. The departing item may already have left the list.
         return runCatching {
-            val running = Reflect.getObjectField(content, if (oxygen15Plugin) "q" else "s") as Boolean
-            val continuing = Reflect.getObjectField(content, if (oxygen15Plugin) "r" else "t") as Boolean
+            val running = Reflect.getObjectField(content, "s") as Boolean
+            val continuing = Reflect.getObjectField(content, "t") as Boolean
             if (running || continuing) return@runCatching true
             if ((Reflect.callMethod(content, "getCapsuleViewNum") as Int) > 0) return@runCatching true
             (0 until content.childCount).any { index ->
@@ -123,7 +121,7 @@ internal class FaceAuthCapsuleNativeIndicators(
             source = keyguardHost()?.let(::findCapsule)
             capsule = WeakReference(source)
         }
-        source?.takeIf { it.isAttachedToWindow }?.let { FaceAuthCapsuleNativePosition.read(it, oxygen15Plugin) }
+        source?.takeIf { it.isAttachedToWindow }?.let { FaceAuthCapsuleNativePosition.read(it) }
     }.getOrNull()
 
     private fun findCapsule(view: View): View? {

@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.animation.ValueAnimator
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
@@ -17,7 +19,6 @@ import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHotReloadSession
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
@@ -77,7 +78,7 @@ internal object FaceTapUnlockHooker {
         ValueAnimator.areAnimatorsEnabled(),
     )
 
-    fun hook(loader: ClassLoader, oxygen15: Boolean = false) {
+    fun hook(loader: ClassLoader) {
         HotReloadLifecycle.register("face-tap:session",
             canReload = {
                 // Never migrate an authorization or a press which might later dismiss keyguard.
@@ -108,7 +109,7 @@ internal object FaceTapUnlockHooker {
                     target.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType))
             },
             canDeactivate = ::canDeactivate,
-        ) { install(loader, oxygen15) }
+        ) { install(loader) }
     }
 
     private fun detach() {
@@ -139,10 +140,7 @@ internal object FaceTapUnlockHooker {
         return now - disableStartedAt >= FaceTapNativeHandoff.MAX_HELD_MS
     }
 
-    private var oxygen15IconWindow = false
-
-    private fun install(loader: ClassLoader, oxygen15: Boolean) {
-        oxygen15IconWindow = oxygen15
+    private fun install(loader: ClassLoader) {
         val owner = checkNotNull(HookActivationScope.current)
         scope = owner
         failed.set(false)
@@ -170,7 +168,7 @@ internal object FaceTapUnlockHooker {
         val boolean = Boolean::class.javaPrimitiveType!!
         // Resolve the whole contract before touching a critical system process.
         listOf("keyguardUpdateMonitor", "keyguardStateController", "oplusBiometricAuthController",
-            "fpIcon", "imMobileDrawable", "fpShowReason", if (oxygen15) "pressedIcon" else "hasInitFp", "hasHideIconByQs",
+            "fpIcon", "imMobileDrawable", "fpShowReason", "hasInitFp", "hasHideIconByQs",
             "isGoingToSleep", "onDozeState", "onDreamingStart", "screenTurnedOff",
             "showForEnroll", "bouncerShowing").forEach(target::getDeclaredField)
         listOf("mShowing", "mOccluded", "mKeyguardGoingAway", "mKeyguardFadingAway",
@@ -200,11 +198,9 @@ internal object FaceTapUnlockHooker {
         val stopReveal = Reflect.findDeclaredMethodExact(target, "stopOpticalAnimation")
         val visibility = Reflect.findDeclaredMethodExact(icon, "onVisibilityChanged", View::class.java, integer)
         val iconTouch = Reflect.findDeclaredMethodExact(icon, "onTouchEvent", MotionEvent::class.java)
-        val attachment = if (oxygen15) loader.loadClass("com.android.systemui.shade.NotificationPanelViewController\$2") else host
-        val attach = if (oxygen15) Reflect.findDeclaredMethodExact(attachment, "onViewAttachedToWindow", View::class.java)
-            else Reflect.findDeclaredMethodExact(host, "onAttachedToWindow")
-        val detach = if (oxygen15) Reflect.findDeclaredMethodExact(attachment, "onViewDetachedFromWindow", View::class.java)
-            else Reflect.findDeclaredMethodExact(host, "onDetachedFromWindow")
+        val attachment = host
+        val attach = Reflect.findDeclaredMethodExact(host, "onAttachedToWindow")
+        val detach = Reflect.findDeclaredMethodExact(host, "onDetachedFromWindow")
         val dispatch = Reflect.findDeclaredMethodExact(host, "dispatchTouchEvent", MotionEvent::class.java)
         haptics.prepare(loader)
         val callbackBase = Reflect.findClass("android.hardware.fingerprint.FingerprintManager\$AuthenticationCallback", loader)
@@ -223,7 +219,7 @@ internal object FaceTapUnlockHooker {
             wake.cancelPlayback()
             tap?.invalidate()
             authenticatedAt = SystemClock.uptimeMillis()
-            sessionUser = param.args[0] as? Int
+            sessionUser = param[0] as? Int
             schedule()
         }
         clears.forEach { method -> before(method) { clearSession() } }
@@ -246,8 +242,8 @@ internal object FaceTapUnlockHooker {
         after(visibility) { param ->
             param.thisObject?.let { observeMech(Reflect.getObjectField(it, "onScreenFingerprintUiMech")) }
         }
-        fun attachmentHost(param: ModernMethodHook.MethodHookParam): FrameLayout? {
-            val view = if (oxygen15) param.args.firstOrNull() else param.thisObject
+        fun attachmentHost(param: HookCall): FrameLayout? {
+            val view = param.thisObject
             return (view as? FrameLayout)?.takeIf(host::isInstance)
         }
         fun attachHost(view: FrameLayout) {
@@ -265,16 +261,6 @@ internal object FaceTapUnlockHooker {
             val view = attachmentHost(param) ?: return@after
             onMain { attachHost(view) }
         }
-        if (oxygen15) HotReloadLifecycle.afterCommit {
-            onMain {
-                if (scope !== owner) return@onMain
-                val view = android.view.inspector.WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull { root ->
-                    val id = root.resources.getIdentifier("notification_panel", "id", "com.android.systemui")
-                    if (id == 0) null else root.findViewById<View>(id)?.takeIf(host::isInstance) as? FrameLayout
-                }
-                view?.let(::attachHost)
-            }
-        }
         before(detach) { param ->
             val view = attachmentHost(param) ?: return@before
             onMain {
@@ -290,13 +276,13 @@ internal object FaceTapUnlockHooker {
             }
         }
         before(dispatch) { param ->
-            if (panel.get() === param.thisObject && handleTouch(param.args[0] as MotionEvent)) param.result = true
+            if (panel.get() === param.thisObject && handleTouch(param[0] as MotionEvent)) param.result = true
         }
         // Some firmwares deliver the native icon's separate window touch before the panel.
         before(iconTouch) { param ->
             if (!enabled() ||
                 Reflect.getObjectField(mech.get() ?: return@before, "fpIcon") !== param.thisObject) return@before
-            val event = param.args[0] as MotionEvent
+            val event = param[0] as MotionEvent
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 if (handleTouch(event)) param.result = true
             } else {
@@ -320,18 +306,16 @@ internal object FaceTapUnlockHooker {
         HookLog.i(TAG, "Face tap interaction installed, native authentication unchanged")
     }
 
-    private fun before(method: Method, action: (ModernMethodHook.MethodHookParam) -> Unit) {
-        ModernHookRegistry.installCompatMigrating("face-tap:${method.declaringClass.name}:${method.name}:before", method, 0, object : ModernMethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) { guarded { action(param) } }
-        })
+    private fun before(method: Method, action: (HookCall) -> Unit) {
+        ModernHookRegistry.installFastMigrating("face-tap:${method.declaringClass.name}:${method.name}:before", method, 0, HookInterceptor(before = fun(param: HookCall) { guarded { action(param) } }))
     }
 
-    private fun after(method: Method, action: (ModernMethodHook.MethodHookParam) -> Unit) {
-        ModernHookRegistry.installCompatMigrating("face-tap:${method.declaringClass.name}:${method.name}:after", method, 0, object : ModernMethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
+    private fun after(method: Method, action: (HookCall) -> Unit) {
+        ModernHookRegistry.installFastMigrating("face-tap:${method.declaringClass.name}:${method.name}:after", method, 0, HookInterceptor(
+            after = fun(param: HookCall) {
                 if (param.throwable == null) guarded { action(param) }
-            }
-        })
+            },
+        ))
     }
 
     private fun bool(target: Any, field: String) = Reflect.getObjectField(target, field) as Boolean
@@ -366,10 +350,7 @@ internal object FaceTapUnlockHooker {
         )
         val displayBlocks = linkedMapOf(
             "hostHidden" to !host.isShown,
-            "fpNotInitialized" to if (oxygen15IconWindow) {
-                (Reflect.getObjectField(source, "fpIcon") as? View)?.isAttachedToWindow != true ||
-                    Reflect.getObjectField(source, "pressedIcon") !is View
-            } else !bool(source, "hasInitFp"),
+            "fpNotInitialized" to !bool(source, "hasInitFp"),
             "screenOff" to bool(source, "screenTurnedOff"),
             "doze" to bool(source, "onDozeState"),
             "dreaming" to bool(source, "onDreamingStart"),
