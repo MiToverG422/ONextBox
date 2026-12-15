@@ -1,8 +1,9 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.pm.FeatureInfo
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import java.lang.reflect.Array as ReflectArray
 import java.lang.reflect.Method
@@ -79,7 +80,7 @@ internal object GmsRegionRestrictionHooker {
             }
             .count { method ->
                 install(method) { param ->
-                    val featureName = param.args.firstOrNull() as? String ?: return@install
+                    val featureName = param.argOrNull(0) as? String ?: return@install
                     if (featureName in blockedFeatures) {
                         param.result = false
                     }
@@ -100,15 +101,13 @@ internal object GmsRegionRestrictionHooker {
             }
     }
 
-    private fun install(method: Method, after: (ModernMethodHook.MethodHookParam) -> Unit): Boolean {
+    private fun install(method: Method, after: (HookCall) -> Unit): Boolean {
         val key = "gms-region:${method.declaringClass.name}:${method.toGenericString()}"
         return runCatching {
-            ModernHookRegistry.installCompat(
+            ModernHookRegistry.installFast(
                 key = key,
                 executable = method,
-                callback = object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) = after(param)
-                },
+                hooker = HookInterceptor(after = after),
             )
         }.isSuccess
     }

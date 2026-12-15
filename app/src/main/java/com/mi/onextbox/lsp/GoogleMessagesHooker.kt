@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Application
@@ -14,7 +16,6 @@ import android.os.Build
 import android.os.PersistableBundle
 import android.widget.Toast
 import com.mi.onextbox.lsp.compat.ModernHookBridge
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import java.util.Locale
@@ -47,12 +48,12 @@ internal object GoogleMessagesHooker {
         installAppHooks(classLoader)
         runCatching {
             val method = Application::class.java.getDeclaredMethod("attach", Context::class.java)
-            ModernHookBridge.hookMethod(method, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    val context = param.args.firstOrNull() as? Context ?: return
+            ModernHookBridge.hookMethodFast(method, HookInterceptor(
+                after = fun(param: HookCall) {
+                    val context = param.argOrNull(0) as? Context ?: return
                     installAppHooks(context.classLoader)
-                }
-            })
+                },
+            ))
         }.onFailure { HookLog.w(TAG, "Failed to defer hooks until application attachment", it) }
     }
 
@@ -78,10 +79,10 @@ internal object GoogleMessagesHooker {
             val method = ModernReflect.findMethodExact(
                 receiver, "onReceive", arrayOf(Context::class.java, Intent::class.java),
             )
-            ModernHookBridge.hookMethod(method, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookBridge.hookMethodFast(method, HookInterceptor(
+                before = fun(param: HookCall) {
                     if (!receiver.isInstance(param.thisObject)) return
-                    val intent = param.args.getOrNull(1) as? Intent ?: return
+                    val intent = param.argOrNull(1) as? Intent ?: return
                     if (!GoogleMessagesOtpAction.ownsAction(
                             intent.action, intent.data?.scheme,
                             intent.hasExtra("message_id") || intent.hasExtra("conversation_id"),
@@ -91,7 +92,7 @@ internal object GoogleMessagesHooker {
                     param.result = null
                     runCatching {
                         if (!GoogleMessagesConfig.isEnabledInHook(GoogleMessagesConfig.Switch.CopyOtp)) return@runCatching
-                        val context = param.args.firstOrNull() as? Context ?: return@runCatching
+                        val context = param.argOrNull(0) as? Context ?: return@runCatching
                         val code = intent.getStringExtra("otp_code")
                         if (!GoogleMessagesOtpAction.isValidCode(code)) return@runCatching
                         val clipboard = context.getSystemService(ClipboardManager::class.java)
@@ -108,8 +109,8 @@ internal object GoogleMessagesHooker {
                         // Never log the OTP, sender, message IDs, or clipboard contents.
                         HookLog.i(TAG, "Module OTP copy completed")
                     }.onFailure { HookLog.w(TAG, "Module OTP copy failed") }
-                }
-            })
+                },
+            ))
             copyReceivers.add(receiver)
             HookLog.i(TAG, "Module OTP copy receiver hook installed")
         }.onFailure { HookLog.w(TAG, "Failed to hook module OTP copy receiver", it) }
@@ -131,8 +132,8 @@ internal object GoogleMessagesHooker {
     private fun installCopyOtpHook() {
         runCatching {
             val method = Notification.Builder::class.java.getDeclaredMethod("build")
-            ModernHookBridge.hookMethod(method, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookBridge.hookMethodFast(method, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (!GoogleMessagesConfig.isEnabledInHook(GoogleMessagesConfig.Switch.CopyOtp)) return
                     val notification = param.result as? Notification ?: return
                     if (notification.category != Notification.CATEGORY_MESSAGE) return
@@ -167,8 +168,8 @@ internal object GoogleMessagesHooker {
                         pendingIntent,
                     ).build()
                     notification.actions = (actions.toList() + action).toTypedArray()
-                }
-            })
+                },
+            ))
             HookLog.i(TAG, "SMS OTP notification action hook installed")
         }.onFailure { HookLog.w(TAG, "Failed to hook SMS OTP notification action", it) }
     }
@@ -197,8 +198,8 @@ internal object GoogleMessagesHooker {
         loader: ClassLoader,
         className: String,
         methodName: String,
-        before: ((ModernMethodHook.MethodHookParam) -> Unit)? = null,
-        after: (ModernMethodHook.MethodHookParam) -> Unit,
+        before: ((HookCall) -> Unit)? = null,
+        after: (HookCall) -> Unit,
     ): Boolean {
         val type = ModernReflect.findClassIfExists(className, loader)
         if (type == null) {
@@ -206,10 +207,10 @@ internal object GoogleMessagesHooker {
             return false
         }
         return runCatching {
-            val handles = ModernHookBridge.hookAllMethods(type, methodName, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) { before?.invoke(param) }
-                override fun afterHookedMethod(param: MethodHookParam) = after(param)
-            })
+            val handles = ModernHookBridge.hookAllMethods(type, methodName, HookInterceptor(
+                before = fun(param: HookCall) { before?.invoke(param) },
+                after = after,
+            ))
             check(handles.isNotEmpty()) { "$className#$methodName unavailable" }
             HookLog.i(TAG, "$className#$methodName hooked")
             true

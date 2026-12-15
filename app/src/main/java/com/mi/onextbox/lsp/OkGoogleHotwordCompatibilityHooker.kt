@@ -1,10 +1,11 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
@@ -89,12 +90,12 @@ internal object OkGoogleHotwordCompatibilityHooker {
             .forEach { method ->
                 val key = "ok-google-identity:$classKey:${method.toGenericString()}"
                 val installed = runCatching {
-                    ModernHookRegistry.installCompat(
+                    ModernHookRegistry.installFast(
                         key = key,
                         executable = method,
-                        callback = object : ModernMethodHook() {
-                            override fun afterHookedMethod(param: MethodHookParam) {
-                                if (param.args.firstOrNull() != GOOGLE_APP_PACKAGE) return
+                        hooker = HookInterceptor(
+                            after = fun(param: HookCall) {
+                                if (param.argOrNull(0) != GOOGLE_APP_PACKAGE) return
                                 when (val result = param.result) {
                                     is ApplicationInfo -> result.flags = result.flags or ApplicationInfo.FLAG_SYSTEM
                                     is PackageInfo -> result.applicationInfo?.let { info ->
@@ -105,8 +106,8 @@ internal object OkGoogleHotwordCompatibilityHooker {
                                 if (loggedIdentityPresentation.compareAndSet(false, true)) {
                                     HookLog.i(TAG, "Presented system-app identity only to Google App self-check")
                                 }
-                            }
-                        },
+                            },
+                        ),
                     )
                 }.onFailure {
                     HookLog.w(TAG, "Failed to install Google App identity compatibility", it)
@@ -128,33 +129,33 @@ internal object OkGoogleHotwordCompatibilityHooker {
     private fun installPermissionCheckHook(classKey: String, method: Method): Boolean {
         val key = "ok-google-permission:$classKey:${method.toGenericString()}"
         return runCatching {
-            ModernHookRegistry.installCompat(
+            ModernHookRegistry.installFast(
                 key = key,
                 executable = method,
-                callback = object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        val permission = param.args
+                hooker = HookInterceptor(
+                    before = fun(param: HookCall) {
+                        val permission = param.argumentsView
                             .filterIsInstance<String>()
                             .firstOrNull { it in hotwordPermissions }
                             ?: return
 
                         rememberSystemContext(param.thisObject)
                         when {
-                            param.args.any { it == GOOGLE_APP_PACKAGE } ||
-                                param.args.any(::hasGooglePackageName) -> {
+                            param.argumentsView.any { it == GOOGLE_APP_PACKAGE } ||
+                                param.argumentsView.any(::hasGooglePackageName) -> {
                                 param.result = PERMISSION_GRANTED
                                 logFirstPackageBypass(permission)
                             }
 
-                            param.args
+                            param.argumentsView
                                 .filterIsInstance<Int>()
                                 .any(::isGoogleUid) -> {
                                 param.result = PERMISSION_GRANTED
                                 logFirstUidBypass(permission)
                             }
                         }
-                    }
-                },
+                    },
+                ),
             )
             true
         }.onFailure {
