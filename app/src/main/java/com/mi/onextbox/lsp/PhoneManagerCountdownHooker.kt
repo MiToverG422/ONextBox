@@ -11,13 +11,18 @@ internal object PhoneManagerCountdownHooker {
     private const val OWNER = "com.oplus.phonemanager.common.DialogCrossActivity"
     private const val DATA = "com.oplus.phonemanager.common.entity.DialogCrossData"
 
-    fun hook(loader: ClassLoader, apkPath: String, oxygen15: Boolean = false) {
+    fun hook(loader: ClassLoader, apkPath: String) {
+        SystemUiHookActivation.installReversible(
+            "phone-manager:countdown", setOf(PhoneManagerSettings.ENABLED),
+            enabled = PhoneManagerSettings::isEnabledXposed,
+            legacyTarget = { it.declaringClass.name.startsWith("$OWNER\$") && it.name == "onTick" },
+        ) { install(loader, apkPath) }
+    }
+
+    private fun install(loader: ClassLoader, apkPath: String) {
         val key = "$TAG:countdown@${System.identityHashCode(loader)}"
         runCatching {
-            val target = if (oxygen15) {
-                validate(HostClassLookup.load("$OWNER\$f", false, loader), HostClassLookup.load(OWNER, false, loader),
-                    HostClassLookup.load(DATA, false, loader))
-            } else resolve(loader, apkPath)
+            val target = resolve(loader, apkPath)
             ModernHookRegistry.installFast(key, target, XposedInterface.Hooker { chain ->
                 val timer = chain.thisObject as? CountDownTimer
                 if (timer == null) {
