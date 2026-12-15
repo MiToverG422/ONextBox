@@ -15,44 +15,46 @@ internal object LargeNetworkTypeHooker {
         if (enabled && follow) { if (bold) 700 else 400 } else weight
 
     fun hook(loader: ClassLoader) {
-        LargeNetworkPositionHooker.hook(loader)
-        LargeNetworkArtworkHooker.hook(loader)
-        hookFont(loader)
-        hookNativeFeature(loader)
-    }
-
-    fun hookOxygen15(loader: ClassLoader) {
-        SystemUiHookActivation.installReversible("o15:big-network", setOf(LargeNetworkTypeSettings.KEY),
-            LargeNetworkTypeSettings::enabledXposed) {
-            val type = HostClassLookup.load("com.oplusos.systemui.common.feature.CustomizeFeatureOption", false, loader)
-            val flag = type.getDeclaredField("sIsShowBig5G").apply { isAccessible = true }
-            val load = type.getDeclaredMethod("loadAppFeature", android.content.Context::class.java)
-            var native: Boolean? = null
-            fun enable() {
-                native = flag.getBoolean(null)
-                flag.setBoolean(null, true)
-            }
-            ModernHookRegistry.installFast("o15:big-network:load", load) { chain ->
-                val result = chain.proceed()
-                enable()
-                result
-            }
-            com.mi.onextbox.lsp.compat.HotReloadLifecycle.register("o15:big-network:flag",
-                detach = { native?.let { flag.setBoolean(null, it) } })
-            com.mi.onextbox.lsp.compat.HotReloadLifecycle.afterCommit { if (native == null) enable() }
-            LargeNetworkPositionHooker.hook(loader, compose = false)
+        val key = LargeNetworkTypeSettings.KEY
+        val artwork = LargeNetworkTypeSettings.ARTWORK_KEY
+        SystemUiHookActivation.installReversible(
+            "large-network:layout", setOf(key), LargeNetworkTypeSettings::enabledXposed,
+            legacyTarget = {
+                (it.name == "fromContext" && it.declaringClass.simpleName in
+                    setOf("BigTypeStatusBarMobileViewBinder", "BigTypeStatusBarMobileViewBinderLegacy")) ||
+                    (it.name.startsWith("TigoFiveGNetworkTypeText-") &&
+                        it.declaringClass.simpleName == "TigoFiveGStackedMobileIconLayoutStrategyKt") ||
+                    (it.name == "isFeatureSupport" &&
+                        it.declaringClass.name == "com.oplus.coreapp.appfeature.AppFeatureProviderUtils")
+            },
+        ) {
+            LargeNetworkPositionHooker.hookViews(loader)
+            // The single-SIM Compose layout also suppresses detached labels in text mode.
+            LargeNetworkArtworkHooker.hookLayout(loader)
+            hookNativeFeature(loader)
         }
-        SystemUiHookActivation.installReversible("o15:network-artwork",
-            setOf(LargeNetworkTypeSettings.KEY, LargeNetworkTypeSettings.ARTWORK_KEY),
-            LargeNetworkTypeSettings::usesArtworkXposed) { LargeNetworkArtworkHooker.hookColorOs16() }
+        SystemUiHookActivation.installReversible(
+            "large-network:left", setOf(key, LargeNetworkTypeSettings.POSITION_KEY),
+            { LargeNetworkTypeSettings.enabledXposed() &&
+                LargeNetworkTypeSettings.positionXposed() == LargeNetworkPositionRules.LEFT },
+            legacyTarget = { it.declaringClass.name == "androidx.compose.foundation.layout.RowKt" &&
+                it.name == "rowMeasurePolicy" && it.parameterCount == 4 },
+        ) { LargeNetworkPositionHooker.hookLeftCompose(loader) }
+        SystemUiHookActivation.installReversible(
+            "large-network:artwork", setOf(key, artwork), LargeNetworkTypeSettings::usesArtworkXposed,
+            legacyTarget = { it.declaringClass == android.content.res.Resources::class.java &&
+                it.name == "getDrawableForDensity" && it.parameterCount == 3 },
+        ) { LargeNetworkArtworkHooker.hookArtwork(loader) }
+        SystemUiHookActivation.installReversible(
+            "large-network:font", setOf(key, artwork, LargeNetworkTypeSettings.FONT_KEY), ::useFont,
+            legacyTarget = { it.declaringClass.name == "com.oplusos.systemui.common.typeface.SystemTypefaceHelper" &&
+                it.name in setOf("getNetworkIconTextTypeface", "getNetworkTypeComposeFontFamily",
+                    "getLargeNetworkTypeComposeFontFamily") },
+        ) { hookFont(loader) }
     }
 
-    fun hookColorOs16(loader: ClassLoader) {
-        LargeNetworkPositionHooker.hook(loader, compose = false)
-        // C16 uses drawable network labels, with no C17 text typeface helper or Compose ABI.
-        LargeNetworkArtworkHooker.hookColorOs16()
-        hookNativeFeature(loader)
-    }
+    private fun useFont() = LargeNetworkTypeSettings.enabledXposed() &&
+        LargeNetworkTypeSettings.followsSystemFontXposed() && !LargeNetworkTypeSettings.usesArtworkXposed()
 
     private fun hookNativeFeature(loader: ClassLoader) {
         runCatching {
@@ -64,7 +66,10 @@ internal object LargeNetworkTypeHooker {
             check(methods.isNotEmpty()) { "Missing app-feature support query" }
             methods.forEach { method ->
                 val index = method.parameterTypes.indexOf(String::class.java)
-                ModernHookRegistry.installFast("large-network-type:${method.toGenericString()}", method,
+                // The notification style adapter used slot zero when both intercepted this query.
+                val slot = if (com.mi.onextbox.lsp.compat.ModernHotReloadSession.current
+                    ?.hasPreviousPositionalSlot(method, 1) == true) 1 else 0
+                ModernHookRegistry.installFastMigrating("large-network-type:${method.toGenericString()}", method, slot,
                     XposedInterface.Hooker { chain ->
                         if (shouldEnable(LargeNetworkTypeSettings.enabledXposed(), chain.getArg(index) as? String)) true
                         else chain.proceed()
@@ -90,7 +95,6 @@ internal object LargeNetworkTypeHooker {
                 return Typeface.create(original, targetWeight, original.isItalic)
             }
             val fontDelivered = AtomicBoolean()
-            fun active() = LargeNetworkTypeSettings.enabledXposed() && LargeNetworkTypeSettings.followsSystemFontXposed() && !LargeNetworkTypeSettings.usesArtworkXposed()
             fun delivered() {
                 if (fontDelivered.compareAndSet(false, true)) HookLog.i("ONextBox-LargeNetwork", "System font applied to mobile network text")
             }
@@ -115,7 +119,7 @@ internal object LargeNetworkTypeHooker {
                 Typeface::class.java, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
             ModernHookRegistry.installFast("large-network-type:font-view", assign, XposedInterface.Hooker { chain ->
                 val result = chain.proceed()
-                if (active()) runCatching {
+                if (useFont()) runCatching {
                     val target = chain.getArg(0)
                     val font = systemFont(fonts.get(target), chain.getArg(2) as Int)
                     (text.get(target) as TextView).typeface = font
@@ -126,7 +130,7 @@ internal object LargeNetworkTypeHooker {
             val normalCompose = helper.getDeclaredMethod("getNetworkTypeComposeFontFamily", Typeface::class.java, Int::class.javaPrimitiveType)
             val largeCompose = helper.getDeclaredMethod("getLargeNetworkTypeComposeFontFamily", Typeface::class.java, Int::class.javaPrimitiveType)
             ModernHookRegistry.installFast("large-network-type:font-compose", normalCompose, XposedInterface.Hooker { chain ->
-                if (!active()) return@Hooker chain.proceed()
+                if (!useFont()) return@Hooker chain.proceed()
                 val font = runCatching { systemFont(chain.thisObject, chain.getArg(1) as Int) }.getOrNull()
                     ?: return@Hooker chain.proceed()
                 val args = chain.args.toTypedArray()
@@ -135,7 +139,7 @@ internal object LargeNetworkTypeHooker {
                 chain.proceed(args).also { delivered() }
             })
             ModernHookRegistry.installFast("large-network-type:font-compose-large", largeCompose, XposedInterface.Hooker { chain ->
-                if (!active()) return@Hooker chain.proceed()
+                if (!useFont()) return@Hooker chain.proceed()
                 // Reuse the system's FontFamily conversion without selecting its special font.
                 runCatching { normalCompose.invoke(chain.thisObject, chain.getArg(0), chain.getArg(1)) }
                     .getOrElse { chain.proceed() }

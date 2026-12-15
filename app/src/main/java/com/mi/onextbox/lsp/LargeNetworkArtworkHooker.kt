@@ -116,21 +116,20 @@ internal object LargeNetworkArtworkHooker {
         return prefix + suffix
     }
 
-    fun hook(loader: ClassLoader) {
+    fun hookArtwork(loader: ClassLoader) {
         runCatching { hookResources() }.onFailure(::failure)
         runCatching { hookView(loader) }.onFailure(::failure)
-        runCatching { hookCompose(loader) }.onFailure(::failure)
-        runCatching { hookCompose(loader, true) }.onFailure(::failure)
     }
 
-    fun hookColorOs16() {
-        runCatching { hookResources() }.onFailure(::failure)
+    fun hookLayout(loader: ClassLoader) {
+        runCatching { hookCompose(loader) }.onFailure(::failure)
+        runCatching { hookCompose(loader, true) }.onFailure(::failure)
     }
 
     private fun hookResources() {
         val method = Resources::class.java.getDeclaredMethod("getDrawableForDensity", Int::class.javaPrimitiveType,
             Int::class.javaPrimitiveType, Resources.Theme::class.java)
-        ModernHookRegistry.installFast("large-network-artwork:resources", method, XposedInterface.Hooker { chain ->
+        ModernHookRegistry.installFastMigrating("large-network-artwork:resources", method, 0, XposedInterface.Hooker { chain ->
             if (!LargeNetworkTypeSettings.usesArtworkXposed()) return@Hooker chain.proceed()
             val replacement = runCatching {
                 val res = chain.thisObject as Resources

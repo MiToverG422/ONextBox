@@ -19,7 +19,7 @@ internal object LargeNetworkPositionHooker {
     private val composeReported = AtomicBoolean()
     private val failed = AtomicBoolean()
 
-    fun hook(loader: ClassLoader, compose: Boolean = true) {
+    fun hookViews(loader: ClassLoader) {
         listOf("BigTypeStatusBarMobileViewBinder", "BigTypeStatusBarMobileViewBinderLegacy").forEach { name ->
             runCatching {
                 val type = HostClassLookup.load("com.oplus.systemui.statusbar.pipeline.mobile.ui.view.$name", false, loader)
@@ -34,12 +34,10 @@ internal object LargeNetworkPositionHooker {
                 HookLog.i(TAG, "$name position hook ready")
             }.onFailure { if (name == "BigTypeStatusBarMobileViewBinder") reportFailure(it) }
         }
-        // Placement changes already require SystemUI reload. Leave the shared Compose
-        // Row path completely untouched when the native right-hand layout is selected.
-        if (compose && LargeNetworkTypeSettings.enabledXposed() &&
-            LargeNetworkTypeSettings.positionXposed() == LargeNetworkPositionRules.LEFT) {
-            runCatching { hookCompose(loader) }.onFailure(::reportFailure)
-        }
+    }
+
+    fun hookLeftCompose(loader: ClassLoader) {
+        runCatching { hookCompose(loader) }.onFailure(::reportFailure)
     }
 
     private fun positionView(root: ViewGroup) {
@@ -75,7 +73,6 @@ internal object LargeNetworkPositionHooker {
                 throw error
             }
         } else {
-            // C16 (and C17 legacy) keeps the drawable label + activity arrows in
             // their own LinearLayout. Move that existing group across the signal.
             val typeGroup = find("mobile_type_alone")?.parent as? LinearLayout ?: return
             val parent = typeGroup.parent as? LinearLayout ?: return

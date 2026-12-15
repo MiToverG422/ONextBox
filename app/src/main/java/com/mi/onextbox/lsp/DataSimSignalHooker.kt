@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
@@ -13,7 +15,6 @@ import android.telephony.SubscriptionManager
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import java.lang.reflect.Method
 import java.util.WeakHashMap
 
@@ -37,26 +38,26 @@ internal object DataSimSignalHooker {
             val stack = if (stackedPipeline) HostClassLookup.load("com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.MobileIconsViewModel\$isStackable\$1", false, loader) else null
             val calculateStack = stack?.getDeclaredMethod("invokeSuspend", Any::class.java)
             val owner = Owner(update)
-            ModernHookRegistry.installCompatMigrating("$TAG:icons", update, 0, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFastMigrating("$TAG:icons", update, 0, HookInterceptor(
+                before = fun(param: HookCall) {
                     val target = param.thisObject ?: return
-                    val ids = (param.args[0] as? List<*>)?.map { (it as Number).toInt() } ?: return
+                    val ids = (param[0] as? List<*>)?.map { (it as Number).toInt() } ?: return
                     val context = contextField.get(target) as Context
                     val selected = select(ids, context)
                     owner.remember(target, ids, selected)
                     // Native code reverses this list in place. Never pass the cached
                     // source or a singleton/immutable filtered list to it.
-                    param.args[0] = ArrayList(selected)
+                    param[0] = ArrayList(selected)
                     HotReloadLifecycle.afterCommit { owner.attach(context.applicationContext) }
-                }
-            })
-            if (calculateStack != null) ModernHookRegistry.installCompatMigrating("$TAG:stack", calculateStack, 0, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+                },
+            ))
+            if (calculateStack != null) ModernHookRegistry.installFastMigrating("$TAG:stack", calculateStack, 0, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable == null && param.result is Boolean &&
                         (DataSimSignalRules.forceIndependent(DataSimSignalSettings.enabledXposed(),
                             DataSimSignalSettings.independentOnlyXposed(), dataSubId()) || StatusBarLayoutSettings.simEnabledXposed())) param.result = false
-                }
-            })
+                },
+            ))
             HotReloadLifecycle.register(OWNER, capture = owner::capture, detach = owner::detach,
                 restore = owner::restore, resumeAfterRejection = owner::scheduleRefresh)
             stack?.declaredMethods.orEmpty().filter { it.name == "invoke" }.forEach {
