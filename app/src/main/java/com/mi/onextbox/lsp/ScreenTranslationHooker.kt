@@ -80,7 +80,7 @@ internal object ScreenTranslationHooker {
                 })
             }
             HotReloadLifecycle.register(oldStateKey, capture = { targets["floating"] ?: emptyArray<Method>() })
-            HotReloadLifecycle.register(stateKey, capture = { targets.toMap() })
+            HotReloadLifecycle.register(stateKey, capture = { LinkedHashMap(targets) })
         }.onFailure {
             HookLog.w(TAG, "Translation targets unavailable; native behavior retained", it)
         }
