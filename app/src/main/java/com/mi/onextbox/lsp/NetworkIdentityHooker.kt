@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.app.Application
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
@@ -23,7 +25,6 @@ import com.mi.onextbox.lsp.compat.AdaptationRuntimePolicy
 import com.mi.onextbox.lsp.compat.HookConfigSnapshot
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookBridge as Bridge
-import com.mi.onextbox.lsp.compat.ModernMethodHook as Hook
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernReflect
 import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_READY_KEY
@@ -142,30 +143,30 @@ internal object NetworkIdentityHooker {
     @SuppressLint("MissingPermission")
     private fun installCountryService(loader: ClassLoader) {
         val owner = ModernReflect.findClassIfExists("com.android.phone.PhoneInterfaceManager", loader) ?: return
-        Bridge.hookAllMethods(owner, "getNetworkCountryIsoForPhone", object : Hook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
+        Bridge.hookAllMethods(owner, "getNetworkCountryIsoForPhone", HookInterceptor(
+            after = fun(param: HookCall) {
                 // Keep framework/phone decisions genuine and preserve all original access checks.
                 if (param.throwable != null) return
-                val slot = param.args.firstOrNull() as? Int ?: return
+                val slot = param.argOrNull(0) as? Int ?: return
                 synchronized(lock) {
                     val profile = callerProfiles()[slot] ?: return
                     val numeric = raw { readProperty("gsm.operator.numeric") }
                     if (NetworkIdentityRules.decode(numeric).getOrNull(slot).isNullOrEmpty()) return
                     if (param.result is String) param.result = profile.region
                 }
-            }
-        })
+            },
+        ))
         owner.declaredMethods.filter { it.name in setOf("getServiceStateForSlot", "getServiceStateForSubscriber") &&
             it.returnType == ServiceState::class.java }.forEach { method ->
-            Bridge.hookMethod(method, object : Hook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            Bridge.hookMethodFast(method, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable != null) return
                     val profiles = callerProfiles()
                     if (profiles.isEmpty()) return
                     val original = param.result as? ServiceState ?: return
                     try {
                         if (original.operatorNumeric.isNullOrEmpty()) return
-                        val argument = param.args.firstOrNull() as? Int ?: return
+                        val argument = param.argOrNull(0) as? Int ?: return
                         val slot = if (method.name == "getServiceStateForSlot") argument else runCatching {
                             ModernReflect.callStaticMethod(ModernReflect.findClass("android.telephony.SubscriptionManager", loader),
                                 "getSlotIndex", argument) as Int
@@ -177,8 +178,8 @@ internal object NetworkIdentityHooker {
                     } catch (_: SecurityException) {
                         // A platform rejecting access keeps its already-filtered original result.
                     }
-                }
-            })
+                },
+            ))
         }
     }
 
@@ -194,8 +195,8 @@ internal object NetworkIdentityHooker {
         // remove a check on the Binder entrypoint; internal radio clients keep the genuine record.
         owner.declaredMethods.filter { it.name in setOf("getActiveSubscriptionInfo", "getActiveSubscriptionInfoForSimSlotIndex",
             "getActiveSubscriptionInfoList", "getAllSubInfoList", "getAvailableSubscriptionInfoList") }.forEach { method ->
-            Bridge.hookMethod(method, object : Hook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            Bridge.hookMethodFast(method, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable != null) return
                     val selectedProfiles = callerProfiles()
                     if (selectedProfiles.isEmpty()) return
@@ -217,8 +218,8 @@ internal object NetworkIdentityHooker {
                         is List<*> -> result.map { if (it is SubscriptionInfo) copy(it) else it }
                         else -> result
                     }
-                }
-            })
+                },
+            ))
         }
     }
 

@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
@@ -11,7 +13,6 @@ import android.widget.FrameLayout
 import android.widget.ScrollView
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import io.github.libxposed.api.XposedInterface
@@ -185,8 +186,8 @@ internal object EuiccRegionRestrictionHooker {
         targets.callbacks.forEach { method ->
             installAfterHook("euicc:confirmation-code-required:${method.toGenericString()}", method) { param ->
                 if (!LspConfig.isEsimConfirmationCodePromptEnabledXposed()) return@installAfterHook
-                val callback = param.args.getOrNull(1) ?: return@installAfterHook
-                onConfirmationCodeRequired(callback, param.args.getOrNull(0) as? Boolean ?: false)
+                val callback = param.argOrNull(1) ?: return@installAfterHook
+                onConfirmationCodeRequired(callback, param.argOrNull(0) as? Boolean ?: false)
             }
         }
         targets.downloads.forEach { method ->
@@ -195,14 +196,14 @@ internal object EuiccRegionRestrictionHooker {
                 if (!LspConfig.isEsimConfirmationCodePromptEnabledXposed()) return@installBeforeHook
                 val viewModel = param.thisObject ?: return@installBeforeHook
                 if (replayingDownload.get()?.viewModel === viewModel) return@installBeforeHook
-                val activationCode = param.args.getOrNull(codeIndex) as? String ?: return@installBeforeHook
+                val activationCode = param.argOrNull(codeIndex) as? String ?: return@installBeforeHook
                 param.result = null
-                onDownloadRequested(viewModel, method, activationCode, param.args.copyOf())
+                onDownloadRequested(viewModel, method, activationCode, param.argumentsView.toTypedArray())
             }
         }
         installBeforeHook("euicc:inject-confirmation-code:${targets.agent.toGenericString()}", targets.agent) { param ->
             val replay = replayingDownload.get() ?: return@installBeforeHook
-            param.args[1] = replay.confirmationCode
+            param[1] = replay.confirmationCode
             HookLog.i(TAG, "Passing the carrier confirmation code to the OEM eSIM agent")
         }
         targets.downloads.forEach { caller ->
@@ -219,28 +220,24 @@ internal object EuiccRegionRestrictionHooker {
     private fun installAfterHook(
         key: String,
         method: Method,
-        after: (ModernMethodHook.MethodHookParam) -> Unit,
+        after: (HookCall) -> Unit,
     ) {
-        ModernHookRegistry.installCompat(
+        ModernHookRegistry.installFast(
             key = key,
             executable = method,
-            callback = object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) = after(param)
-            },
+            hooker = HookInterceptor(after = after),
         )
     }
 
     private fun installBeforeHook(
         key: String,
         method: Method,
-        before: (ModernMethodHook.MethodHookParam) -> Unit,
+        before: (HookCall) -> Unit,
     ) {
-        ModernHookRegistry.installCompat(
+        ModernHookRegistry.installFast(
             key = key,
             executable = method,
-            callback = object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) = before(param)
-            },
+            hooker = HookInterceptor(before = before),
         )
     }
 

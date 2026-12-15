@@ -1,4 +1,6 @@
 package com.mi.onextbox.lsp
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.annotation.SuppressLint
 
 import android.app.Application
@@ -13,7 +15,6 @@ import android.os.Build
 import android.provider.Settings
 import android.telephony.TelephonyManager
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import java.lang.reflect.Method
@@ -516,14 +517,12 @@ internal object EuiccDiagnosticsHooker {
     private fun installAfterHook(
         key: String,
         method: Method,
-        after: (ModernMethodHook.MethodHookParam) -> Unit,
+        after: (HookCall) -> Unit,
     ) {
-        ModernHookRegistry.installCompat(
+        ModernHookRegistry.installFast(
             key = key,
             executable = method,
-            callback = object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) = after(param)
-            },
+            hooker = HookInterceptor(after = after),
         )
     }
 
