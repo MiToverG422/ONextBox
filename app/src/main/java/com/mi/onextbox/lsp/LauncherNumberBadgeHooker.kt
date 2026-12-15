@@ -3,6 +3,9 @@ package com.mi.onextbox.lsp
 import com.mi.onextbox.lsp.LspConfig.LauncherFeature
 import com.mi.onextbox.lsp.compat.HookConfigSnapshot
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
+import com.mi.onextbox.lsp.compat.ModernReflect
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 
 /**
  * Number badges for every app (ColorOS 17).
@@ -16,34 +19,59 @@ import com.mi.onextbox.lsp.compat.ModernHookRegistry
  */
 internal object LauncherNumberBadgeHooker {
     private const val TAG = "LauncherNumberBadge"
+    private const val BACKEND = "com.oplus.notificationmanager.NotificationBackend"
+    private const val QUERY = "isNumBadgeSupportForPackage"
+    private const val FRAMEWORK_QUERY =
+        "Landroid/app/OplusNotificationManager;->isNumbadgeSupport(Ljava/lang/String;I)Z"
 
     private fun enabled() = HookConfigSnapshot.boolean(LauncherFeature.AllNumberBadge.key, false)
         ?: LspConfig.isLauncherFeatureEnabledXposed(LauncherFeature.AllNumberBadge)
 
-    fun hookOxygen15NotificationManager(loader: ClassLoader) {
-        SystemUiHookActivation.installReversible("o15:notification-number-badge", setOf(LauncherFeature.AllNumberBadge.key),
-            ::enabled, { it.declaringClass.name == "com.oplus.notificationmanager.NotificationBackend" &&
-                it.name == "isNumBadgeSupportForPackage" }) {
-            installNotificationManager(loader, migrate = true)
-        }
-    }
-
-    fun hookNotificationManager(loader: ClassLoader) = installNotificationManager(loader, migrate = false)
-
-    private fun installNotificationManager(loader: ClassLoader, migrate: Boolean) {
-        runCatching {
-            val backend = loader.loadClass("com.oplus.notificationmanager.NotificationBackend")
-            backend.declaredMethods.filter { it.name == "isNumBadgeSupportForPackage" }.forEachIndexed { i, m ->
+    fun hookNotificationManager(loader: ClassLoader, apkPath: String) {
+        SystemUiHookActivation.installReversible("launcher:notification-number-badge", setOf(LauncherFeature.AllNumberBadge.key),
+            ::enabled, { it.declaringClass.name == BACKEND && it.name == QUERY }) {
+            notificationTargets(loader, apkPath).forEachIndexed { i, method ->
                 val hook = io.github.libxposed.api.XposedInterface.Hooker { chain ->
                     if (enabled()) true else chain.proceed()
                 }
-                if (migrate) ModernHookRegistry.installFastMigrating("$TAG:support$i", m, 0, hook)
-                else ModernHookRegistry.installFast("$TAG:support$i", m, hook)
+                ModernHookRegistry.installFastMigrating("$TAG:support$i", method, 0, hook)
             }
-        }.onFailure { HookLog.w(TAG, "Notification badge support hook unavailable", it) }
+        }
     }
 
-    fun hookLauncher(loader: ClassLoader) {
+    private fun notificationTargets(loader: ClassLoader, apkPath: String): List<Method> {
+        val named = ModernReflect.findClassIfExists(BACKEND, loader)?.declaredMethods.orEmpty().filter {
+            it.name == QUERY && it.returnType == Boolean::class.javaPrimitiveType
+        }
+        if (named.isNotEmpty()) return named
+
+        // 17.100.022 obfuscates the backend and reverses the uid/package parameters.
+        // Resolve only its read path, leaving the service and configuration writers untouched.
+        val targets = HostDexMetadata.methods(loader, apkPath, "launcher-number-badge", "support-v1") { dex ->
+            val reader = dex.findMethod {
+                matcher {
+                    usingStrings("isNumSupportForPackageConfig: use default config for pkg=")
+                    paramCount = 2
+                    returnType = "boolean"
+                }
+            }.single { candidate ->
+                !Modifier.isStatic(candidate.modifiers) &&
+                    isBackendReader(candidate.paramTypeNames, candidate.invokes.map { it.descriptor })
+            }
+            mapOf("support" to arrayOf(reader.getMethodInstance(loader)))
+        }
+        return targets.getValue("support").toList()
+    }
+
+    internal fun isBackendReader(parameters: List<String>, calls: List<String>): Boolean =
+        (parameters == listOf("int", "java.lang.String") || parameters == listOf("java.lang.String", "int")) &&
+            FRAMEWORK_QUERY in calls
+
+    fun hookLauncher(loader: ClassLoader) = SystemUiHookActivation.installReversible(
+        "launcher:number-badge", setOf(LauncherFeature.AllNumberBadge.key), ::enabled,
+        legacyTarget = { it.declaringClass.name == "com.android.launcher3.dot.OplusDotInfo" &&
+            it.name in setOf("isFakeNumberBadge", "getNumberCount", "canShowBadgeNumber") },
+    ) {
         runCatching {
             val info = loader.loadClass("com.android.launcher3.dot.OplusDotInfo")
             val fakeField = info.getDeclaredField("mIsFakeNumberBadge").apply { isAccessible = true }
