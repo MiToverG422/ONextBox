@@ -60,9 +60,8 @@ ONextBox 是由 **MiToverG422 主導開發與維護** 的個人專案。專案�
 
 | 項目 | 說明 |
 | --- | --- |
-| 🎯 主要適配目標 | **ColorOS 17** |
+| 🎯 支援系統 | **ColorOS 17** |
 | 🌏 主要適配地區 | **CN China 中國大陸版 🇨🇳** |
-| 🕰️ 舊版系統 | 部分選項保留 ColorOS 16 等版本的實作，不承諾舊版系統完整相容 |
 | 🌍 機型與地區差異 | 歡迎不同機型與地區版本的使用者體驗並回報，具體支援情況以裝置系統版本、App 內提示與實際測試為準 |
 | 🔑 權限 | 需要可用的 Root 環境；Hook 功能還需要支援 **Modern Xposed API 102** 的框架 |
 | 🧱 CPU 架構 | 目前建置以 **arm64-v8a** 為目標 |
@@ -72,6 +71,9 @@ ONextBox 是由 **MiToverG422 主導開發與維護** 的個人專案。專案�
 
 > [!NOTE]
 > ONextBox 是第三方獨立專案，不是 OPPO、OnePlus、realme 或 Google 的官方產品，也不代表上述品牌為專案背書。
+
+> [!IMPORTANT]
+> 更新後首次開啟應用程式時，ONextBox 會使用已授權的 Root 工作階段檢查舊版系統屬性，發現清單內的殘留後直接清理並複查，不備份屬性值。應用程式不會自動重新啟動手機。如需複查或已解除安裝，可使用[獨立清理指令碼](scripts/cleanup-onextbox-props.md)。
 
 ## 🛡️ 使用界線與隱私
 
@@ -111,7 +113,7 @@ ONextBox 會為相容性檢查和功能執行讀取必要的裝置、系統、Ro
 | Android Gradle Plugin | **9.1.0** |
 | Kotlin | **2.4.10** |
 | 介面 | Jetpack Compose、COUI 17.0 |
-| 模組 API | libxposed **102.0.0** |
+| Hook 框架 | YukiHookAPI **1.5.2** + libxposed **102.0.0** |
 
 以 [版本目錄](gradle/libs.versions.toml)、[App 建置設定](app/build.gradle.kts) 和 [Gradle Wrapper](gradle/wrapper/gradle-wrapper.properties) 為準。
 
@@ -185,6 +187,7 @@ chmod +x gradlew
 | [AndroidX](https://developer.android.com/jetpack/androidx) | Google 及貢獻者 · Apache-2.0 |
 | [Kotlin](https://github.com/JetBrains/kotlin) | JetBrains 及貢獻者 · Apache-2.0 |
 | [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization) | JetBrains 及貢獻者 · Apache-2.0 |
+| [YukiHookAPI](https://github.com/HighCapable/YukiHookAPI) | HighCapable · Apache-2.0 |
 | [libxposed API](https://github.com/libxposed/api) | libxposed 貢獻者 · Apache-2.0 |
 | [libxposed service](https://github.com/libxposed/service) | libxposed 貢獻者 · Apache-2.0 |
 | [libsu](https://github.com/topjohnwu/libsu) | topjohnwu 及貢獻者 · Apache-2.0 |

@@ -60,9 +60,8 @@ Feedback with reproduction steps, as well as code, translation, and design contr
 
 | Item | Details |
 | --- | --- |
-| 🎯 Primary target | **ColorOS 17** |
+| 🎯 Supported system | **ColorOS 17** |
 | 🌏 Primary region | **CN China — Mainland China builds 🇨🇳** |
-| 🕰️ Older systems | Some options retain implementations for ColorOS 16 and other versions; full compatibility with older systems is not guaranteed |
 | 🌍 Device & regional differences | Users of different devices and regional builds are welcome to try the app and share feedback. Support depends on the device's system version, in-app guidance, and actual testing |
 | 🔑 Permissions | A working Root environment is required; hooking features also require a framework supporting **Modern Xposed API 102** |
 | 🧱 CPU architecture | Current builds target **arm64-v8a** |
@@ -72,6 +71,9 @@ The primary device currently used for testing is the **OPPO Find X9 Ultra**. Res
 
 > [!NOTE]
 > ONextBox is an independent third-party project. It is not an official product of OPPO, OnePlus, realme, or Google, and is not endorsed by these brands.
+
+> [!IMPORTANT]
+> On first launch after an update, ONextBox uses an existing root session to check for legacy system properties. It removes matching entries and verifies the result without saving a backup or rebooting the device. The [standalone cleanup script](scripts/cleanup-onextbox-props.md) is also available for manual checks or after uninstalling the app.
 
 ## 🛡️ Usage boundaries & privacy
 
@@ -111,7 +113,7 @@ Pull requests are welcome. For system feature changes, describe the applicable v
 | Android Gradle Plugin | **9.1.0** |
 | Kotlin | **2.4.10** |
 | UI | Jetpack Compose, COUI 17.0 |
-| Module API | libxposed **102.0.0** |
+| Hook framework | YukiHookAPI **1.5.2** + libxposed **102.0.0** |
 
 Refer to the [version catalog](gradle/libs.versions.toml), [app build configuration](app/build.gradle.kts), and [Gradle Wrapper](gradle/wrapper/gradle-wrapper.properties) for the authoritative configuration.
 
@@ -185,6 +187,7 @@ Browser purification adapts this project's bottom tabs, profile page, downloads,
 | [AndroidX](https://developer.android.com/jetpack/androidx) | Google and contributors · Apache-2.0 |
 | [Kotlin](https://github.com/JetBrains/kotlin) | JetBrains and contributors · Apache-2.0 |
 | [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization) | JetBrains and contributors · Apache-2.0 |
+| [YukiHookAPI](https://github.com/HighCapable/YukiHookAPI) | HighCapable · Apache-2.0 |
 | [libxposed API](https://github.com/libxposed/api) | libxposed contributors · Apache-2.0 |
 | [libxposed service](https://github.com/libxposed/service) | libxposed contributors · Apache-2.0 |
 | [libsu](https://github.com/topjohnwu/libsu) | topjohnwu and contributors · Apache-2.0 |
