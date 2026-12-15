@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.app.Activity
 import android.graphics.Color
 import android.os.Bundle
@@ -9,7 +11,6 @@ import com.mi.onextbox.R
 import com.mi.onextbox.lsp.LspConfig.PermissionFeature
 import com.mi.onextbox.lsp.compat.ModernHookBridge
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import java.lang.reflect.Executable
 import java.util.concurrent.ConcurrentHashMap
@@ -39,23 +40,23 @@ internal object PermissionUiStyleHooker {
             "com.oplus.settings.feature.appmanager.AppInfoFeature", loader,
         )
         if (appInfo != null) {
-            ModernHookBridge.hookAllMethods(appInfo, "retrieveAppEntry", object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookBridge.hookAllMethods(appInfo, "retrieveAppEntry", HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable == null && enabled(PermissionFeature.ExportPermissionPages)) {
                         // Store the official routing flag too, in case the adapter's trivial
                         // getter was inlined into an application-details controller.
                         param.thisObject?.let { ModernReflect.setObjectField(it, "mIsAndroidFuction", true) }
                     }
-                }
-            })
+                },
+            ))
         }
     }
 
-    fun hookPermissionController(loader: ClassLoader, colorOs16: Boolean = false) {
+    fun hookPermissionController(loader: ClassLoader) {
         if (!loaders.add("controller:${System.identityHashCode(loader)}")) return
         // C17 ka.a.f is PermissionController's local UI branch query. Never change the
         // persist.sys.permission.enable property or the system interception service.
-        hookBoolean(loader, if (colorOs16) "j8.a" else "ka.a", if (colorOs16) "g" else "f", false) {
+        hookBoolean(loader, "ka.a", "f", false) {
             activeFeature.get() == PermissionFeature.ExportPermissionPages ||
                 activeFeature.get() == PermissionFeature.NativePermissionDialogs
         }
@@ -92,8 +93,8 @@ internal object PermissionUiStyleHooker {
         runCatching {
             // ColorOS 16 and 17 both configure the toolbar in this shared wrapper callback.
             val onActivityCreated = wrapper.superclass.getDeclaredMethod("onActivityCreated", Bundle::class.java)
-            ModernHookBridge.hookMethod(onActivityCreated, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookBridge.hookMethodFast(onActivityCreated, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable != null ||
                         !enabled(PermissionFeature.ExportPermissionPages) ||
                         !enabled(PermissionFeature.ExportPermissionToolbarFix) ||
@@ -101,8 +102,8 @@ internal object PermissionUiStyleHooker {
                     val fragment = param.thisObject ?: return
                     runCatching { fixExportToolbar(fragment) }
                         .onFailure { HookLog.w(TAG, "Unable to fix international permission toolbar", it) }
-                }
-            })
+                },
+            ))
         }.onFailure { HookLog.w(TAG, "International permission toolbar hook unavailable", it) }
     }
 
@@ -147,11 +148,11 @@ internal object PermissionUiStyleHooker {
         var count = 0
         methods.forEach { method ->
             runCatching {
-                ModernHookBridge.hookMethod(method, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                ModernHookBridge.hookMethodFast(method, HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable == null && isActive()) param.result = value
-                    }
-                })
+                    },
+                ))
                 count++
             }.onFailure { HookLog.w(TAG, "Unable to hook $className#$methodName", it) }
         }
