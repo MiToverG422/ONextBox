@@ -30,7 +30,7 @@ class SystemUiLauncherHotReloadContractTest {
         assertTrue(source.contains("HotReloadLifecycle.withHook(fallback = {}, action = {"))
         assertFalse(source.contains("AospVolumeGraph.create"))
         assertContains("AospVolumeHooker.kt", "AospVolumeCallbackBridge.registerHotReload(loader)")
-        assertContains("ColorOs16AospVolumeHooker.kt", "AospVolumeCallbackBridge.registerHotReload(loader, CALLBACK)")
+        assertContains("SystemUiHookDispatcher.kt", "AospVolumeHooker.hook(classLoader)")
     }
 
     @Test fun powerIndicatorHandsOverHostRootsInsteadOfVetoingAttachedViews() {
