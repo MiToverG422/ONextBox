@@ -20,6 +20,10 @@ internal object ModernHookRuntime {
         remotePreferences[group] = preferences
     }
 
+    fun detachRemotePreferences(group: String, preferences: SharedPreferences) {
+        remotePreferences.remove(group, preferences)
+    }
+
     fun remotePreferences(group: String): SharedPreferences? = remotePreferences[group]
 
     fun requireModule(): XposedModule = checkNotNull(module) {

@@ -12,6 +12,125 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ModernHotReloadSessionTest {
+    @Test fun directAndKeyedHandlesRetireOnceEvenAfterManualRemovalAndReplacement() {
+        val installer = RecordingInstaller()
+        val session = ModernHotReloadSession.Session(false, installer::install)
+        val owner = HookActivationScope("feature")
+        owner.run {
+            val manual = session.install(target("first"), hooker("manual"))
+            manual.unhook()
+            session.install(target("first"), hooker("replace")).replaceHook(hooker("new"))
+            session.install(target("second"), hooker("keyed"), "feature:keyed")
+        }
+        owner.close()
+        owner.close()
+        assertEquals(listOf(1, 0, 1), installer.installed.map { it.unhookCalls })
+        assertEquals(1, installer.installed[1].replacement!!.unhookCalls)
+        assertFalse(session.healthy)
+    }
+
+    @Test fun scopedSlotsSurviveOffOnCyclesAndLeaveSharedMethodsIndependent() {
+        val installer = RecordingInstaller()
+        val session = ModernHotReloadSession.Session(false, installer::install)
+        val method = target("first")
+        val core = session.install(method, hooker("always"))
+        val keys = mutableListOf<String?>()
+        repeat(3) {
+            val feature = HookActivationScope("foo")
+            feature.run { keys += session.install(method, hooker("foo")).id }
+            feature.close()
+        }
+        val other = HookActivationScope("bar")
+        other.run { assertFalse(session.install(method, hooker("bar")).id in keys) }
+        assertEquals(1, keys.distinct().size)
+        assertFalse(core.id in keys)
+        assertEquals(id(1), session.install(method, hooker("another core")).id)
+    }
+
+    @Test fun directCallbackMigrationRetainsBothSharedSlotsAndTheNewHandleOwner() {
+        val installer = RecordingInstaller()
+        val method = target("first")
+        val old = listOf(FakeHandle(method, id(0)), FakeHandle(method, id(1)))
+        val session = ModernHotReloadSession.Session(true, installer::install, old.map { method },
+            previousKeys = old.map { HotReloadHookKey(method, it.id!!) }, migrateDirectIds = true)
+        val owner = HookActivationScope("foo")
+        owner.run { session.install(method, hooker("foo")) }
+        session.install(method, hooker("core"))
+        session.commit(old)
+        owner.close()
+        assertEquals(1, installer.installed.single().unhookCalls)
+        assertTrue(old.first().replacement!!.active)
+        assertEquals(1, old.last().unhookCalls)
+    }
+
+    @Test fun onlyAnUnsharedFirstSlotCanRetireWithoutMaterializingItsDisabledOwner() {
+        val method = target("first")
+        val installer = RecordingInstaller()
+        val old = FakeHandle(method, id(0))
+        val session = ModernHotReloadSession.Session(true, installer::install, listOf(method),
+            previousKeys = listOf(HotReloadHookKey(method, id(0))))
+        assertTrue(session.ownsSingleLegacySlot(method))
+        assertFalse(session.ownsSingleLegacySlot(target("second")))
+        session.acceptEmptyHookSet()
+        session.retireLegacyFirstSlot(method)
+        session.commit(listOf(old))
+        assertEquals(1, old.unhookCalls)
+        assertTrue(installer.installed.isEmpty())
+        for (ids in listOf(listOf(id(0), id(1)), listOf("stable"), listOf(id(1)))) {
+            val shared = ModernHotReloadSession.Session(true, installer::install, ids.map { method },
+                previousKeys = ids.map { HotReloadHookKey(method, it) })
+            assertFalse(shared.ownsSingleLegacySlot(method))
+        }
+    }
+
+    @Test fun positionalHookCanMoveIntoOneDirectOwnerButNeverGuessBetweenOwners() {
+        val method = target("first")
+        for (owners in 1..2) {
+            val old = FakeHandle(method, id(0))
+            val installer = RecordingInstaller()
+            val session = ModernHotReloadSession.Session(true, installer::install, listOf(method),
+                previousKeys = listOf(HotReloadHookKey(method, id(0))))
+            repeat(owners) { n ->
+                HookActivationScope("feature$n").run { session.install(method, hooker("direct$n")) }
+            }
+            if (owners == 1) {
+                session.commit(listOf(old))
+                assertEquals(1, old.unhookCalls)
+                assertTrue(installer.installed.single().id!!.startsWith(HookActivationScope.ID_PREFIX))
+            } else {
+                assertThrows(IllegalStateException::class.java) { session.commit(listOf(old)) }
+                assertUntouched(old)
+                assertTrue(installer.installed.isEmpty())
+            }
+        }
+    }
+
+    @Test fun uniqueLegacySlotCanBecomeARegistryKeyButAmbiguousAndUnrelatedHooksAreProtected() {
+        val method = target("first")
+        val key = ModernHookRegistry.FEATURE_ID_PREFIX + "divider"
+        fun migrate(old: List<FakeHandle>, second: Boolean = false) {
+            val installer = RecordingInstaller()
+            val session = ModernHotReloadSession.Session(true, installer::install, old.map { it.executable },
+                previousKeys = old.map { HotReloadHookKey(it.executable, it.id!!) })
+            session.install(method, hooker("divider"), key)
+            if (second) session.install(method, hooker("second"), "$key:other")
+            session.commit(old)
+        }
+        val unique = FakeHandle(method, id(0))
+        migrate(listOf(unique))
+        assertEquals(1, unique.unhookCalls)
+        for ((old, second) in listOf(
+            listOf(FakeHandle(method, id(0)), FakeHandle(method, id(1))) to false,
+            listOf(FakeHandle(method, id(0))) to true,
+            listOf(FakeHandle(method, "$key:old")) to false,
+            listOf(FakeHandle(method, id(0)), FakeHandle(method, "$key:old")) to false,
+            listOf(FakeHandle(target("second"), id(0))) to false,
+        )) {
+            assertThrows(IllegalStateException::class.java) { migrate(old, second) }
+            assertUntouched(*old.toTypedArray())
+        }
+    }
+
     @Test
     fun stagingExposesOnlyACopyOfPreviousHostTargetsUntilCommit() {
         val installer = RecordingInstaller()
