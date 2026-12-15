@@ -113,7 +113,7 @@ class LauncherGridHookContractTest {
         assertTrue(session.contains("val values = preferences?.all"))
         assertTrue(session.contains("isCurrent(SystemClock.elapsedRealtime(), state)"))
         assertTrue(session.contains("queue.running != null || queue.pending == null"))
-        assertTrue(session.contains("target.apply.invoke(null, host, applying.grid.columns, applying.grid.rows, false)"))
+        assertTrue(session.contains("target.applyGrid(host, applying.grid)"))
         assertTrue(session.contains("chain.thisObject === task && task != null"))
         assertTrue(session.contains("target.ready(host)"))
         assertFalse(session.contains("sendBroadcast"))

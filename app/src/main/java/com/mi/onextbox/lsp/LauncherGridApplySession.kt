@@ -116,7 +116,7 @@ internal class LauncherGridApplySession(private val loader: ClassLoader, private
             ?.takeIf { it.isCurrent(SystemClock.elapsedRealtime(), state) }
         queue.offer(request)
         if (!state.enabled) return
-        install()
+        // Targets are resolved synchronously under the feature owner, never from a delayed callback.
         if (queue.running != null || queue.pending == null) return
         val target = native
         val menu = targets
@@ -165,7 +165,7 @@ internal class LauncherGridApplySession(private val loader: ClassLoader, private
         activity = host
         starting = true
         try {
-            target.apply.invoke(null, host, applying.grid.columns, applying.grid.rows, false)
+            target.applyGrid(host, applying.grid)
             check(task != null) { "Native layout migration task was not captured" }
             HookLog.i(TAG, "Applying custom grid using native migration: ${applying.grid}")
         } catch (error: Throwable) {

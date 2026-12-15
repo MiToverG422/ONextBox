@@ -137,7 +137,7 @@ class LauncherCompatibilityTargetsTest {
                 assertEquals(LauncherGridTargets.SCHEMA_SIZE, menu.values.size)
                 val migration = LauncherGridApplyTargets.resolve(loader, apk)
                 assertSame(migration.taskConstructor.declaringClass, migration.completed.declaringClass)
-                assertEquals(3, migration.apply.parameterTypes.drop(1).size)
+                assertLauncherGridMigrationSignature(migration)
             }
             check("recents memory") {
                 assertEquals(java.lang.Boolean.TYPE, LauncherMemoryTargets.resolve(loader, apk).detail.type)

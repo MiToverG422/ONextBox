@@ -14,6 +14,18 @@ internal object LauncherGridHooker {
 
     fun hook(loader: ClassLoader, apkPath: String) {
         val key = "$TAG:state@${System.identityHashCode(loader)}"
+        var active: LauncherGridApplySession? = null
+        SystemUiHookActivation.installReversible(
+            key, setOf(LauncherGridSettings.CONFIG, LauncherGridSettings.REQUEST),
+            enabled = { LauncherGridSettings.stateXposed().enabled },
+            canDeactivate = { active?.canReload() != false },
+        ) {
+            com.mi.onextbox.lsp.compat.HookActivationScope.current?.own { active = null }
+            active = installSession(loader, apkPath, key)
+        }
+    }
+
+    private fun installSession(loader: ClassLoader, apkPath: String, key: String): LauncherGridApplySession {
         val saved = DexTargetCache.restoredState(key) as? Array<*>
         val session = LauncherGridApplySession(loader, apkPath)
         session.restoreTargets(saved)
@@ -25,6 +37,7 @@ internal object LauncherGridHooker {
             resumeAfterRejection = session::schedule,
         )
         HotReloadLifecycle.afterCommit { if (saved == null) session.restore(null) }
+        return session
     }
 
     fun installMenuHooks(loader: ClassLoader, apkPath: String, values: Array<*>?, menuState: Any?): kotlin.Pair<LauncherGridTargets, LauncherGridMenus> {

@@ -26,12 +26,19 @@ class LauncherGridApplyTargetsTest {
         val loader = PathClassLoader(paths.joinToString(File.pathSeparator), ClassLoader.getSystemClassLoader())
         val resolved = LauncherGridApplyTargets.resolve(loader, installed.sourceDir)
         assertEquals(LauncherGridApplyTargets.SCHEMA_SIZE, resolved.values.size)
-        assertEquals(listOf("com.android.launcher.Launcher", "int", "int", "boolean"),
-            resolved.apply.parameterTypes.map { it.name })
+        assertLauncherGridMigrationSignature(resolved)
         assertSame(resolved.taskConstructor.declaringClass, resolved.completed.declaringClass)
         assertArrayEquals(arrayOf(Any::class.java), resolved.completed.parameterTypes)
         assertEquals(Void.TYPE, resolved.completed.returnType)
         assertFalse(Modifier.isStatic(resolved.completed.modifiers))
         assertFalse(Modifier.isAbstract(resolved.completed.modifiers))
     }
+}
+
+internal fun assertLauncherGridMigrationSignature(targets: LauncherGridApplyTargets) {
+    val parameters = targets.apply.parameterTypes
+    val names = parameters.map { it.name }
+    val required = listOf("com.android.launcher.Launcher", "int", "int")
+    assertTrue("Unexpected grid migration signature $names", names == required || names == required + "boolean")
+    assertArrayEquals(parameters, targets.taskConstructor.parameterTypes)
 }

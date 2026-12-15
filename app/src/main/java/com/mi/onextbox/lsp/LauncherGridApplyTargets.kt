@@ -35,6 +35,8 @@ internal class LauncherGridApplyTargets(val values: Array<*>) {
         apply.parameterTypes[0].isInstance(it) && !it.isDestroyed && !it.isFinishing
     }
 
+    fun applyGrid(activity: Activity, grid: LauncherGrid) = invokeApply(apply, activity, grid)
+
     fun ready(activity: Activity): Boolean {
         if (loading.invoke(activity) == true) return false
         val workspace = workspace.invoke(activity) as? ViewGroup ?: return false
@@ -65,13 +67,27 @@ internal class LauncherGridApplyTargets(val values: Array<*>) {
                     !Modifier.isAbstract(it.modifiers))
             }
 
+        // Launcher 17.6 inlines isBackActionNotNull=false in the helper and its AsyncTask.
+        private val layoutParams = listOf("com.android.launcher.Launcher", "int", "int")
+        private val layoutParamsWithBackAction = layoutParams + "boolean"
+
+        fun invokeApply(method: Method, host: Any, grid: LauncherGrid) {
+            when (method.parameterCount) {
+                3 -> method.invoke(null, host, grid.columns, grid.rows)
+                4 -> method.invoke(null, host, grid.columns, grid.rows, false)
+                else -> error("Unsupported layout migration signature")
+            }
+        }
+
         fun findInlinedApply(dex: DexKitBridge): MethodData = dex.findMethod {
             matcher {
                 usingStrings("applyLayoutSettings, column = ", "LayoutSettingsHelper")
-                paramTypes("com.android.launcher.Launcher", "int", "int", "boolean")
                 returnType = "void"
             }
-        }.single { Modifier.isStatic(it.modifiers) }
+        }.single {
+            Modifier.isStatic(it.modifiers) &&
+                (it.paramTypeNames == layoutParams || it.paramTypeNames == layoutParamsWithBackAction)
+        }
 
         fun resolve(loader: ClassLoader, apkPath: String): LauncherGridApplyTargets {
             val launcher = ModernReflect.findClass("com.android.launcher.Launcher", loader)
@@ -80,19 +96,21 @@ internal class LauncherGridApplyTargets(val values: Array<*>) {
             require(Modifier.isStatic(tracker.modifiers))
             val created = tracker.type.getMethod("getCreatedActivity")
             require(Activity::class.java.isAssignableFrom(created.returnType))
-            val signature = arrayOf(launcher, Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!,
-                Boolean::class.javaPrimitiveType!!)
             val async = HostClassLookup.load("android.os.AsyncTask", false, loader)
             val (apply, task) = if (LauncherGridTargets.usesInlinedMenu(loader)) {
                 ApkDexSession.withSession(apkPath, threadCount = 1) { open ->
                     val data = findInlinedApply(open())
-                    val task = data.invokes.filter { it.isConstructor && it.paramCount == signature.size }
+                    val method = data.getMethodInstance(loader)
+                    val signature = method.parameterTypes
+                    val task = data.invokes.filter { it.isConstructor && it.paramTypeNames == data.paramTypeNames }
                         .map { it.getConstructorInstance(loader) }.single {
                             async.isAssignableFrom(it.declaringClass) && it.parameterTypes.contentEquals(signature)
                         }
-                    data.getMethodInstance(loader) to task
+                    method to task
                 }
             } else {
+                val signature = arrayOf(launcher, Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!,
+                    Boolean::class.javaPrimitiveType!!)
                 val helper = ModernReflect.findClass("com.android.launcher.togglebar.LayoutSettingsHelper", loader)
                 helper.getDeclaredMethod("applyLayoutSettings", *signature) to helper.declaredClasses
                     .flatMap { it.declaredConstructors.toList() }.single { it.parameterTypes.contentEquals(signature) }

@@ -4,6 +4,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LauncherGridCompletionTest {
+    class NativeLauncher {
+        internal val calls = mutableListOf<Pair<LauncherGrid, Boolean?>>()
+
+        companion object {
+            @JvmStatic fun migrate(host: NativeLauncher, columns: Int, rows: Int) {
+                host.calls += LauncherGrid(columns, rows) to null
+            }
+
+            @JvmStatic fun migrate(host: NativeLauncher, columns: Int, rows: Int, hasBackAction: Boolean) {
+                host.calls += LauncherGrid(columns, rows) to hasBackAction
+            }
+        }
+    }
+
+    @Test fun optimizedAndLegacyApplyPreserveGridAndDisableBackAction() {
+        val host = NativeLauncher()
+        val methods = host.javaClass.declaredMethods.filter { it.name == "migrate" }
+        val grid = LauncherGrid(5, 8)
+        LauncherGridApplyTargets.invokeApply(methods.single { it.parameterCount == 3 }, host, grid)
+        LauncherGridApplyTargets.invokeApply(methods.single { it.parameterCount == 4 }, host, grid)
+        assertEquals(listOf(grid to null, grid to false), host.calls)
+    }
+
     open class NativeTask<Result> {
         open fun onPostExecute(result: Result) = Unit
     }
