@@ -1,12 +1,13 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.Context
 import android.database.ContentObserver
 import android.os.Bundle
 import android.provider.Settings
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.lang.reflect.Method
 
@@ -18,11 +19,11 @@ internal object LauncherDockSearch17 {
     fun resolve(loader: ClassLoader): LauncherDockSearchTargets? =
         runCatching { LauncherDockSearchTargets(loader) }.getOrNull()
 
-    private fun hook(method: Method, before: Boolean = false, body: (ModernMethodHook.MethodHookParam) -> Unit) {
-        ModernHookRegistry.installCompat("dockSearch:" + method.toGenericString(), method, object : ModernMethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) { if (before) body(param) }
-            override fun afterHookedMethod(param: MethodHookParam) { if (!before && param.throwable == null) body(param) }
-        })
+    private fun hook(method: Method, before: Boolean = false, body: (HookCall) -> Unit) {
+        ModernHookRegistry.installFast("dockSearch:" + method.toGenericString(), method, HookInterceptor(
+            before = fun(param: HookCall) { if (before) body(param) },
+            after = fun(param: HookCall) { if (!before && param.throwable == null) body(param) },
+        ))
     }
 
     // R8 inlined the constructors into their callers. Run the same Object constructor
@@ -63,7 +64,7 @@ internal object LauncherDockSearch17 {
             proxy.set(null, instance)
         }
         hook(init, before = true) { param ->
-            if (region.getBoolean(null) != international) selectProxy(param.args[0] as Context)
+            if (region.getBoolean(null) != international) selectProxy(param[0] as Context)
         }
         val launcher = loader.loadClass("com.android.launcher.Launcher")
         hook(launcher.getDeclaredMethod("onCreate", Bundle::class.java), before = true) { param ->
@@ -74,7 +75,7 @@ internal object LauncherDockSearch17 {
             val probe = targets.exportProbe
             val cached = targets.cached(true)
             hook(support, before = true) { param ->
-                val context = param.args[0] as? Context ?: return@hook
+                val context = param[0] as? Context ?: return@hook
                 if (cached.getInt(param.thisObject) == -1) runCatching { probe.invoke(param.thisObject, context) }
                 // The Google flag probe fails on firmware whose Google app never received the
                 // OEM dock flag, which hid the bar and locked the entry. The widget only needs the app.
@@ -82,11 +83,11 @@ internal object LauncherDockSearch17 {
             }
             hook(manager.getDeclaredMethod("m", Context::class.java), before = true) { param ->
                 val impl = proxy.get(null) ?: return@hook
-                param.result = support.invoke(impl, param.args[0]) == true &&
-                    Reflect.callStaticMethod(utils, "n", param.args[0]) == true
+                param.result = support.invoke(impl, param[0]) == true &&
+                    Reflect.callStaticMethod(utils, "n", param[0]) == true
             }
             hook(targets.saveSwitch) { param ->
-                if (param.args[2] == true && !region.getBoolean(null)) {
+                if (param[2] == true && !region.getBoolean(null)) {
                     val launcher = Reflect.callStaticMethod(loader.loadClass("com.android.launcher3.taskbar.TaskbarUtils"), "getOplusLauncher")
                     val impl = proxy.get(null)
                     if (launcher != null && selected.isInstance(impl)) Reflect.callMethod(impl, "l", launcher, false)
@@ -96,7 +97,7 @@ internal object LauncherDockSearch17 {
             val providerSupported = targets.domesticProbe
             val cached = targets.cached(false)
             hook(support, before = true) { param ->
-                val context = param.args[0] as? Context ?: loader.loadClass("com.android.common.LauncherApplication")
+                val context = param[0] as? Context ?: loader.loadClass("com.android.common.LauncherApplication")
                     .getField("q").get(null) as? Context ?: return@hook
                 if (cached.getInt(param.thisObject) == -1) providerSupported.invoke(param.thisObject, context)
                 param.result = cached.getInt(param.thisObject) == 1
@@ -111,13 +112,13 @@ internal object LauncherDockSearch17 {
             val scope = targets.coroutineScope
             val dispatch = targets.dispatch
             hook(selected.getDeclaredMethod("d", launcher), before = true) { param ->
-                param.result = support.invoke(param.thisObject, param.args[0])
+                param.result = support.invoke(param.thisObject, param[0])
             }
             hook(targets.domesticSchedule, before = true) { param ->
-                val activity = param.args[0] as Context
-                if (param.args[1] == true || support.invoke(param.thisObject, activity) == true) {
+                val activity = param[0] as Context
+                if (param[1] == true || support.invoke(param.thisObject, activity) == true) {
                     val lifecycle = Reflect.callMethod(activity, "getLifecycle")
-                    val block = job.newInstance(param.thisObject, activity, param.args[1], null)
+                    val block = job.newInstance(param.thisObject, activity, param[1], null)
                     dispatch.invoke(null, scope.invoke(null, lifecycle), null, null, block, 3)
                 }
                 param.result = null
@@ -161,7 +162,7 @@ internal object LauncherDockSearch17 {
                 it.parameterTypes.contentEquals(arrayOf(preference))
         }
         hook(remove, before = true) { param ->
-            if (retained[param.args[0]] == true) param.result = false
+            if (retained[param[0]] == true) param.result = false
         }
     }
 }

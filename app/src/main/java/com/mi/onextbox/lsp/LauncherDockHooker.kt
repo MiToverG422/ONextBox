@@ -19,19 +19,34 @@ internal object LauncherDockHooker {
 
     fun hook(loader: ClassLoader) {
         val prefix = "$TAG@${System.identityHashCode(loader)}:"
+        SystemUiHookActivation.installReversible(
+            "${prefix}icon-setting", setOf(LauncherFeature.Dock.key),
+            enabled = { LspConfig.isLauncherFeatureEnabledXposed(LauncherFeature.Dock) },
+        ) { late -> installDock(loader, prefix, late) }
+    }
+
+    private fun installDock(loader: ClassLoader, prefix: String, late: Boolean) {
         val iconChanges = LauncherDockCorners.IconChanges()
         HotReloadLifecycle.register("${prefix}icon-setting",
             capture = iconChanges::attached, detach = iconChanges::close,
             restore = { saved -> (saved as? List<*>)?.filterIsInstance<View>()?.forEach { it.requestLayout() } },
         )
-        if (!LspConfig.isLauncherFeatureEnabledXposed(LauncherFeature.Dock)) return
         runCatching {
-            val c16 = SystemAdaptationDetector.current() == SystemAdaptationVersion.ColorOs16
             val hotseat = ModernReflect.findClass("com.android.launcher3.OplusHotseat", loader)
             val setBackground = hotseat.getDeclaredMethod("setDockerBackground").apply { isAccessible = true }
-            val background = if (c16) null else hotseat.getDeclaredField("mDockerBackgroundDrawable").apply { isAccessible = true }
+            val background = hotseat.getDeclaredField("mDockerBackgroundDrawable").apply { isAccessible = true }
             val shortcuts = hotseat.getMethod("getShortcutsAndWidgets")
             val appliedCorners = WeakHashMap<View, AppliedCorners>()
+            val nativeUpdate = hotseat.getDeclaredMethod("updateDockerBgIfNecessary").apply { isAccessible = true }
+            fun redrawDock(method: java.lang.reflect.Method) {
+                SystemUiWindowViews.find(loader, hotseat::isInstance).forEach { dock ->
+                    runCatching { method.invoke(dock); dock.requestLayout(); dock.invalidate() }
+                        .onFailure { HookLog.w(TAG, "Dock background refresh unavailable", it) }
+                }
+            }
+            com.mi.onextbox.lsp.compat.HookActivationScope.current?.own {
+                if (!HotReloadLifecycle.isRetiring) redrawDock(nativeUpdate)
+            }
             val folderRadius = runCatching { LauncherDockCorners.nativeFolderFractionReader(hotseat, loader) }
                 .onFailure { HookLog.w(TAG, "Dock folder radius lookup unavailable", it) }.getOrNull()
             fun wanted(view: View): Float? {
@@ -54,11 +69,9 @@ internal object LauncherDockHooker {
             require(largeDisplay.returnType == Boolean::class.javaPrimitiveType &&
                 java.lang.reflect.Modifier.isStatic(largeDisplay.modifiers))
             val blurProperties = ModernReflect.findClass("com.android.launcher3.uioverrides.states.blurdrawable.OplusBlurProperties", loader)
-            runCatching { hookDockMaterialCorners(loader, prefix, c16, blurProperties) }
+            runCatching { hookDockMaterialCorners(loader, prefix, blurProperties) }
                 .onFailure { HookLog.w(TAG, "Dock material corners unavailable", it) }
-            val blurOption = if (c16) blurProperties.getDeclaredMethod("isSupportNewBlur", Context::class.java,
-                Boolean::class.javaPrimitiveType)
-            else try {
+            val blurOption = try {
                 blurProperties.getDeclaredMethod("isSupportNewBlur", Context::class.java)
             } catch (_: NoSuchMethodException) {
                 ModernReflect.findClass("${blurProperties.name}\$Companion", loader)
@@ -80,7 +93,7 @@ internal object LauncherDockHooker {
                         if (LauncherDockCorners.mode() == LauncherDockCorners.SYSTEM) {
                             appliedCorners.remove(view)
                         } else {
-                            val drawable = if (c16) (shortcuts.invoke(view) as? View)?.background else background?.get(view)
+                            val drawable = background.get(view)
                             if (drawable is GradientDrawable) {
                                 val radius = runCatching { wanted(view) }.getOrNull()
                                 if (radius != null) (drawable.mutate() as GradientDrawable).cornerRadius = radius
@@ -95,9 +108,6 @@ internal object LauncherDockHooker {
             )
             runCatching {
                 val update = hotseat.getDeclaredMethod("updateBlurParams", Float::class.javaPrimitiveType)
-                if (c16) hotseat.declaredMethods.firstOrNull { it.name == "createBlurDrawable" }?.let {
-                    ModernHookRuntime.requireModule().deoptimize(it)
-                }
                 ModernHookRegistry.installFast("${prefix}blur-radius", update) { chain ->
                     if (!LspConfig.isLauncherFeatureEnabledXposed(LauncherFeature.Dock)) return@installFast chain.proceed()
                     val view = chain.thisObject as View
@@ -135,12 +145,11 @@ internal object LauncherDockHooker {
                 },
             )
             ModernHookRegistry.installFast(
-                "${prefix}fold-background", hotseat.getDeclaredMethod("updateDockerBgIfNecessary"),
+                "${prefix}fold-background", nativeUpdate,
                 XposedInterface.Hooker { chain ->
                     if (!LspConfig.isLauncherFeatureEnabledXposed(LauncherFeature.Dock)) return@Hooker chain.proceed()
                     runCatching {
-                        val drawable = if (c16) (shortcuts.invoke(chain.thisObject) as? View)?.background
-                            else background?.get(chain.thisObject)
+                        val drawable = background.get(chain.thisObject)
                         if (drawable == null) setBackground.invoke(chain.thisObject)
                     }.onFailure { HookLog.w(TAG, "Unable to restore Dock background", it) }
                     null
@@ -163,6 +172,7 @@ internal object LauncherDockHooker {
                     },
                 )
             }
+            if (late) HotReloadLifecycle.afterCommit { redrawDock(setBackground) }
             HookLog.i(TAG, "Dock hooks installed")
         }.onFailure {
             ModernHookRegistry.unhookPrefix(prefix)
@@ -170,27 +180,13 @@ internal object LauncherDockHooker {
         }
     }
 
-    private fun hookDockMaterialCorners(loader: ClassLoader, prefix: String, c16: Boolean, blurProperties: Class<*>) {
+    private fun hookDockMaterialCorners(loader: ClassLoader, prefix: String, blurProperties: Class<*>) {
         val packageName = blurProperties.packageName
         val info = loader.loadClass("com.android.launcher3.model.data.ItemInfo")
         val folder = info.getConstructor().newInstance()
         info.getMethod("setSpanXY", Integer.TYPE, Integer.TYPE).invoke(folder,
             LauncherDockCorners.FOLDER_COLUMNS, LauncherDockCorners.FOLDER_ROWS)
         val layer = loader.loadClass("$packageName.LayerBlurDrawable")
-        if (c16) {
-            val corners = layer.getDeclaredMethod("setCornerRadius", java.lang.Float.TYPE, java.lang.Boolean.TYPE,
-                info, java.lang.Boolean.TYPE)
-            blurProperties.declaredMethods.filter { it.name == "setBlurCornerRadius" }.forEach {
-                ModernHookRuntime.requireModule().deoptimize(it)
-            }
-            ModernHookRegistry.installFast("${prefix}folder-material", corners) { chain ->
-                if (chain.getArg(3) == true && LauncherDockCorners.mode() == LauncherDockCorners.ICON &&
-                    LspConfig.isLauncherFeatureEnabledXposed(LauncherFeature.Dock)) chain.proceed(arrayOf(chain.getArg(0), true, folder, false))
-                else chain.proceed()
-            }
-            return
-        }
-
         val geometry = loader.loadClass("$packageName.BlurTransitionDrawable").declaredMethods.single {
             it.name == "resolveCornerTypeAndWeight" && it.parameterCount == 2 && it.parameterTypes.contains(info) &&
                 it.parameterTypes.contains(Integer.TYPE)

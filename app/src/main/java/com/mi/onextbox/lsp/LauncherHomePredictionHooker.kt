@@ -17,10 +17,11 @@ internal object LauncherHomePredictionHooker {
     private const val KEY = "$TAG:launcherHome"
     private data class Frame(val owner: Any, val progress: Float, val edge: Int, val touchY: Float)
 
-    fun hook(loader: ClassLoader, enabled: Boolean = BackGestureSettings.xposed().predictiveHooks) {
+    fun hook(loader: ClassLoader, enabled: Boolean = true) {
         if (!enabled) return
-        runCatching { install(loader) }
-            .onFailure { HookLog.w(TAG, "Launcher predictive preview unavailable; native animation retained", it) }
+        SystemUiHookActivation.installReversible(KEY, setOf(BackGestureSettings.PREDICTIVE),
+            enabled = BackGestureSettings::usesPredictiveXposed,
+        ) { install(loader) }
     }
 
     internal data class Playback(val type: Class<*>, val inlined: Boolean, val update: Method,
