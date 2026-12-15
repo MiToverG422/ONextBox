@@ -40,9 +40,9 @@ class BootSyncReceiver : BroadcastReceiver() {
                         return@runCatching
                     }
                     if (LspConfig.syncTogglesForBoot(appContext)) {
-                        AppLogStore.i("BootSync", "LSP toggles synced on $action")
+                        AppLogStore.i("BootSync", "Requested LSPosed preference sync on $action")
                     } else {
-                        AppLogStore.w("BootSync", "LSP mirror synchronization failed on $action")
+                        AppLogStore.w("BootSync", "Refresh-rate settings synchronization failed on $action")
                     }
                     if (action == Intent.ACTION_BOOT_COMPLETED) {
                         TouchSamplingController.applyOnBootIfEnabled(appContext)

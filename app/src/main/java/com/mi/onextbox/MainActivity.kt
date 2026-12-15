@@ -476,6 +476,7 @@ class MainActivity : ComponentActivity() {
                 }
                 permissionMonitorVisible = state.permissionMonitorVisible
                 launcherLayoutUnlocked = state.launcherLayoutUnlocked
+                if (state.rootGranted) LegacyPropertyCleanup.onRootReady(applicationContext)
                 assistantScreenOption = state.assistantScreenOption
             }
             LaunchedEffect(Unit) {

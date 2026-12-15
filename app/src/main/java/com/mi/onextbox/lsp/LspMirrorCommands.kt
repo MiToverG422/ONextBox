@@ -2,7 +2,7 @@ package com.mi.onextbox.lsp
 
 import com.mi.onextbox.ui.common.ShellLogger
 
-/** Root command serialization is independent of the feature-definition facade. */
+/** Serialized writes for the system refresh-rate observers and native mode selection. */
 internal object LspMirrorCommands {
     @Synchronized fun execute(tag: String, commands: List<String>): Boolean {
         if (commands.isEmpty()) return true
@@ -11,10 +11,9 @@ internal object LspMirrorCommands {
             ShellLogger.exec(tag, script).isSuccess ||
                 ShellLogger.exec("$tag su", "su -c ${quote(script)}").isSuccess
         }.getOrDefault(false)
-        LspPreferenceStore.invalidateMirrors()
         if (!success) ConfigSyncStatus.failed(tag)
         return success
     }
 
-    fun quote(value: String): String = "'" + value.replace("'", "'\"'\"'") + "'"
+    private fun quote(value: String): String = "'" + value.replace("'", "'\"'\"'") + "'"
 }

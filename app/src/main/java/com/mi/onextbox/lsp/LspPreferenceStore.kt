@@ -6,13 +6,12 @@ import java.io.File
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
 
-/** Local preferences and cached reads of legacy system mirrors. */
+/** Local preferences and read-only access to vendor properties. */
 internal object LspPreferenceStore {
-    // Cache legacy reads outside frequent Hook callbacks.
+    // Cache vendor reads outside frequent Hook callbacks.
     private const val XPOSED_READ_CACHE_NANOS = 500_000_000L
     private data class TimedStringValue(val value: String?, val readAtNanos: Long)
     private val systemPropertyReadCache = ConcurrentHashMap<String, TimedStringValue>()
-    private val settingsGlobalReadCache = ConcurrentHashMap<String, TimedStringValue>()
     private val systemPropertiesGetMethod: Method? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         runCatching {
             HostClassLookup.load("android.os.SystemProperties")
@@ -32,29 +31,6 @@ internal object LspPreferenceStore {
         }
     }
 
-    fun readFlagFile(filePath: String): Boolean? {
-        return runCatching {
-            val file = File(filePath)
-            if (!file.exists()) return@runCatching null
-            when (file.readText().trim()) {
-                "1", "true", "on", "enabled" -> true
-                "0", "false", "off", "disabled" -> false
-                else -> null
-            }
-        }.getOrNull()
-    }
-
-    fun readSettingsGlobalToggle(settingsKey: String): Boolean? {
-        return parseToggleValue(readSettingsGlobalValue(settingsKey))
-    }
-
-    fun readSettingsGlobalValue(settingsKey: String): String? {
-        return readTimedString(settingsGlobalReadCache, settingsKey) {
-            readSettingsGlobalViaFramework(settingsKey)
-                ?: readSettingsGlobalViaXml(settingsKey)
-        }
-    }
-
     private inline fun readTimedString(
         cache: ConcurrentHashMap<String, TimedStringValue>,
         key: String,
@@ -67,53 +43,6 @@ internal object LspPreferenceStore {
         return reader().also { value ->
             cache[key] = TimedStringValue(value = value, readAtNanos = now)
         }
-    }
-
-    private fun readSettingsGlobalViaFramework(settingsKey: String): String? {
-        return runCatching {
-            val activityThreadClass = HostClassLookup.load("android.app.ActivityThread")
-            val currentThread = activityThreadClass
-                .getMethod("currentActivityThread")
-                .invoke(null)
-                ?: return@runCatching null
-            val systemContext = activityThreadClass
-                .getMethod("getSystemContext")
-                .invoke(currentThread)
-                ?: return@runCatching null
-
-            val contentResolver = systemContext.javaClass
-                .getMethod("getContentResolver")
-                .invoke(systemContext)
-                ?: return@runCatching null
-
-            val settingsGlobalClass = HostClassLookup.load("android.provider.Settings\$Global")
-            val getStringMethod = settingsGlobalClass.getMethod(
-                "getString",
-                HostClassLookup.load("android.content.ContentResolver"),
-                String::class.java
-            )
-            getStringMethod.invoke(null, contentResolver, settingsKey) as? String
-        }.getOrNull()
-    }
-
-    private fun readSettingsGlobalViaXml(settingsKey: String): String? {
-        return runCatching {
-            val file = File("/data/system/users/0/settings_global.xml")
-            if (!file.exists()) return@runCatching null
-            val text = file.readText()
-            val escaped = Regex.escape(settingsKey)
-            val directOrder = Regex("<setting[^>]*name=\"$escaped\"[^>]*value=\"([^\"]*)\"[^>]*/?>")
-                .find(text)
-                ?.groupValues
-                ?.getOrNull(1)
-            if (directOrder != null) return@runCatching directOrder
-
-            val reversedOrder = Regex("<setting[^>]*value=\"([^\"]*)\"[^>]*name=\"$escaped\"[^>]*/?>")
-                .find(text)
-                ?.groupValues
-                ?.getOrNull(1)
-            reversedOrder
-        }.getOrNull()
     }
 
     private fun parseToggleValue(raw: String?): Boolean? {
@@ -156,11 +85,6 @@ internal object LspPreferenceStore {
 
     fun readString(context: Context, key: String, defaultValue: String): String =
         prefs(context).getString(key, defaultValue) ?: defaultValue
-
-    fun invalidateMirrors() {
-        systemPropertyReadCache.clear()
-        settingsGlobalReadCache.clear()
-    }
 }
 
 internal fun SharedPreferences.Editor.commitOrReport(): Boolean =
