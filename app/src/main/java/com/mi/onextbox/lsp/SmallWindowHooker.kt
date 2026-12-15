@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
@@ -21,7 +23,6 @@ import android.widget.FrameLayout
 import com.mi.onextbox.lsp.LspConfig.SmallWindowFeature as Feature
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
@@ -52,25 +53,10 @@ internal object SmallWindowHooker {
     }
 
     fun hookSystemUi(loader: ClassLoader) = install(loader, Variant.Zoom)
-    fun hookOxygen15SystemUi(loader: ClassLoader) {
-        SystemUiHookActivation.installReversible("small-window:o15-zoom-inset", setOf(Feature.SafeEdgeInset.key),
-            { enabled(Feature.SafeEdgeInset) }) {
-            installSafeInset(Reflect.findClass(Variant.Zoom.controllerClass, loader), Variant.Zoom)
-        }
-    }
 
-    fun hookOxygen15SystemServer(loader: ClassLoader) {
-        SystemUiHookActivation.installReversible("small-window:o15-server-inset", setOf(Feature.SafeEdgeInset.key),
-            { enabled(Feature.SafeEdgeInset) }, { it.declaringClass.name == Variant.Flexible.controllerClass &&
-                it.name == "getMovingEdgeLimit" }) {
-            installSafeInset(Reflect.findClass(Variant.Flexible.controllerClass, loader), Variant.Flexible, migrate = true)
-        }
-        SmallWindowPolicyHooker.install(loader, colorOs16 = true, oxygen15 = true)
-    }
-
-    fun hookSystemServer(loader: ClassLoader, colorOs16: Boolean = false) {
+    fun hookSystemServer(loader: ClassLoader) {
         install(loader, Variant.Flexible)
-        SmallWindowPolicyHooker.install(loader, colorOs16)
+        SmallWindowPolicyHooker.install(loader)
     }
 
     private fun enabled(feature: Feature): Boolean = LspConfig.isSmallWindowFeatureEnabledXposed(feature)
@@ -125,8 +111,8 @@ internal object SmallWindowHooker {
         Reflect.findDeclaredMethodExact(target, "getContainerHeight")
         val method = Reflect.findDeclaredMethodExact(target, "getMovingEdgeLimit")
         val failed = AtomicBoolean(false)
-        val callback = object : ModernMethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
+        val callback = HookInterceptor(
+            after = fun(param: HookCall) {
                 if (param.throwable != null || failed.get() || !enabled(Feature.SafeEdgeInset)) return
                 val receiver = param.thisObject ?: return
                 val original = param.result as? Int ?: return
@@ -145,11 +131,11 @@ internal object SmallWindowHooker {
                     if (failed.compareAndSet(false, true)) HookLog.w(TAG, "Safe-inset callback disabled; stock result retained", it)
                     param.result = original
                 }
-            }
-        }
+            },
+        )
         val key = "small-window:${variant.name}:inset"
-        if (migrate) ModernHookRegistry.installCompatMigrating(key, method, 0, callback)
-        else ModernHookRegistry.installCompat(key, method, callback)
+        if (migrate) ModernHookRegistry.installFastMigrating(key, method, 0, callback)
+        else ModernHookRegistry.installFast(key, method, callback)
         HookLog.i(TAG, "${variant.name} safe-inset hook installed")
     }
 
@@ -208,40 +194,38 @@ internal object SmallWindowHooker {
         ) else Reflect.findDeclaredMethodExact(target, "createAnimatorForPanAndRebound", integer, integer)
         val iconTransition = if (variant == Variant.Zoom) Reflect.findDeclaredMethodExact(target, "startAnimationForIconTransaction") else null
         methods.forEach { method ->
-            ModernHookRegistry.installCompat("small-window:${variant.name}:${method.name}", method, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast("small-window:${variant.name}:${method.name}", method, HookInterceptor(
+                before = fun(param: HookCall) {
                     guarded { beginNative(param.thisObject) }
-                }
-                override fun afterHookedMethod(param: MethodHookParam) {
+                },
+                after = fun(param: HookCall) {
                     guarded {
                         endNative(param.thisObject, variant, failed = param.throwable != null)
                         if (param.throwable == null) scheduleStyle(param.thisObject, variant)
                     }
-                }
-            })
+                },
+            ))
         }
-        ModernHookRegistry.installCompat("small-window:${variant.name}:detach", detach, object : ModernMethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) { guarded { restore(param.thisObject) } }
-        })
-        ModernHookRegistry.installCompat("small-window:${variant.name}:transition", transition, object : ModernMethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) { guarded { beginNative(param.thisObject) } }
-            override fun afterHookedMethod(param: MethodHookParam) {
+        ModernHookRegistry.installFast("small-window:${variant.name}:detach", detach, HookInterceptor(before = fun(param: HookCall) { guarded { restore(param.thisObject) } }))
+        ModernHookRegistry.installFast("small-window:${variant.name}:transition", transition, HookInterceptor(
+            before = fun(param: HookCall) { guarded { beginNative(param.thisObject) } },
+            after = fun(param: HookCall) {
                 guarded {
                     // Begin the cross-fade with the native slide rather than after it has stopped.
                     endNative(param.thisObject, variant, failed = param.throwable != null,
-                        forceNative = param.args[1] != 4)
+                        forceNative = param[1] != 4)
                 }
                 // The old Zoom path writes mode fields directly in Animator listeners. Reapply
                 // after native listeners finish, without cancelling/replacing any native animation.
                 if (variant != Variant.Zoom || param.throwable != null) return
                 val animator = param.result as? Animator ?: return
                 observeAnimationEnd(animator, param.thisObject, variant)
-            }
-        })
+            },
+        ))
         iconTransition?.let { method ->
-            ModernHookRegistry.installCompat("small-window:${variant.name}:icon-transition", method, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) { guarded { beginNative(param.thisObject) } }
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast("small-window:${variant.name}:icon-transition", method, HookInterceptor(
+                before = fun(param: HookCall) { guarded { beginNative(param.thisObject) } },
+                after = fun(param: HookCall) {
                     guarded {
                         val host = param.thisObject
                         val animator = host?.let { Reflect.getObjectField(it, "mIconTransactionAnimator") as? Animator }
@@ -251,8 +235,8 @@ internal object SmallWindowHooker {
                         if (animator != null && animator.isRunning) observeAnimationEnd(animator, host, variant)
                         else scheduleStyle(host, variant)
                     }
-                }
-            })
+                },
+            ))
         }
         HookLog.i(TAG, "${variant.name} white-bar hook installed")
     }

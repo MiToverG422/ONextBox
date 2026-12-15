@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -13,7 +15,6 @@ import android.view.ViewGroup
 import com.mi.onextbox.lsp.LspConfig.SmallWindowFeature as Feature
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
@@ -31,30 +32,14 @@ internal object SmallWindowPolicyHooker {
     private val floatType = Float::class.javaPrimitiveType!!
     private fun enabled(feature: Feature) = LspConfig.isSmallWindowFeatureEnabledXposed(feature)
 
-    fun install(loader: ClassLoader, colorOs16: Boolean = false, oxygen15: Boolean = false) {
-        if (oxygen15) {
-            fun activate(feature: Feature, owner: String, method: String, install: () -> Unit) {
-                SystemUiHookActivation.installReversible("small-window:o15-server-${feature.key}", setOf(feature.key),
-                    { enabled(feature) }, { it.declaringClass.name == "com.android.server.$owner" && it.name == method }) {
-                    install()
-                }
-            }
-            activate(Feature.HideRecents, "wm.RecentTasks", "getRecentTasksImpl") { installRecents(loader) }
-            activate(Feature.LandscapeRatio, "wm.FlexibleTaskController", "getFlexibleTaskAvailableRatio") { installOxygen15Landscape(loader) }
-            activate(Feature.LargerSize, "wm.OplusZoomSmallScreenParameter", "getCurrentRatioMaxVisualWidth") { installSize(loader) }
-            activate(Feature.CompactCaption, "wm.FlexibleTaskCaptionView", "initCaptionView") { installCaption(loader) }
-            activate(Feature.MuteStashed, "audio.PlaybackActivityMonitor", "releasePlayer") { installMute(loader, true) }
-            activate(Feature.UnlimitedCount, "wm.FlexibleWindowManagerService", "getMaxWinNum") { installOxygen15Count(loader) }
-            activate(Feature.UnlimitedFrameRate, "wm.FlexibleTaskPerformanceManager", "setAppFpsByCoverPro") { installOxygen15FrameRate(loader) }
-            return
-        }
+    fun install(loader: ClassLoader) {
         val groups = listOf(
             Feature.HideRecents to { installRecents(loader) },
             Feature.KeepRunning to { installKeepRunning(loader) },
-            Feature.LandscapeRatio to { installLandscape(loader, colorOs16) },
+            Feature.LandscapeRatio to { installLandscape(loader) },
             Feature.LargerSize to { installSize(loader) },
             Feature.CompactCaption to { installCaption(loader) },
-            Feature.MuteStashed to { installMute(loader, false) },
+            Feature.MuteStashed to { installMute(loader) },
             Feature.UnlimitedCount to { installCount(loader) },
         )
         groups.forEach { (feature, install) ->
@@ -64,7 +49,7 @@ internal object SmallWindowPolicyHooker {
         }
         // One shared callback for both switches, avoiding duplicate hooks on the FPS overloads.
         if (enabled(Feature.KeepRunning) || enabled(Feature.UnlimitedFrameRate)) {
-            runCatching { installFrameRate(loader, colorOs16) }
+            runCatching { installFrameRate(loader) }
                 .onSuccess { HookLog.i(TAG, "Small-window frame-rate interfaces installed") }
                 .onFailure { HookLog.w(TAG, "Frame-rate interface unavailable; stock behavior retained", it) }
         }
@@ -76,77 +61,23 @@ internal object SmallWindowPolicyHooker {
         Reflect.findMethodExact(target, name, args)
 
     /** A bad OEM callback disables only that interface, not a critical system process. */
-    private fun hook(method: Method, before: Boolean = false, action: (ModernMethodHook.MethodHookParam) -> Unit) {
+    private fun hook(method: Method, before: Boolean = false, action: (HookCall) -> Unit) {
         val failed = AtomicBoolean(false)
-        val callback = object : ModernMethodHook() {
-            private fun run(param: MethodHookParam) {
-                if (HotReloadLifecycle.isRetiring || failed.get() || param.throwable != null) return
-                runCatching { action(param) }.onFailure {
-                    if (failed.compareAndSet(false, true)) HookLog.w(TAG, "${method.name} callback disabled", it)
-                }
+        fun guarded(param: HookCall) {
+            if (HotReloadLifecycle.isRetiring || failed.get() || param.throwable != null) return
+            runCatching { action(param) }.onFailure {
+                if (failed.compareAndSet(false, true)) HookLog.w(TAG, "${method.name} callback disabled", it)
             }
-            override fun beforeHookedMethod(param: MethodHookParam) { if (before) run(param) }
-            override fun afterHookedMethod(param: MethodHookParam) { if (!before) run(param) }
         }
+        val callback = if (before) HookInterceptor(before = ::guarded) else HookInterceptor(after = ::guarded)
         val key = "small-window-policy:${method.toGenericString()}"
         if (com.mi.onextbox.lsp.compat.HookActivationScope.current != null) {
-            ModernHookRegistry.installCompatMigrating(key, method, 0, callback)
-        } else ModernHookRegistry.installCompat(key, method, callback)
+            ModernHookRegistry.installFastMigrating(key, method, 0, callback)
+        } else ModernHookRegistry.installFast(key, method, callback)
     }
 
     private fun phone(context: Context?) = context != null &&
         context.resources.configuration.smallestScreenWidthDp in 1..599
-
-    private fun installOxygen15Count(loader: ClassLoader) {
-        val target = wm(loader, "FlexibleWindowManagerService")
-        val atms = target.getDeclaredField("mAtms").apply { isAccessible = true }
-        hook(exact(target, "getMaxWinNum", intType)) { param ->
-            if (!enabled(Feature.UnlimitedCount) || param.args[0] != 1) return@hook
-            val original = param.result as? Int ?: return@hook
-            val manager = atms.get(param.thisObject) ?: return@hook
-            if (!phone(Reflect.getObjectField(manager, "mContext") as? Context)) return@hook
-            val lock = Reflect.getObjectField(manager, "mGlobalLock") ?: return@hook
-            // The host preallocates ArrayLists with this limit. Size it from the real task tree.
-            val count = synchronized(lock) {
-                val root = Reflect.getObjectField(manager, "mRootWindowContainer") ?: return@hook
-                var leaves = 0
-                Reflect.callMethod(root, "forAllLeafTasks", Consumer<Any> { leaves++ }, true)
-                leaves
-            }
-            param.result = SmallWindowRules.growingWindowCapacity(original, count)
-        }
-    }
-
-    private fun installOxygen15FrameRate(loader: ClassLoader) {
-        val target = wm(loader, "FlexibleTaskPerformanceManager")
-        val method = exact(target, "setAppFpsByCoverPro", floatType, String::class.java, intType,
-            wm(loader, "WindowProcessController"))
-        hook(method, before = true) { param ->
-            if (!enabled(Feature.UnlimitedFrameRate)) return@hook
-            val ctx = Reflect.getObjectField(param.thisObject!!, "mContext") as? Context ?: return@hook
-            val power = ctx.getSystemService(android.os.PowerManager::class.java) ?: return@hook
-            if (phone(ctx) && power.currentThermalStatus < android.os.PowerManager.THERMAL_STATUS_MODERATE) {
-                // Zero coverage selects the OEM path that releases its own FPS request.
-                param.args[0] = 0f
-            }
-        }
-    }
-
-    private fun installOxygen15Landscape(loader: ClassLoader) {
-        val target = wm(loader, "FlexibleTaskController")
-        val display = wm(loader, "OplusZoomDisplay")
-        hook(exact(target, "getFlexibleTaskAvailableRatio", wm(loader, "Task"))) { param ->
-            if (!enabled(Feature.LandscapeRatio) || !phone(Reflect.getObjectField(param.thisObject!!, "mContext") as? Context)) return@hook
-            val task = param.args[0] ?: return@hook
-            val activity = Reflect.callMethod(task, "getTopVisibleActivity") ?: return@hook
-            if (!SmallWindowRules.isLandscapeOrientation(Reflect.callMethod(activity, "getRequestedOrientation") as Int)) return@hook
-            val native = param.result as? List<*> ?: return@hook
-            val info = Reflect.callStaticMethod(display, "getInstance") ?: return@hook
-            val ratio = SmallWindowRules.landscapeRatio(Reflect.callMethod(info, "getScreenWidth") as Int,
-                Reflect.callMethod(info, "getScreenHeight") as Int) ?: return@hook
-            if (native.any { it is Float && abs(it - ratio) < 0.01f }) param.result = arrayListOf(ratio)
-        }
-    }
 
     private fun installCount(loader: ClassLoader) {
         val service = wm(loader, "FlexibleWindowManagerService")
@@ -163,7 +94,7 @@ internal object SmallWindowPolicyHooker {
         methods.forEach { method -> hook(method) { param ->
             if (!enabled(Feature.UnlimitedCount)) return@hook
             // Scenario 1 is application small windows, don't rewrite other scene policies.
-            if (method.name == "getMaxWinNum" && param.args.isNotEmpty() && param.args[0] != 1) return@hook
+            if (method.name == "getMaxWinNum" && param.argCount != 0 && param[0] != 1) return@hook
             val host = param.thisObject ?: Reflect.callStaticMethod(service, "getInstance", null) ?: return@hook
             val atms = Reflect.getObjectField(host, "mAtms") ?: return@hook
             if (!phone(Reflect.getObjectField(atms, "mContext") as? Context)) return@hook
@@ -186,7 +117,7 @@ internal object SmallWindowPolicyHooker {
             val service = Reflect.getObjectField(receiver, "mService") ?: return@hook
             val context = Reflect.getObjectField(service, "mContext") as? Context ?: return@hook
             if (!phone(context)) return@hook
-            val caller = param.args[4] as Int
+            val caller = param[4] as Int
             // Only filter the launcher's display query. Dumps and other apps retain the stock list.
             if (context.packageManager.getPackagesForUid(caller)?.contains("com.android.launcher") != true) return@hook
             val original = param.result as? List<*> ?: return@hook
@@ -239,16 +170,16 @@ internal object SmallWindowPolicyHooker {
         target.getDeclaredField("mHighThermal")
         val freeze = exact(target, "setAppFreezeState", ArrayList::class.java, String::class.java, intType, boolType)
         hook(freeze, before = true) { param ->
-            if (!enabled(Feature.KeepRunning) || param.args[2] != 1 ||
+            if (!enabled(Feature.KeepRunning) || param[2] != 1 ||
                 Reflect.getObjectField(param.thisObject!!, "mHighThermal") == true) return@hook
             val uids = stashedUids(loader)
-            val original = param.args[0] as? ArrayList<*> ?: return@hook
-            param.args[0] = ArrayList(original.filterNot { it in uids })
+            val original = param[0] as? ArrayList<*> ?: return@hook
+            param[0] = ArrayList(original.filterNot { it in uids })
             // Type 2 (native unfreeze) is deliberately never intercepted.
         }
     }
 
-    private fun installFrameRate(loader: ClassLoader, colorOs16: Boolean) {
+    private fun installFrameRate(loader: ClassLoader) {
         val target = wm(loader, "FlexibleTaskPerformanceManager")
         val process = wm(loader, "WindowProcessController")
         val policy = wm(loader, "FlexibleTaskPerformanceManager\$FpsPolicy")
@@ -259,11 +190,7 @@ internal object SmallWindowPolicyHooker {
         target.getDeclaredField("mAtms")
         process.getDeclaredField("mUid")
         exact(utils, "isFlexibleTaskAndHasCaption", task)
-        if (colorOs16) {
-            val wrapper = exact(task, "getWrapper").returnType
-            val extension = exact(wrapper, "getExtImpl").returnType
-            check(exact(extension, "getTaskWindowProcessController").returnType == process)
-        } else exact(utils, "getTaskWindowProcessController", task)
+        exact(utils, "getTaskWindowProcessController", task)
         val fps4 = exact(target, "setAppFpsLow", String::class.java, floatType, floatType, process)
         val fps5 = exact(target, "setAppFpsLow", String::class.java, floatType, floatType, process, policy)
         listOf(fps4, fps5).forEach { method ->
@@ -275,19 +202,19 @@ internal object SmallWindowPolicyHooker {
                 if (!phone(Reflect.getObjectField(receiver, "mContext") as? Context)) return@hook
                 val highThermal = Reflect.getObjectField(receiver, "mHighThermal") == true
                 if (highThermal) return@hook
-                val wpc = param.args[3] ?: return@hook
+                val wpc = param[3] ?: return@hook
                 val uid = Reflect.getObjectField(wpc, "mUid") as Int
-                val smallProcess = unlimited && isSmallWindowProcess(receiver, wpc, utils, colorOs16)
+                val smallProcess = unlimited && isSmallWindowProcess(receiver, wpc, utils)
                 val stashed = keepRunning && uid in stashedUids(loader)
                 if (!SmallWindowRules.removeFrameRateLimit(unlimited, keepRunning, smallProcess, stashed, highThermal)) return@hook
                 // 0 removes this OEM VRR limiter; normal app rendering and thermal policy remain.
-                param.args[1] = 0f
-                if (param.args.size == 5) param.args[4] = null // don't let Panorama recalculate 1 fps
+                param[1] = 0f
+                if (param.argCount == 5) param[4] = null // don't let Panorama recalculate 1 fps
             }
         }
     }
 
-    private fun isSmallWindowProcess(receiver: Any, process: Any, utils: Class<*>, colorOs16: Boolean): Boolean {
+    private fun isSmallWindowProcess(receiver: Any, process: Any, utils: Class<*>): Boolean {
         val atms = Reflect.getObjectField(receiver, "mAtms") ?: return false
         val lock = Reflect.getObjectField(atms, "mGlobalLock") ?: return false
         val root = Reflect.getObjectField(atms, "mRootWindowContainer") ?: return false
@@ -295,9 +222,7 @@ internal object SmallWindowPolicyHooker {
         var visibleOther = false
         synchronized(lock) {
             Reflect.callMethod(root, "forAllLeafTasks", Consumer<Any> { task ->
-                val taskProcess = if (colorOs16) {
-                    Reflect.callMethod(Reflect.callMethod(Reflect.callMethod(task, "getWrapper"), "getExtImpl"), "getTaskWindowProcessController")
-                } else Reflect.callStaticMethod(utils, "getTaskWindowProcessController", task)
+                val taskProcess = Reflect.callStaticMethod(utils, "getTaskWindowProcessController", task)
                 if (taskProcess !== process) return@Consumer
                 val small = Reflect.callMethod(task, "getDisplayId") == 0 &&
                     Reflect.callStaticMethod(utils, "isFlexibleTaskAndHasCaption", task) == true
@@ -308,33 +233,32 @@ internal object SmallWindowPolicyHooker {
         return smallWindow && !visibleOther
     }
 
-    private fun installLandscape(loader: ClassLoader, colorOs16: Boolean) {
+    private fun installLandscape(loader: ClassLoader) {
         val target = wm(loader, "FlexibleTaskController")
         val utils = wm(loader, "FlexibleWindowUtils")
         val display = wm(loader, "OplusZoomDisplay")
         val fillTypes = arrayOf(wm(loader, "FlexibleTaskInfo\$Builder"), Rect::class.java,
             Intent::class.java, ActivityInfo::class.java, boolType)
-        val fill = if (colorOs16) exact(target, "fillFlexibleTaskInfo", *fillTypes)
-            else exact(target, "fillFlexibleTaskInfo", *fillTypes, wm(loader, "DisplayContent"))
+        val fill = exact(target, "fillFlexibleTaskInfo", *fillTypes, wm(loader, "DisplayContent"))
         val ratios = exact(target, "getFlexibleTaskAvailableRatioByActivity", wm(loader, "ActivityRecord"), String::class.java, boolType)
         val support = exact(utils, "isSupportFullScreenRatioInFlexibleTask", String::class.java)
         val scope = ThreadLocal<ArrayDeque<Boolean>>()
         listOf(fill, ratios).forEach { method ->
             // Stack is popped even when the original throws. No package-wide/global allowlist rewrite.
-            val callback = object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            val callback = HookInterceptor(
+                before = fun(param: HookCall) {
                     val active = runCatching {
                         enabled(Feature.LandscapeRatio) && phone(Reflect.getObjectField(param.thisObject!!, "mContext") as? Context) &&
-                            if (method == fill) param.args[4] == true else {
-                                val activity = param.args[0]
-                                param.args[2] == true && activity != null && SmallWindowRules.isLandscapeOrientation(
+                            if (method == fill) param[4] == true else {
+                                val activity = param[0]
+                                param[2] == true && activity != null && SmallWindowRules.isLandscapeOrientation(
                                     Reflect.callMethod(activity, "getRequestedOrientation") as Int)
                             }
                     }.getOrDefault(false)
                     val stack = scope.get() ?: ArrayDeque<Boolean>().also { scope.set(it) }
                     stack.addLast(active)
-                }
-                override fun afterHookedMethod(param: MethodHookParam) {
+                },
+                after = fun(param: HookCall) {
                     val stack = scope.get() ?: return
                     val active = stack.removeLast()
                     if (stack.isEmpty()) scope.remove()
@@ -347,9 +271,9 @@ internal object SmallWindowPolicyHooker {
                         // Honor the native unsupported-ratio blacklist and non-resizable app restrictions.
                         if (native.any { it is Float && abs(it - ratio) < 0.01f }) param.result = arrayListOf(ratio)
                     }.onFailure { HookLog.w(TAG, "Landscape ratio retained native list", it) }
-                }
-            }
-            ModernHookRegistry.installCompat("small-window-landscape:${method.name}", method, callback)
+                },
+            )
+            ModernHookRegistry.installFast("small-window-landscape:${method.name}", method, callback)
         }
         hook(support) { param -> if (scope.get()?.lastOrNull() == true) param.result = true }
     }
@@ -369,7 +293,7 @@ internal object SmallWindowPolicyHooker {
                 val w = (Reflect.callMethod(receiver, "getScreenWidth") as Int) / density
                 val h = (Reflect.callMethod(receiver, "getScreenHeight") as Int) / density
                 if (min(w, h) >= 600f) return@hook
-                val ratio = param.args[0] as Float
+                val ratio = param[0] as Float
                 val data = Reflect.callMethod(receiver, "findRightRatioData", ratio) ?: return@hook
                 val original = Reflect.getObjectField(data, "mMaxVisualWidth") as Int
                 val minimum = maxOf(Reflect.getObjectField(data, "mMinVisualWidth") as Int,
@@ -393,8 +317,8 @@ internal object SmallWindowPolicyHooker {
         hook(margin, before = true) { param ->
             val owner = param.thisObject as? View ?: return@hook
             if (enabled(Feature.CompactCaption) && phone(owner.context)) {
-                val top = param.args[2] as Float
-                if (top > 0f) param.args[2] = (top - 4f).coerceAtLeast(1f)
+                val top = param[2] as Float
+                if (top > 0f) param[2] = (top - 4f).coerceAtLeast(1f)
             }
         }
         fun update(owner: View) {
@@ -462,10 +386,9 @@ internal object SmallWindowPolicyHooker {
     }
 
     /** A separate shaper multiplies media gain; removing it never sets another policy's volume to 1. */
-    private fun installMute(loader: ClassLoader, oxygen15: Boolean) {
+    private fun installMute(loader: ClassLoader) {
         val target = type(loader, "com.android.server.audio.PlaybackActivityMonitor")
-        val event = if (oxygen15) exact(target, "playerEvent", intType, intType, intType, intType)
-            else exact(target, "playerEvent", intType, intType, IntArray::class.java, intType)
+        val event = exact(target, "playerEvent", intType, intType, IntArray::class.java, intType)
         val release = exact(target, "releasePlayer", intType, intType)
         val controller = wm(loader, "FloatHandleController")
         val add = exact(controller, "updateInfoMapForAdd", wm(loader, "floathandle.FloatHandleInfo"))
