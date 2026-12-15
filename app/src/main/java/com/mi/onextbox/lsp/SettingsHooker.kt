@@ -1,8 +1,10 @@
 package com.mi.onextbox.lsp
 
-import com.mi.onextbox.lsp.compat.ModernHookBridge as XposedBridge
-import com.mi.onextbox.lsp.compat.ModernMethodHook as XC_MethodHook
-import com.mi.onextbox.lsp.compat.ModernReflect as XposedHelpers
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
+import com.mi.onextbox.lsp.compat.ModernHookBridge
+import com.mi.onextbox.lsp.compat.ModernHotReloadSession
+import com.mi.onextbox.lsp.compat.ModernReflect
 import android.view.View
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -26,17 +28,64 @@ object SettingsHooker {
         if (packageName != SETTINGS_PACKAGE) return
         if (!hookedLoaders.add(System.identityHashCode(classLoader))) return
 
-        hookInternationalSettings(classLoader)
+        fun activate(
+            key: String,
+            enabled: () -> Boolean,
+            vararg previous: Pair<String, String>,
+            install: () -> Unit,
+        ) {
+            SystemUiHookActivation.installReversible("settings:$key", setOf(key, "settings_international_enabled"),
+                enabled = enabled,
+                legacyTarget = { method ->
+                    method.declaringClass.classLoader === classLoader && previous.any { (owner, name) ->
+                        method.declaringClass.name == owner && method.name == name
+                    }
+                },
+            ) { install() }
+        }
+
+        activate("settings_international_enabled", LspConfig::isSettingsInternationalEnabledXposed,
+            "com.oplus.settings.utils.CustomizeFeatureUtils" to "isExpVersion",
+            "com.oplus.settings.utils.CustomizeFeatureUtils" to "isAppFeatureSupport",
+            "com.oplus.coreapp.appfeature.AppFeatureProviderUtils" to "isFeatureSupport",
+        ) { hookInternationalSettings(classLoader) }
         SettingsDomesticAuxiliaryHooker.hook(classLoader)
         PermissionUiStyleHooker.hookSettings(classLoader)
-        hookForceAppAutoStart(classLoader)
-        hookInternationalWallet(classLoader)
-        hookRestoreDomesticAboutDevice(classLoader)
-        hookRestoreSmartLock(classLoader)
-        hookConfigureNotificationRedirect(classLoader)
-        hookForceGoogleEntry(classLoader)
-        hookSkipSpecialPermissionRiskConfirm(classLoader)
-        hookRestoreAppOpenButton(classLoader)
+        activate("settings_force_app_auto_start", LspConfig::isSettingsForceAppAutoStartEnabledXposed,
+            "com.oplus.settings.feature.appmanager.controller.AutoLaunchMgrPreferenceController" to "getAvailabilityStatus",
+            "com.oplus.settings.feature.appmanager.controller.AssociationLaunchMgrPreferenceController" to "getAvailabilityStatus",
+        ) { hookForceAppAutoStart(classLoader) }
+        activate("settings_international_wallet", LspConfig::isSettingsInternationalWalletEnabledXposed,
+            "com.oplus.settings.feature.homepage.TopLevelWalletAndPaymentPreferenceController" to "getAvailabilityStatus",
+            "com.oplus.settings.feature.homepage.TopLevelWalletAndPaymentPreferenceController" to "displayPreference",
+        ) { hookInternationalWallet(classLoader) }
+        activate("settings_restore_domestic_about_device", LspConfig::isSettingsRestoreDomesticAboutDeviceEnabledXposed,
+            "com.oplus.settings.feature.deviceinfo.controller.FixInfoPreferenceController" to "getAvailabilityStatus",
+            "com.oplus.settings.feature.deviceinfo.controller.ContributorInfoPreferenceController" to "getAvailabilityStatus",
+            "com.oplus.settings.feature.controller.TypedPreferenceController" to "isAvailable",
+            "com.oplus.settings.feature.deviceinfo.aboutphone.DeviceInfoFragment" to "onResume",
+        ) { hookRestoreDomesticAboutDevice(classLoader) }
+        activate("settings_restore_smart_lock", LspConfig::isSettingsRestoreSmartLockEnabledXposed,
+            "com.oplus.settings.utils.SettingsUtils" to "isSmartLockSupport",
+            "com.oplus.settings.feature.password.controller.SmartLockController" to "isAvailable",
+        ) { hookRestoreSmartLock(classLoader) }
+        // Older builds also installed the retired bubbles callback on C17.
+        ModernHotReloadSession.current?.let { session ->
+            session.previousTargets.filter {
+                it.name == "onCreate" && it.declaringClass.classLoader === classLoader &&
+                    it.declaringClass.name == "com.oplus.settings.SettingsActivityPlugin\$ConfigureNotificationSettings"
+            }.forEach(session::retireLegacyFirstSlot)
+        }
+        activate("settings_force_google_entry", LspConfig::isSettingsForceGoogleEntryEnabledXposed,
+            "com.oplus.settings.feature.homepage.controller.GooglePreferenceController" to "getAvailabilityStatus",
+        ) { hookForceGoogleEntry(classLoader) }
+        activate("settings_skip_special_permission_risk_confirm", LspConfig::isSettingsSkipSpecialPermissionRiskConfirmEnabledXposed,
+            "com.oplus.settings.applications.specialaccess.SpecialPermRiskConfirmHelper" to "show",
+        ) { hookSkipSpecialPermissionRiskConfirm(classLoader) }
+        activate("settings_restore_app_open_button", LspConfig::isSettingsRestoreAppOpenButtonEnabledXposed,
+            "com.oplus.settings.feature.appmanager.AppInfoFeature" to "isSupportArchingFeature",
+            "com.oplus.settings.feature.appmanager.AppInfoFeature" to "updateAppArchiveAndRestoreButtonStatus",
+        ) { hookRestoreAppOpenButton(classLoader) }
         runCatching { C15AboutGridHooker.hook(classLoader) }
             .onFailure { log("C15 About device grid hook registration failed", it) }
         runCatching { C15AboutHardwareHooker.hook(classLoader) }
@@ -47,18 +96,11 @@ object SettingsHooker {
             .onFailure { log("Settings refresh-rate hook registration failed", it) }
     }
 
-    /** C16 keeps these native controllers and the same preference/callback contracts. */
-    internal fun hookColorOs16VerifiedEntries(classLoader: ClassLoader) {
-        hookInternationalWallet(classLoader)
-        hookRestoreSmartLock(classLoader)
-        SettingsDomesticAuxiliaryHooker.hook(classLoader)
-    }
-
 /** Settings edition gate, retaining domestic style and its fragment allow-list. */
     private fun hookInternationalSettings(classLoader: ClassLoader) {
         var hookCount = 0
 
-        val customizeFeatureUtils = XposedHelpers.findClassIfExists(
+        val customizeFeatureUtils = ModernReflect.findClassIfExists(
             "com.oplus.settings.utils.CustomizeFeatureUtils",
             classLoader
         )
@@ -71,7 +113,7 @@ object SettingsHooker {
             hookCount += hookChinaFeatureQueries(customizeFeatureUtils, "isAppFeatureSupport")
         }
 
-        val appFeatureUtils = XposedHelpers.findClassIfExists(
+        val appFeatureUtils = ModernReflect.findClassIfExists(
             "com.oplus.coreapp.appfeature.AppFeatureProviderUtils",
             classLoader
         )
@@ -90,18 +132,18 @@ object SettingsHooker {
         )
         var hookCount = 0
         controllerClasses.forEach { className ->
-            val hookClass = XposedHelpers.findClassIfExists(className, classLoader)
+            val hookClass = ModernReflect.findClassIfExists(className, classLoader)
                 ?: return@forEach
             runCatching {
-                XposedBridge.hookAllMethods(
+                ModernHookBridge.hookAllMethods(
                     hookClass,
                     "getAvailabilityStatus",
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
+                    HookInterceptor(
+                        before = fun(param: HookCall) {
                             if (!LspConfig.isSettingsForceAppAutoStartEnabledXposed()) return
                             param.result = 0
-                        }
-                    }
+                        },
+                    )
                 )
                 hookCount++
             }.onFailure { log("hook $className.getAvailabilityStatus failed", it) }
@@ -111,46 +153,46 @@ object SettingsHooker {
 
     /** Shows the domestic wallet target as the global-style Wallet entry. */
     private fun hookInternationalWallet(classLoader: ClassLoader) {
-        val hookClass = XposedHelpers.findClassIfExists(
+        val hookClass = ModernReflect.findClassIfExists(
             "com.oplus.settings.feature.homepage.TopLevelWalletAndPaymentPreferenceController",
             classLoader,
         ) ?: return
         var hookCount = 0
 
         runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 hookClass,
                 "getAvailabilityStatus",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (!LspConfig.isSettingsInternationalWalletEnabledXposed()) return
                         param.result = 0
-                    }
-                },
+                    },
+                ),
             )
             hookCount++
         }.onFailure { log("hook international Wallet availability failed", it) }
 
         runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 hookClass,
                 "displayPreference",
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (!LspConfig.isSettingsInternationalWalletEnabledXposed()) return
                         runCatching {
-                            val screen = param.args.firstOrNull() ?: return@runCatching
-                            val preference = XposedHelpers.callMethod(
+                            val screen = param.argOrNull(0) ?: return@runCatching
+                            val preference = ModernReflect.callMethod(
                                 screen,
                                 "findPreference",
                                 SETTINGS_WALLET_PREFERENCE_KEY,
                             ) ?: return@runCatching
                             val controller = param.thisObject ?: return@runCatching
-                            val context = XposedHelpers.getObjectField(controller, "mContext")
+                            val context = ModernReflect.getObjectField(controller, "mContext")
                                 ?: return@runCatching
-                            val resources = XposedHelpers.callMethod(context, "getResources")
+                            val resources = ModernReflect.callMethod(context, "getResources")
                                 ?: return@runCatching
-                            val titleId = XposedHelpers.callMethod(
+                            val titleId = ModernReflect.callMethod(
                                 resources,
                                 "getIdentifier",
                                 SETTINGS_WALLET_TITLE_RESOURCE,
@@ -158,13 +200,13 @@ object SettingsHooker {
                                 SETTINGS_PACKAGE,
                             ) as? Int ?: 0
                             if (titleId != 0) {
-                                val title = XposedHelpers.callMethod(context, "getText", titleId)
-                                XposedHelpers.callMethod(preference, "setTitle", title)
+                                val title = ModernReflect.callMethod(context, "getText", titleId)
+                                ModernReflect.callMethod(preference, "setTitle", title)
                             }
-                            XposedHelpers.callMethod(preference, "setVisible", true)
+                            ModernReflect.callMethod(preference, "setVisible", true)
                         }.onFailure { log("apply international Wallet entry failed", it) }
-                    }
-                },
+                    },
+                ),
             )
             hookCount++
         }.onFailure { log("hook international Wallet presentation failed", it) }
@@ -180,74 +222,74 @@ object SettingsHooker {
             "com.oplus.settings.feature.deviceinfo.controller.FixInfoPreferenceController",
             "com.oplus.settings.feature.deviceinfo.controller.ContributorInfoPreferenceController",
         ).forEach { className ->
-            val hookClass = XposedHelpers.findClassIfExists(className, classLoader)
+            val hookClass = ModernReflect.findClassIfExists(className, classLoader)
                 ?: return@forEach
             runCatching {
-                XposedBridge.hookAllMethods(
+                ModernHookBridge.hookAllMethods(
                     hookClass,
                     "getAvailabilityStatus",
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
+                    HookInterceptor(
+                        before = fun(param: HookCall) {
                             if (!LspConfig.isSettingsRestoreDomesticAboutDeviceEnabledXposed()) return
                             param.result = 0
-                        }
-                    },
+                        },
+                    ),
                 )
                 hookCount++
             }.onFailure { log("hook $className.getAvailabilityStatus failed", it) }
         }
 
-        val typedController = XposedHelpers.findClassIfExists(
+        val typedController = ModernReflect.findClassIfExists(
             "com.oplus.settings.feature.controller.TypedPreferenceController",
             classLoader,
         )
         if (typedController != null) {
             runCatching {
-                XposedBridge.hookAllMethods(
+                ModernHookBridge.hookAllMethods(
                     typedController,
                     "isAvailable",
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
+                    HookInterceptor(
+                        before = fun(param: HookCall) {
                             if (!LspConfig.isSettingsRestoreDomesticAboutDeviceEnabledXposed()) return
                             val controller = param.thisObject ?: return
                             val key = runCatching {
-                                XposedHelpers.callMethod(controller, "getPreferenceKey") as? String
+                                ModernReflect.callMethod(controller, "getPreferenceKey") as? String
                             }.getOrNull()
                             if (key == "authentication_info" || key == "key_large_model_disclosure") {
                                 param.result = true
                             }
-                        }
-                    },
+                        },
+                    ),
                 )
                 hookCount++
             }.onFailure { log("hook TypedPreferenceController.isAvailable failed", it) }
         }
 
-        val deviceInfoFragment = XposedHelpers.findClassIfExists(
+        val deviceInfoFragment = ModernReflect.findClassIfExists(
             "com.oplus.settings.feature.deviceinfo.aboutphone.DeviceInfoFragment",
             classLoader,
         )
         if (deviceInfoFragment != null) {
             runCatching {
-                XposedBridge.hookAllMethods(
+                ModernHookBridge.hookAllMethods(
                     deviceInfoFragment,
                     "onResume",
-                    object : XC_MethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
+                    HookInterceptor(
+                        after = fun(param: HookCall) {
                             if (!LspConfig.isSettingsRestoreDomesticAboutDeviceEnabledXposed()) return
                             val fragment = param.thisObject ?: return
                             SETTINGS_DOMESTIC_ABOUT_DEVICE_KEYS.forEach { key ->
                                 runCatching {
-                                    val preference = XposedHelpers.callMethod(
+                                    val preference = ModernReflect.callMethod(
                                         fragment,
                                         "findPreference",
                                         key,
                                     ) ?: return@runCatching
-                                    XposedHelpers.callMethod(preference, "setVisible", true)
+                                    ModernReflect.callMethod(preference, "setVisible", true)
                                 }.onFailure { log("restore About device entry $key failed", it) }
                             }
-                        }
-                    },
+                        },
+                    ),
                 )
                 hookCount++
             }.onFailure { log("hook DeviceInfoFragment.onResume failed", it) }
@@ -260,41 +302,41 @@ object SettingsHooker {
     private fun hookRestoreSmartLock(classLoader: ClassLoader) {
         var hookCount = 0
 
-        val settingsUtils = XposedHelpers.findClassIfExists(
+        val settingsUtils = ModernReflect.findClassIfExists(
             "com.oplus.settings.utils.SettingsUtils",
             classLoader,
         )
         if (settingsUtils != null) {
             runCatching {
-                XposedBridge.hookAllMethods(
+                ModernHookBridge.hookAllMethods(
                     settingsUtils,
                     "isSmartLockSupport",
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
+                    HookInterceptor(
+                        before = fun(param: HookCall) {
                             if (!LspConfig.isSettingsRestoreSmartLockEnabledXposed()) return
                             param.result = true
-                        }
-                    },
+                        },
+                    ),
                 )
                 hookCount++
             }.onFailure { log("hook SettingsUtils.isSmartLockSupport failed", it) }
         }
 
-        val hookClass = XposedHelpers.findClassIfExists(
+        val hookClass = ModernReflect.findClassIfExists(
             "com.oplus.settings.feature.password.controller.SmartLockController",
             classLoader,
         )
         if (hookClass != null) {
             runCatching {
-                XposedBridge.hookAllMethods(
+                ModernHookBridge.hookAllMethods(
                     hookClass,
                     "isAvailable",
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
+                    HookInterceptor(
+                        before = fun(param: HookCall) {
                             if (!LspConfig.isSettingsRestoreSmartLockEnabledXposed()) return
                             param.result = true
-                        }
-                    },
+                        },
+                    ),
                 )
                 hookCount++
             }.onFailure { log("hook SmartLockController.isAvailable failed", it) }
@@ -308,18 +350,18 @@ object SettingsHooker {
         methodName: String,
         result: Any,
     ): Int = runCatching {
-        XposedBridge.hookAllMethods(
+        ModernHookBridge.hookAllMethods(
             hookClass,
             methodName,
-            object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            HookInterceptor(
+                before = fun(param: HookCall) {
                     if (!LspConfig.isSettingsInternationalEnabledXposed()) return
                     param.result = if (methodName == "isExpVersion" &&
                         SettingsDomesticAuxiliaryHooker.isDomesticScopeActive()
                     ) false else result
                     reportInternationalSettingsApplied()
-                }
-            }
+                },
+            )
         )
         1
     }.getOrElse {
@@ -329,17 +371,17 @@ object SettingsHooker {
 
     private fun hookChinaFeatureQueries(hookClass: Class<*>, methodName: String): Int =
         runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 hookClass,
                 methodName,
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (!LspConfig.isSettingsInternationalEnabledXposed()) return
-                        if (param.args.none { it == SETTINGS_CN_FEATURE }) return
+                        if (param.argumentsView.none { it == SETTINGS_CN_FEATURE }) return
                         param.result = SettingsDomesticAuxiliaryHooker.isDomesticScopeActive()
                         reportInternationalSettingsApplied()
-                    }
-                }
+                    },
+                )
             )
             1
         }.getOrElse {
@@ -354,72 +396,53 @@ object SettingsHooker {
     }
 
     private fun hookForceGoogleEntry(classLoader: ClassLoader) {
-        val hookClass = XposedHelpers.findClassIfExists(
+        val hookClass = ModernReflect.findClassIfExists(
             "com.oplus.settings.feature.homepage.controller.GooglePreferenceController",
             classLoader
         ) ?: return
         runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 hookClass,
                 "getAvailabilityStatus",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (!LspConfig.isSettingsForceGoogleEntryEnabledXposed()) return
                         param.result = 0
-                    }
-                }
+                    },
+                )
             )
         }.onFailure { log("hook GooglePreferenceController.getAvailabilityStatus failed", it) }
     }
 
-    private fun hookConfigureNotificationRedirect(classLoader: ClassLoader) {
-        val hookClass = XposedHelpers.findClassIfExists(
-            "com.oplus.settings.SettingsActivityPlugin\$ConfigureNotificationSettings",
-            classLoader
-        ) ?: return
-        runCatching {
-            XposedBridge.hookAllMethods(
-                hookClass,
-                "onCreate",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (!LspConfig.isNativeNotificationBubblesEnabledXposed()) return
-                        param.result = null
-                    }
-                }
-            )
-        }.onFailure { log("hook ConfigureNotificationSettings redirect failed", it) }
-    }
-
     private fun hookRestoreAppOpenButton(classLoader: ClassLoader) {
         val className = "com.oplus.settings.feature.appmanager.AppInfoFeature"
-        val hookClass = XposedHelpers.findClassIfExists(className, classLoader) ?: return
+        val hookClass = ModernReflect.findClassIfExists(className, classLoader) ?: return
         runCatching {
             // Use the OEM's existing open-button branch, icon, and launchApplication callback.
             // Keep this override local to app details rather than disabling system archiving.
-            XposedBridge.hookAllMethods(hookClass, "isSupportArchingFeature", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookBridge.hookAllMethods(hookClass, "isSupportArchingFeature", HookInterceptor(
+                before = fun(param: HookCall) {
                     if (LspConfig.isSettingsRestoreAppOpenButtonEnabledXposed()) {
                         param.result = false
                     }
-                }
-            })
-            XposedBridge.hookAllMethods(hookClass, "updateAppArchiveAndRestoreButtonStatus", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+                },
+            ))
+            ModernHookBridge.hookAllMethods(hookClass, "updateAppArchiveAndRestoreButtonStatus", HookInterceptor(
+                before = fun(param: HookCall) {
                     if (!LspConfig.isSettingsRestoreAppOpenButtonEnabledXposed()) return
                     val feature = param.thisObject ?: return
                     // Clear a previously visible archive button when this feature object is reused.
-                    (XposedHelpers.getObjectField(feature, "mRecoverButton") as? View)
+                    (ModernReflect.getObjectField(feature, "mRecoverButton") as? View)
                         ?.visibility = View.GONE
-                }
-            })
+                },
+            ))
             log("Restore app open button hooks registered")
         }.onFailure { log("Restore app open button hook registration failed", it) }
     }
 
     private fun hookSkipSpecialPermissionRiskConfirm(classLoader: ClassLoader) {
         val className = "com.oplus.settings.applications.specialaccess.SpecialPermRiskConfirmHelper"
-        val hookClass = XposedHelpers.findClassIfExists(className, classLoader) ?: run {
+        val hookClass = ModernReflect.findClassIfExists(className, classLoader) ?: run {
             log("Special permission risk confirmation hook unavailable: $className")
             return
         }
@@ -429,18 +452,18 @@ object SettingsHooker {
                     it.returnType == Boolean::class.javaPrimitiveType && it.parameterCount == 5
             }
             methods.forEach { method ->
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                ModernHookBridge.hookMethodFast(method, HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (!LspConfig.isSettingsSkipSpecialPermissionRiskConfirmEnabledXposed()) return
-                        val confirmAction = param.args.getOrNull(4) as? Runnable ?: return
+                        val confirmAction = param.argOrNull(4) as? Runnable ?: return
                         // Both file access and accessibility supply their own grant action.
                         // Treat this explicit user request as confirmed, then report it handled
                         // so accessibility does not fall back to another warning dialog.
                         confirmAction.run()
                         param.result = true
                         log("Skipped special permission risk confirmation panel")
-                    }
-                })
+                    },
+                ))
             }
             log("Special permission risk confirmation hooks: ${methods.size}")
         }.onFailure { log("Special permission risk confirmation hook registration failed", it) }
