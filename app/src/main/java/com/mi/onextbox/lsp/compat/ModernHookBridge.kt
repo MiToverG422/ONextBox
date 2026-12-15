@@ -69,6 +69,38 @@ internal object ModernHookBridge {
     fun hookAllMethods(
         hookClass: Class<*>,
         methodName: String,
+        callback: XposedInterface.Hooker,
+    ): Set<XposedInterface.HookHandle> = installGroup(
+        hookClass.declaredMethods.filter { it.name == methodName }, callback,
+    )
+
+    fun hookAllConstructors(
+        hookClass: Class<*>,
+        callback: XposedInterface.Hooker,
+    ): Set<XposedInterface.HookHandle> = installGroup(hookClass.declaredConstructors.asList(), callback)
+
+    /** A rejected overload must not leave an unowned subset of a group in the host. */
+    private fun installGroup(
+        targets: List<Executable>,
+        callback: XposedInterface.Hooker,
+    ): Set<XposedInterface.HookHandle> {
+        val handles = linkedSetOf<XposedInterface.HookHandle>()
+        try {
+            for (target in targets) handles += hookMethodFast(target, callback)
+        } catch (failure: Throwable) {
+            for (handle in handles.toList().asReversed()) {
+                runCatching { handle.unhook() }.onFailure {
+                    if (it !== failure) failure.addSuppressed(it)
+                }
+            }
+            throw failure
+        }
+        return handles
+    }
+
+    fun hookAllMethods(
+        hookClass: Class<*>,
+        methodName: String,
         callback: ModernMethodHook,
     ): Set<XposedInterface.HookHandle> = hookClass.declaredMethods
         .asSequence()
