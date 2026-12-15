@@ -4,6 +4,7 @@ import android.content.res.TypedArray
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
@@ -135,19 +136,37 @@ internal object LauncherCustomizationHooker {
             }
         }
 
+        private fun refreshIcon(child: View) {
+            val before = target.iconSize.getInt(child)
+            sizeIcon(child)
+            val icon = target.getIcon.invoke(child) as? android.graphics.drawable.Drawable ?: return
+            val size = target.iconSize.getInt(child)
+            if (before != size || icon.bounds.width() != size || icon.bounds.height() != size) {
+                target.applyIcon.invoke(child, icon)
+                child.requestLayout()
+            }
+        }
+
         private fun refreshIcons(group: ViewGroup) {
             for (i in 0 until group.childCount) {
                 val child = group.getChildAt(i)
-                if (target.bubble.isInstance(child)) {
-                    val before = target.iconSize.getInt(child)
-                    sizeIcon(child)
-                    val icon = target.getIcon.invoke(child) as? android.graphics.drawable.Drawable ?: continue
-                    val size = target.iconSize.getInt(child)
-                    if (before != size || icon.bounds.width() != size || icon.bounds.height() != size) {
-                        target.applyIcon.invoke(child, icon)
-                        child.requestLayout()
-                    }
-                } else if (child is ViewGroup) refreshIcons(child)
+                if (target.bubble.isInstance(child)) refreshIcon(child)
+                else if (child is ViewGroup) refreshIcons(child)
+            }
+        }
+
+        fun adopt(loader: ClassLoader) {
+            val desktop = SystemCustomizationSettings.active(SystemCustomizationSettings.Feature.DesktopIconSize)
+            val folder = SystemCustomizationSettings.active(SystemCustomizationSettings.Feature.FolderIconSize) ||
+                SystemCustomizationSettings.active(SystemCustomizationSettings.Feature.FolderLayout)
+            if (!desktop && !folder) return
+            SystemUiWindowViews.find(loader, target.bubble::isInstance).forEach { view ->
+                val relevant = when (target.display.getInt(view)) {
+                    0, 8, 9 -> desktop
+                    2 -> folder
+                    else -> false
+                }
+                if (relevant) runCatching { refreshIcon(view) }
             }
         }
 
@@ -255,6 +274,13 @@ internal object LauncherCustomizationHooker {
         fun detach() {
             restoring = true
             try {
+                pages.toMap().forEach { (view, organizer) ->
+                    val grid = grids[organizer] ?: return@forEach
+                    target.gridCounts.forEachIndexed { index, field ->
+                        if (field.getInt(view) == grid.applied[index]) field.setInt(view, grid.original[index])
+                    }
+                    view.requestLayout()
+                }
                 grids.toMap().forEach { (organizer, grid) -> restore(organizer, grid) }
                 icons.toMap().forEach { (view, sizes) -> if (target.iconSize.getInt(view) == sizes[1]) {
                     target.iconSize.setInt(view, sizes[0])
@@ -282,10 +308,19 @@ internal object LauncherCustomizationHooker {
 
     fun hook(loader: ClassLoader) {
         val key = "$TAG@${System.identityHashCode(loader)}"
+        val features = listOf(SystemCustomizationSettings.Feature.DesktopIconSize,
+            SystemCustomizationSettings.Feature.FolderIconSize, SystemCustomizationSettings.Feature.FolderLayout)
         var session: Session? = null
-        runCatching {
+        SystemUiHookActivation.installReversible(
+            key, features.map { it.key }.toSet(),
+            enabled = { features.any(SystemCustomizationSettings::active) },
+            legacyTarget = { it.declaringClass.name == "com.android.launcher3.BubbleTextView" &&
+                it.name == "applyCompoundDrawables" },
+            canDeactivate = { session?.pages?.keys?.none(View::isShown) != false },
+        ) { late ->
             val targets = Targets(loader)
             val owner = Session(targets).also { session = it }
+            HookActivationScope.current?.own { session = null }
             targets.iconBindings.forEachIndexed { index, method ->
                 ModernHookRegistry.installFast("$key:icon:$index", method) { chain ->
                     (chain.thisObject as? View)?.let(owner::sizeIcon)
@@ -328,14 +363,11 @@ internal object LauncherCustomizationHooker {
                 }
             }
             (targets.iconCallers + targets.folderCallers + targets.arrangerCallers).distinct()
-                .forEach { ModernHookRuntime.requireModule().deoptimize(it) }
+                .forEach { runCatching { ModernHookRuntime.requireModule().deoptimize(it) } }
             HotReloadLifecycle.register(key, capture = owner::capture, detach = owner::detach,
                 restore = owner::restore, canReload = { owner.pages.keys.none(View::isShown) })
+            if (late || HotReloadLifecycle.isStaging) HotReloadLifecycle.afterCommit { owner.adopt(loader) }
             HookLog.i(TAG, "Native icon binding and folder page adapters installed")
-        }.onFailure {
-            ModernHookRegistry.unhookPrefix(key)
-            session?.detach()
-            HookLog.w(TAG, "Native launcher sizing adapter unavailable; system layout retained", it)
         }
     }
 }

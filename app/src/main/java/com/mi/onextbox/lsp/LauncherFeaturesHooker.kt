@@ -25,56 +25,70 @@ internal object LauncherFeaturesHooker {
         LauncherCustomizationHooker.hook(classLoader)
         LauncherFolderOptions.hook(classLoader)
         LauncherFreeFolder.hook(classLoader)
-        LauncherSearchBar.hook(classLoader, apkPath)
+        LauncherSearchBar.hook(classLoader)
         LauncherIosMotionHooker.hook(classLoader)
         LauncherGridHooker.hook(classLoader, apkPath)
         LauncherRecentInteractionHooker.hook(classLoader)
         LauncherBlurHooker.hook(classLoader, apkPath)
-        if (enabled(LauncherFeature.RightmostCategories)) LauncherCategoryPageHooker.hook(classLoader)
-        if (enabled(LauncherFeature.OldClearButton) || enabled(LauncherFeature.HideClearButton)) {
-            install("clear-button") { hookClearButton(classLoader) }
-        }
-        if (listOf(LauncherFeature.HideShortcutBadge, LauncherFeature.HideWorkBadge, LauncherFeature.HideCloneBadge)
-                .any(::enabled)
-        ) install("badges") { hookBadges(classLoader) }
-        if (enabled(LauncherFeature.HideUpdateDot)) install("update-dot") {
+        LauncherCategoryPageHooker.hook(classLoader)
+        val clearOptions = setOf(LauncherFeature.OldClearButton, LauncherFeature.HideClearButton)
+        SystemUiHookActivation.installReversible(
+            "launcher:clear-button", clearOptions.mapTo(HashSet()) { it.key },
+            enabled = { clearOptions.any(::enabled) },
+            legacyTarget = { it.declaringClass.name == "com.oplus.quickstep.views.OplusClearAllPanelView" &&
+                it.name == "setViewClickable" },
+        ) { late -> hookClearButton(classLoader, late) }
+        val badgeOptions = setOf(LauncherFeature.HideShortcutBadge, LauncherFeature.HideWorkBadge, LauncherFeature.HideCloneBadge)
+        SystemUiHookActivation.installReversible(
+            "launcher:badges", badgeOptions.mapTo(HashSet()) { it.key },
+            enabled = { badgeOptions.any(::enabled) },
+            legacyTarget = { it.declaringClass.name == "com.android.launcher3.OplusBubbleTextView" &&
+                it.name == "resetBadgeState" },
+        ) { late -> hookBadges(classLoader, late) }
+        SystemUiHookActivation.installReversible(
+            "launcher:update-dot", setOf(LauncherFeature.HideUpdateDot.key),
+            enabled = { enabled(LauncherFeature.HideUpdateDot) },
+            legacyTarget = { it.declaringClass.name == "com.android.launcher3.BubbleTextView" &&
+                it.name == "isShouldShowGreenDot" },
+        ) { late ->
             val type = ModernReflect.findClass("com.android.launcher3.BubbleTextView", classLoader)
+            fun invalidateDots() {
+                SystemUiWindowViews.find(classLoader, type::isInstance).forEach { it.invalidate() }
+            }
+            com.mi.onextbox.lsp.compat.HookActivationScope.current?.own {
+                if (!HotReloadLifecycle.isRetiring) invalidateDots()
+            }
             val method = type.getDeclaredMethod("isShouldShowGreenDot", Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
             require(method.returnType == Boolean::class.javaObjectType)
             hook(method) { chain -> if (enabled(LauncherFeature.HideUpdateDot)) false else chain.proceed() }
             val draw = type.getDeclaredMethod("drawNewUpdateDotIfNecessary", Canvas::class.java, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
             hook(draw) { chain -> if (enabled(LauncherFeature.HideUpdateDot)) null else chain.proceed() }
+            if (late) HotReloadLifecycle.afterCommit(::invalidateDots)
         }
-        if (enabled(LauncherFeature.UnlimitedFolderInput)) install("folder-input") { hookFolderInput(classLoader) }
+        SystemUiHookActivation.installReversible(
+            "launcher:folder-watchers", setOf(LauncherFeature.UnlimitedFolderInput.key),
+            enabled = { enabled(LauncherFeature.UnlimitedFolderInput) },
+            legacyTarget = { it.declaringClass.name == "com.android.launcher3.folder.FolderNameEditText" &&
+                it is java.lang.reflect.Constructor<*> },
+        ) { hookFolderInput(classLoader) }
         LauncherDockHooker.hook(classLoader)
         LauncherRecentMemoryHooker.hook(classLoader, apkPath)
     }
 
-    /** C16 groups whose native producers and consumers are present in the C16 launcher. */
-    fun hookColorOs16(classLoader: ClassLoader, apkPath: String) {
-        LauncherGridHooker.hook(classLoader, apkPath)
-        LauncherRecentInteractionHooker.hook(classLoader)
-        if (enabled(LauncherFeature.OldClearButton) || enabled(LauncherFeature.HideClearButton)) {
-            install("clear-button") { hookClearButton(classLoader) }
-        }
-        if (listOf(LauncherFeature.HideShortcutBadge, LauncherFeature.HideWorkBadge, LauncherFeature.HideCloneBadge)
-                .any(::enabled)) install("badges") { hookBadges(classLoader) }
-        if (enabled(LauncherFeature.HideUpdateDot)) install("update-dot") {
-            val type = ModernReflect.findClass("com.android.launcher3.BubbleTextView", classLoader)
-            hook(type.getDeclaredMethod("isShouldShowGreenDot", Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)) {
-                if (enabled(LauncherFeature.HideUpdateDot)) false else it.proceed()
-            }
-            hook(type.getDeclaredMethod("drawNewUpdateDotIfNecessary", Canvas::class.java, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)) {
-                if (enabled(LauncherFeature.HideUpdateDot)) null else it.proceed()
-            }
-        }
-        if (enabled(LauncherFeature.UnlimitedFolderInput)) install("folder-input") { hookFolderInput(classLoader) }
-        LauncherDockHooker.hook(classLoader)
-        LauncherRecentMemoryHooker.hook(classLoader, apkPath)
+    // Keep the stock button untouched after a mode change, a rollback or a live detach.
+    private class ClearBaseline(button: TextView, val mode: LauncherFeatureRules.ClearButton, val source: Drawable?) {
+        val text = button.text
+        val description = button.contentDescription
+        val width = button.layoutParams.width
+        val height = button.layoutParams.height
+        val minimumWidth = button.minimumWidth
+        val minimumHeight = button.minimumHeight
+        val visible = button.visibility
+        val clickable = button.isClickable
+        val longClickable = button.isLongClickable
     }
 
-    private fun hookClearButton(loader: ClassLoader) {
-        val c16 = SystemAdaptationDetector.current() == SystemAdaptationVersion.ColorOs16
+    private fun hookClearButton(loader: ClassLoader, late: Boolean) {
         val panel = ModernReflect.findClass("com.oplus.quickstep.views.OplusClearAllPanelView", loader)
         val buttonClass = ModernReflect.findClass("com.android.launcher.views.PressFeedbackButton", loader)
         val instanceClick = panel.declaredMethods.singleOrNull {
@@ -84,6 +98,32 @@ internal object LauncherFeaturesHooker {
         val getButton = panel.getDeclaredMethod("getClearPressButton")
         val setSource = buttonClass.getDeclaredMethod("setSrcDrawable", Drawable::class.java)
         val icons = WeakHashMap<TextView, Drawable>()
+        val originals = WeakHashMap<TextView, ClearBaseline>()
+        val getSource = buttonClass.declaredMethods.firstOrNull {
+            it.name == "getSrcDrawable" && it.parameterCount == 0 && Drawable::class.java.isAssignableFrom(it.returnType)
+        }?.apply { isAccessible = true }
+        var restoring = false
+        fun restore(button: TextView) {
+            val original = originals.remove(button) ?: return
+            restoring = true
+            try {
+                if (original.mode == LauncherFeatureRules.ClearButton.Hidden) {
+                    button.isClickable = original.clickable
+                    button.isLongClickable = original.longClickable
+                    ModernReflect.callMethod(button, "setVisibilityByForce", original.visible)
+                } else {
+                    icons.remove(button)
+                    button.minimumWidth = original.minimumWidth
+                    button.minimumHeight = original.minimumHeight
+                    button.layoutParams = button.layoutParams.apply { width = original.width; height = original.height }
+                    if (button.text.isNullOrEmpty()) button.text = original.text
+                    if (button.contentDescription == original.text) button.contentDescription = original.description
+                    setSource.invoke(button, original.source)
+                }
+            } finally {
+                restoring = false
+            }
+        }
         // Launcher resource ids never change inside one process; remember them once found.
         var clearIconId = 0
         var clearSizeId = 0
@@ -93,7 +133,17 @@ internal object LauncherFeaturesHooker {
         }.getOrDefault(false)
         fun applyPanel(instance: Any?) {
             val button = getButton.invoke(instance) as? TextView ?: return
-            when (LauncherFeatureRules.clearButton(enabled(LauncherFeature.OldClearButton), enabled(LauncherFeature.HideClearButton))) {
+            if (restoring || button.layoutParams == null) return
+            val mode = LauncherFeatureRules.clearButton(enabled(LauncherFeature.OldClearButton), enabled(LauncherFeature.HideClearButton))
+            if (originals[button]?.mode != mode) {
+                restore(button)
+                if (mode == LauncherFeatureRules.ClearButton.Default) return
+                val original = runCatching {
+                    (getSource?.invoke(button) ?: ModernReflect.getObjectField(button, "mSrcDrawable")) as? Drawable
+                }.getOrNull()
+                originals[button] = ClearBaseline(button, mode, original)
+            }
+            when (mode) {
                 LauncherFeatureRules.ClearButton.Hidden -> {
                     ModernReflect.callMethod(button, "setVisibilityByForce", View.INVISIBLE)
                     button.isClickable = false
@@ -132,11 +182,25 @@ internal object LauncherFeaturesHooker {
                 LauncherFeatureRules.ClearButton.Default -> Unit
             }
         }
+        fun rebind() {
+            SystemUiWindowViews.find(loader, panel::isInstance).forEach { view ->
+                runCatching { applyPanel(view) }.onFailure { HookLog.w(TAG, "Clear panel refresh unavailable", it) }
+            }
+        }
+        HotReloadLifecycle.register("launcher:clear-button",
+            detach = {
+                originals.keys.toTypedArray().forEach { button ->
+                    runCatching { restore(button) }.onFailure { HookLog.w(TAG, "Clear button reset unavailable", it) }
+                }
+                icons.clear()
+            },
+            restore = { rebind() },
+        )
         listOf(
             panel.getDeclaredMethod("onFinishInflate"),
             panel.getDeclaredMethod("setAlpha", Float::class.javaPrimitiveType),
             panel.getDeclaredMethod("onConfigurationChanged", android.content.res.Configuration::class.java),
-            panel.getDeclaredMethod(if (c16) "updateClearAllSize" else if (instanceClick != null) "v" else "y"),
+            panel.getDeclaredMethod(if (instanceClick != null) "v" else "y"),
         ).forEach { method ->
             after(method) { chain ->
                 if (method.name == "onConfigurationChanged") {
@@ -148,7 +212,7 @@ internal object LauncherFeaturesHooker {
         for (name in listOf("setVisibility", "setVisibilityByForce")) {
             hook(buttonClass.getDeclaredMethod(name, Int::class.javaPrimitiveType)) { chain ->
                 val button = chain.thisObject as? View
-                if (isClearButton(button) && enabled(LauncherFeature.HideClearButton)) chain.proceed(arrayOf(View.INVISIBLE))
+                if (!restoring && isClearButton(button) && enabled(LauncherFeature.HideClearButton)) chain.proceed(arrayOf(View.INVISIBLE))
                 else chain.proceed()
             }
         }
@@ -159,7 +223,7 @@ internal object LauncherFeaturesHooker {
             if (enabled(LauncherFeature.HideClearButton)) chain.proceed(arrayOf(0f)) else chain.proceed()
         }
         if (instanceClick == null) {
-            val panelClick = panel.getDeclaredMethod(if (c16) "clearAllBtnPerformClick" else "m")
+            val panelClick = panel.getDeclaredMethod("m")
             require(panelClick.returnType == Void.TYPE)
             hook(panelClick) { chain ->
                 if (enabled(LauncherFeature.HideClearButton)) null else chain.proceed()
@@ -181,9 +245,7 @@ internal object LauncherFeaturesHooker {
         }
         // The verified host click bridge may show a permission dialog before reaching
         // the external listener. Suppress that bridge too, scoped to this panel only.
-        val clickBridge = instanceClick ?: if (c16) {
-            panel.getDeclaredMethod("lambda\$setOnClearClickListener\$6", View.OnClickListener::class.java, View::class.java)
-        } else panel.getDeclaredMethod("b", panel, View.OnClickListener::class.java, View::class.java)
+        val clickBridge = instanceClick ?: panel.getDeclaredMethod("b", panel, View.OnClickListener::class.java, View::class.java)
         hook(clickBridge) { chain ->
             if (enabled(LauncherFeature.HideClearButton)) null else chain.proceed()
         }
@@ -191,7 +253,14 @@ internal object LauncherFeaturesHooker {
             runCatching { ModernHookRuntime.requireModule().deoptimize(method) }
                 .onFailure { HookLog.w(TAG, "Clear button caller deoptimization unavailable: ${method.name}", it) }
         }
-        if (enabled(LauncherFeature.OldClearButton)) {
+        SystemUiHookActivation.installReversible(
+            "launcher:clear-icon", setOf(LauncherFeature.OldClearButton.key, LauncherFeature.HideClearButton.key),
+            enabled = { enabled(LauncherFeature.OldClearButton) && !enabled(LauncherFeature.HideClearButton) },
+            legacyTarget = { it.declaringClass == buttonClass && it.name == "onDraw" },
+        ) { iconLate ->
+            com.mi.onextbox.lsp.compat.HookActivationScope.current?.own {
+                if (!HotReloadLifecycle.isRetiring && enabled(LauncherFeature.HideClearButton)) rebind()
+            }
             val iconDrawing = LauncherClearIconDrawing(buttonClass)
             hook(buttonClass.getDeclaredMethod("onDraw", Canvas::class.java)) { chain ->
                 val button = chain.thisObject as? View ?: return@hook chain.proceed()
@@ -201,11 +270,12 @@ internal object LauncherFeaturesHooker {
                 ) return@hook chain.proceed()
                 iconDrawing.draw(button) { chain.proceed() }
             }
+            if (iconLate) HotReloadLifecycle.afterCommit(::rebind)
         }
+        if (late) HotReloadLifecycle.afterCommit(::rebind)
     }
 
-    internal fun hookBadges(loader: ClassLoader) {
-        val c16 = SystemAdaptationDetector.current() == SystemAdaptationVersion.ColorOs16
+    private fun hookBadges(loader: ClassLoader, late: Boolean) {
         val bitmap = ModernReflect.findClass("com.android.launcher3.icons.BitmapInfo", loader)
         val drawable = ModernReflect.findClass("com.android.launcher3.icons.FastBitmapDrawable", loader)
         val flags = bitmap.getDeclaredField("flags")
@@ -217,9 +287,18 @@ internal object LauncherFeaturesHooker {
         val itemBitmap = item.getDeclaredField("bitmap")
         val getIcon = bubble.getDeclaredMethod("getIcon")
         val badges = LauncherBadgeState()
-        val setWorkFlag = if (c16 || SystemAdaptationDetector.current() == SystemAdaptationVersion.OxygenOs15) loader.loadClass("com.oplus.fancyicon.fancydrawable.IconFancyDrawable")
-            .getDeclaredMethod("setWorkFlag", Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-        else LauncherDynamicTargets.workFlag(loader)
+        // Regenerate visible drawables from native item metadata after all badge hooks detach.
+        val bind = bubble.getDeclaredMethod("applyIconAndLabel", item).apply { isAccessible = true }
+        fun rebind() {
+            SystemUiWindowViews.find(loader, bubble::isInstance).forEach { host ->
+                val value = host.tag?.takeIf(item::isInstance) ?: return@forEach
+                runCatching { bind.invoke(host, value) }
+            }
+        }
+        com.mi.onextbox.lsp.compat.HookActivationScope.current?.own {
+            if (!HotReloadLifecycle.isRetiring) rebind()
+        }
+        val setWorkFlag = LauncherDynamicTargets.workFlag(loader)
         val fancy = setWorkFlag.declaringClass
         val resetBadgeState = oplusBubble.declaredMethods.single { it.name == "resetBadgeState" &&
             (it.parameterCount == 0 || it.parameterTypes.contentEquals(arrayOf(Boolean::class.javaPrimitiveType))) }
@@ -248,9 +327,7 @@ internal object LauncherFeaturesHooker {
             hide(badgeFor(info), icon)
         }
         // Apply the same badge rules when creating, copying, and restoring icons.
-        val applyFlags = if (c16) bitmap.getDeclaredMethod("applyFlags", Context::class.java, drawable,
-            Int::class.javaPrimitiveType, android.graphics.Path::class.java)
-        else bitmap.getDeclaredMethod("applyFlags", Context::class.java, drawable, Int::class.javaPrimitiveType)
+        val applyFlags = bitmap.getDeclaredMethod("applyFlags", Context::class.java, drawable, Int::class.javaPrimitiveType)
         hook(applyFlags) { chain ->
             val badge = badgeFor(chain.thisObject!!)
             chain.getArg(1)?.let { badges.remember(it, badge) }
@@ -296,6 +373,7 @@ internal object LauncherFeaturesHooker {
                 }
             }
         }
+        if (late) HotReloadLifecycle.afterCommit(::rebind)
         listOf(bitmap, item).forEach { type ->
             type.declaredMethods.filter { it.name == "newIcon" }.forEach { method ->
                 ModernHookRuntime.requireModule().deoptimize(method)
@@ -303,10 +381,10 @@ internal object LauncherFeaturesHooker {
         }
     }
 
-    internal fun hookFolderInput(loader: ClassLoader) {
+    private fun hookFolderInput(loader: ClassLoader) {
         val folder = ModernReflect.findClass("com.android.launcher3.folder.FolderNameEditText", loader)
         val setFilters = TextView::class.java.getDeclaredMethod("setFilters", Array<InputFilter>::class.java)
-        val scope = com.mi.onextbox.lsp.compat.HookActivationScope.current
+        val scope = checkNotNull(com.mi.onextbox.lsp.compat.HookActivationScope.current)
         val nativeFilters = WeakHashMap<TextView, Array<InputFilter>>()
         fun removeLimit(input: TextView) {
             val native = input.filters
@@ -316,15 +394,13 @@ internal object LauncherFeaturesHooker {
             }
         }
         hook(setFilters) { chain ->
-            if (!folder.isInstance(chain.thisObject) || !enabled(LauncherFeature.UnlimitedFolderInput)) {
+            if (!scope.active || !folder.isInstance(chain.thisObject) || !enabled(LauncherFeature.UnlimitedFolderInput)) {
                 return@hook chain.proceed()
             }
             val filters = chain.getArg(0) as? Array<*> ?: return@hook chain.proceed()
-            if (scope != null) {
-                val view = chain.thisObject as TextView
-                if (filters.any { it is InputFilter.LengthFilter }) nativeFilters[view] = filters.filterIsInstance<InputFilter>().toTypedArray()
-                else nativeFilters.remove(view)
-            }
+            val view = chain.thisObject as TextView
+            if (filters.any { it is InputFilter.LengthFilter }) nativeFilters[view] = filters.filterIsInstance<InputFilter>().toTypedArray()
+            else nativeFilters.remove(view)
             val replacement = filters.filterNot {
                 LauncherFeatureRules.removeFolderFilter(true, true, it is InputFilter.LengthFilter)
             }
@@ -353,17 +429,15 @@ internal object LauncherFeaturesHooker {
                 ) null else change.proceed()
             }
         }
-        if (scope != null) {
-            HotReloadLifecycle.register("o15:folder-name-filters", capture = { nativeFilters.keys.toList() }, detach = {
-                nativeFilters.forEach { (input, original) -> input.filters = original }
-                nativeFilters.clear()
-            }, restore = { saved ->
-                (saved as? List<*>)?.filterIsInstance<TextView>()?.forEach(::removeLimit)
-            })
-            HotReloadLifecycle.afterCommit {
-                SystemUiWindowViews.find(loader, folder::isInstance).filterIsInstance<TextView>().forEach(::removeLimit)
-                SystemUiWindowViews.find(loader, oplusFolder::isInstance).mapNotNull(nameWatcher::get).forEach(::observeWatcher)
-            }
+        HotReloadLifecycle.register("launcher:folder-name-filters", capture = { nativeFilters.keys.toTypedArray() }, detach = {
+            nativeFilters.forEach { (input, original) -> input.filters = original }
+            nativeFilters.clear()
+        }, restore = { saved ->
+            (saved as? Array<*>)?.filterIsInstance<TextView>()?.forEach(::removeLimit)
+        })
+        HotReloadLifecycle.afterCommit {
+            SystemUiWindowViews.find(loader, folder::isInstance).filterIsInstance<TextView>().forEach(::removeLimit)
+            SystemUiWindowViews.find(loader, oplusFolder::isInstance).mapNotNull(nameWatcher::get).forEach(::observeWatcher)
         }
         HotReloadLifecycle.registerReplay("launcher:folder-watchers",
             capture = { synchronized(watchers) { watchers.keys.toTypedArray() } },
@@ -371,7 +445,7 @@ internal object LauncherFeaturesHooker {
         oplusFolder.declaredConstructors.forEach { constructor ->
             after(constructor) { chain ->
                 val watcher = nameWatcher.get(chain.thisObject) ?: return@after
-                if (scope == null) observeWatcher(watcher) else scope.run { observeWatcher(watcher) }
+                scope.run { observeWatcher(watcher) }
             }
         }
     }
@@ -390,10 +464,5 @@ internal object LauncherFeaturesHooker {
             }
             result
         }
-    }
-
-    private fun install(name: String, block: () -> Unit) {
-        runCatching(block).onSuccess { HookLog.i(TAG, "$name hooks installed") }
-            .onFailure { HookLog.w(TAG, "$name hooks unavailable", it) }
     }
 }

@@ -1,14 +1,15 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import io.github.libxposed.api.XposedInterface
 import android.content.Context
 import android.view.View
-import com.mi.onextbox.lsp.compat.ModernHookBridge as XposedBridge
+import com.mi.onextbox.lsp.compat.ModernHookBridge
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
-import com.mi.onextbox.lsp.compat.ModernMethodHook as XC_MethodHook
-import com.mi.onextbox.lsp.compat.ModernReflect as XposedHelpers
+import com.mi.onextbox.lsp.compat.ModernReflect
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -40,14 +41,22 @@ object LauncherHooker {
     private val guardedCardLabels = Collections.synchronizedMap(WeakHashMap<View, HiddenLabel>())
     private val titleOwnerClasses = ConcurrentHashMap<Class<*>, Boolean>()
 
-    fun hook(classLoader: ClassLoader?, searchBarOnly: Boolean = false, widgetLabelsOnly: Boolean = false) {
-        if (searchBarOnly) {
-            val searchBarMode = LspConfig.getLauncherSearchBarModeXposed()
-            if (searchBarMode != LspConfig.LAUNCHER_SEARCH_BAR_MODE_OFF) {
-                hookSearchBarMode(classLoader, searchBarMode)
-            }
-            return
+    fun hook(classLoader: ClassLoader?) {
+        if (classLoader != null) {
+            runCatching { LauncherIndicatorTap.install(classLoader) }
+                .onFailure { HookLog.w(TAG, "Page indicator tap target unavailable", it) }
         }
+        SystemUiHookActivation.installReversible(
+            "launcher:widget-labels", setOf("launcher_hide_widget_labels"),
+            enabled = LspConfig::isLauncherHideWidgetLabelsEnabledXposed,
+            legacyTarget = { it.declaringClass.name == LAUNCHER_CARD_VIEW_CLASS &&
+                (it.name == "setTextVisibility" || it.name == "setTextAlpha") },
+        ) { hookWidgetLabels(classLoader) }
+        val searchBarMode = LspConfig.getLauncherSearchBarModeXposed()
+        if (searchBarMode != LspConfig.LAUNCHER_SEARCH_BAR_MODE_OFF) hookSearchBarMode(classLoader, searchBarMode)
+    }
+
+    private fun hookWidgetLabels(classLoader: ClassLoader?) {
         HotReloadLifecycle.register("launcher:widget-labels",
             capture = { synchronized(guardedCardLabels) { guardedCardLabels.keys.toTypedArray() } },
             detach = {
@@ -65,111 +74,99 @@ object LauncherHooker {
                     (saved as? Array<*>)?.filterIsInstance<View>()?.forEach(::keepCardLabelHidden)
                 }
             })
-        if (classLoader != null && !widgetLabelsOnly) {
-            runCatching { LauncherIndicatorTap.install(classLoader) }
-                .onFailure { HookLog.w(TAG, "Page indicator tap target unavailable", it) }
-        }
-        val hideWidgetLabels = widgetLabelsOnly || LspConfig.isLauncherHideWidgetLabelsEnabledXposed()
-        val searchBarMode = LspConfig.getLauncherSearchBarModeXposed()
-        if (!hideWidgetLabels && searchBarMode == LspConfig.LAUNCHER_SEARCH_BAR_MODE_OFF) return
+        var hookCount = 0
+        hookCount += hookCardArgumentMethod(
+            className = LAUNCHER_CARD_VIEW_CLASS,
+            classLoader = classLoader,
+            methodName = "hideOrShowItemTitle",
+            argument = true,
+        )
+        hookCount += hookCardArgumentMethod(
+            className = LAUNCHER_CARD_VIEW_CLASS,
+            classLoader = classLoader,
+            methodName = "notifyTextVisible",
+            argument = false,
+        )
+        hookCount += hookCardArgumentMethod(
+            className = LAUNCHER_CARD_VIEW_CLASS,
+            classLoader = classLoader,
+            methodName = "setTextVisible",
+            argument = false,
+        )
+        hookCount += hookCardArgumentMethod(
+            className = LAUNCHER_CARD_VIEW_CLASS,
+            classLoader = classLoader,
+            methodName = "setTextAlpha",
+            argument = 0f,
+        )
+        hookCount += hookCardClass(
+            className = TITLE_CARD_VIEW_CLASS,
+            classLoader = classLoader,
+            methodNames = listOf(
+                "onAttachedToWindow",
+                "handleGetViewCallback",
+                "setCardName",
+                "setCardNameAndUpdateDb",
+                "setCardModel",
+                "setTag",
+            ),
+        )
+        hookCount += hookCardArgumentMethod(
+            className = TITLE_CARD_VIEW_CLASS,
+            classLoader = classLoader,
+            methodName = "setTextVisible",
+            argument = false,
+        )
+        hookCount += hookCardArgumentMethod(
+            className = TITLE_CARD_VIEW_CLASS,
+            classLoader = classLoader,
+            methodName = "setTextAlpha",
+            argument = 0f,
+        )
+        hookCount += hookCardClass(
+            className = GROUP_CARD_VIEW_CLASS,
+            classLoader = classLoader,
+            methodNames = listOf(
+                "onAttachedToWindow",
+                "handleGetViewCallback",
+                "setCardName",
+                "setCardNameAndUpdateDb",
+                "setCardModel",
+                "setTag",
+            ),
+        )
+        hookCount += hookCardArgumentMethod(
+            className = GROUP_CARD_VIEW_CLASS,
+            classLoader = classLoader,
+            methodName = "setTextVisible",
+            argument = false,
+        )
+        hookCount += hookCardArgumentMethod(
+            className = GROUP_CARD_VIEW_CLASS,
+            classLoader = classLoader,
+            methodName = "setTextAlpha",
+            argument = 0f,
+        )
+        hookCount += hookNativeWidgetLabels(classLoader)
+        hookCount += hookWidgetLabelMethods(
+            classLoader, BUBBLE_TEXT_VIEW_CLASS,
+            listOf("setTextVisibility" to false, "setTextAlpha" to 0f),
+        )
+        hookCount += hookWidgetLabelMethods(
+            classLoader, OPLUS_BUBBLE_TEXT_VIEW_CLASS,
+            listOf("setVisibility" to View.GONE, "setAlpha" to 0f, "setAlphaInner" to 0f),
+        )
 
-        if (hideWidgetLabels) {
-            var hookCount = 0
-            hookCount += hookCardArgumentMethod(
-                className = LAUNCHER_CARD_VIEW_CLASS,
-                classLoader = classLoader,
-                methodName = "hideOrShowItemTitle",
-                argument = true,
-            )
-            hookCount += hookCardArgumentMethod(
-                className = LAUNCHER_CARD_VIEW_CLASS,
-                classLoader = classLoader,
-                methodName = "notifyTextVisible",
-                argument = false,
-            )
-            hookCount += hookCardArgumentMethod(
-                className = LAUNCHER_CARD_VIEW_CLASS,
-                classLoader = classLoader,
-                methodName = "setTextVisible",
-                argument = false,
-            )
-            hookCount += hookCardArgumentMethod(
-                className = LAUNCHER_CARD_VIEW_CLASS,
-                classLoader = classLoader,
-                methodName = "setTextAlpha",
-                argument = 0f,
-            )
-            hookCount += hookCardClass(
-                className = TITLE_CARD_VIEW_CLASS,
-                classLoader = classLoader,
-                methodNames = listOf(
-                    "onAttachedToWindow",
-                    "handleGetViewCallback",
-                    "setCardName",
-                    "setCardNameAndUpdateDb",
-                    "setCardModel",
-                    "setTag",
-                ),
-            )
-            hookCount += hookCardArgumentMethod(
-                className = TITLE_CARD_VIEW_CLASS,
-                classLoader = classLoader,
-                methodName = "setTextVisible",
-                argument = false,
-            )
-            hookCount += hookCardArgumentMethod(
-                className = TITLE_CARD_VIEW_CLASS,
-                classLoader = classLoader,
-                methodName = "setTextAlpha",
-                argument = 0f,
-            )
-            hookCount += hookCardClass(
-                className = GROUP_CARD_VIEW_CLASS,
-                classLoader = classLoader,
-                methodNames = listOf(
-                    "onAttachedToWindow",
-                    "handleGetViewCallback",
-                    "setCardName",
-                    "setCardNameAndUpdateDb",
-                    "setCardModel",
-                    "setTag",
-                ),
-            )
-            hookCount += hookCardArgumentMethod(
-                className = GROUP_CARD_VIEW_CLASS,
-                classLoader = classLoader,
-                methodName = "setTextVisible",
-                argument = false,
-            )
-            hookCount += hookCardArgumentMethod(
-                className = GROUP_CARD_VIEW_CLASS,
-                classLoader = classLoader,
-                methodName = "setTextAlpha",
-                argument = 0f,
-            )
-            hookCount += hookNativeWidgetLabels(classLoader)
-            hookCount += hookWidgetLabelMethods(
-                classLoader, BUBBLE_TEXT_VIEW_CLASS,
-                listOf("setTextVisibility" to false, "setTextAlpha" to 0f),
-            )
-            hookCount += hookWidgetLabelMethods(
-                classLoader, OPLUS_BUBBLE_TEXT_VIEW_CLASS,
-                listOf("setVisibility" to View.GONE, "setAlpha" to 0f, "setAlphaInner" to 0f),
-            )
+        HookLog.i(TAG, "Widget label hook installed: $hookCount methods")
 
-            HookLog.i(TAG, "Widget label hook installed: $hookCount methods")
-        }
-
-        if (widgetLabelsOnly && classLoader != null) HotReloadLifecycle.afterCommit {
-            SystemUiWindowViews.find(classLoader, ::isCardLabel).forEach(::keepCardLabelHidden)
-        }
-        if (!widgetLabelsOnly && searchBarMode != LspConfig.LAUNCHER_SEARCH_BAR_MODE_OFF) {
-            hookSearchBarMode(classLoader, searchBarMode)
+        if (classLoader != null) HotReloadLifecycle.afterCommit {
+            if (LspConfig.isLauncherHideWidgetLabelsEnabledXposed())
+                SystemUiWindowViews.find(classLoader, ::isCardLabel).forEach(::keepCardLabelHidden)
         }
     }
 
     private fun hookSearchBarMode(classLoader: ClassLoader?, mode: Int) {
-        if (classLoader != null && SystemAdaptationDetector.current() == SystemAdaptationVersion.ColorOs17) {
+        if (classLoader != null) {
             runCatching { LauncherSearchWidth.install(classLoader, mode) }
                 .onFailure { HookLog.w(TAG, "Dock search width unavailable", it) }
         }
@@ -187,12 +184,12 @@ object LauncherHooker {
             }
             // Fall through: a partially failed adapter previously left the feature dead.
         }
-        val targets = LauncherSearchTargets.forVersion(SystemAdaptationDetector.current())
-        val managerClass = XposedHelpers.findClassIfExists(
+        val targets = LauncherSearchTargets.ColorOs17
+        val managerClass = ModernReflect.findClassIfExists(
             targets.manager,
             classLoader,
         )
-        val implementationClass = XposedHelpers.findClassIfExists(
+        val implementationClass = ModernReflect.findClassIfExists(
             targets.implementation,
             classLoader,
         )
@@ -201,7 +198,7 @@ object LauncherHooker {
             LspConfig.LAUNCHER_SEARCH_BAR_MODE_INTERNATIONAL -> EXPORT_BOTTOM_SEARCH_CLASS
             else -> return
         }
-        val selectedImplementationClass = XposedHelpers.findClassIfExists(
+        val selectedImplementationClass = ModernReflect.findClassIfExists(
             selectedImplementationName,
             classLoader,
         )
@@ -224,11 +221,11 @@ object LauncherHooker {
             if (!selectedImplementationClass.isInstance(current)) {
                 implementationField.set(
                     null,
-                    XposedHelpers.newInstance(selectedImplementationClass),
+                    ModernReflect.newInstance(selectedImplementationClass),
                 )
                 HookLog.i(
                     TAG,
-                    "Selected search-bar implementation (${if (targets.namedApi) "C16" else "C17"}): " +
+                    "Selected search-bar implementation (C17): " +
                         selectedImplementationClass.simpleName,
                 )
             }
@@ -246,17 +243,17 @@ object LauncherHooker {
         val injectorKey = "${targets.injector}#${targets.injectorMethod}"
         if (installedHookKeys.add(injectorKey)) {
             runCatching {
-                XposedHelpers.findAndHookMethod(
+                ModernReflect.findAndHookMethod(
                     targets.injector,
                     classLoader,
                     targets.injectorMethod,
                     Context::class.java,
                     String::class.java,
-                    object : XC_MethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
+                    HookInterceptor(
+                        after = fun(param: HookCall) {
                             selectImplementation()
-                        }
-                    },
+                        },
+                    ),
                 )
             }.onSuccess {
                 hookCount++
@@ -276,14 +273,14 @@ object LauncherHooker {
                 targets = targets,
             )
         }
-        if (!targets.namedApi && LspConfig.isLauncherSearchCompatibilityEnabledXposed()) {
+        if (LspConfig.isLauncherSearchCompatibilityEnabledXposed()) {
             hookCount += LauncherSearchDeviceCompat.install(
                 classLoader,
                 selectedImplementationClass,
                 implementationField,
             )
         }
-        HookLog.i(TAG, "${if (targets.namedApi) "C16" else "C17"} search-bar entry mode $mode installed: $hookCount methods")
+        HookLog.i(TAG, "C17 search-bar entry mode $mode installed: $hookCount methods")
     }
 
     /**
@@ -309,7 +306,7 @@ object LauncherHooker {
     }
 
     private fun hookSettingsEntries(classLoader: ClassLoader?, mode: Int, targets: LauncherSearchTargets): Int {
-        val settingsClass = XposedHelpers.findClassIfExists(
+        val settingsClass = ModernReflect.findClassIfExists(
             LAUNCHER_SETTINGS_FRAGMENT_CLASS,
             classLoader,
         ) ?: run {
@@ -320,14 +317,14 @@ object LauncherHooker {
             val key = "$LAUNCHER_SETTINGS_FRAGMENT_CLASS#$methodName#searchBarEntry"
             if (!installedHookKeys.add(key)) return@sumOf 0
             val handles = runCatching {
-                XposedBridge.hookAllMethods(
+                ModernHookBridge.hookAllMethods(
                     settingsClass,
                     methodName,
-                    object : XC_MethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
+                    HookInterceptor(
+                        after = fun(param: HookCall) {
                             applySettingsEntryMode(param.thisObject, mode, targets)
-                        }
-                    },
+                        },
+                    ),
                 )
             }.onFailure { error ->
                 installedHookKeys.remove(key)
@@ -337,21 +334,20 @@ object LauncherHooker {
             handles.size
         }
 
-        val runnableClass = XposedHelpers.findClassIfExists(
-            if (targets.namedApi) "$LAUNCHER_SETTINGS_FRAGMENT_CLASS\$mCompatStrategyChangeListener\$1"
-            else SETTINGS_COMPAT_RUNNABLE_CLASS,
+        val runnableClass = ModernReflect.findClassIfExists(
+            SETTINGS_COMPAT_RUNNABLE_CLASS,
             classLoader,
         )
         if (runnableClass != null) {
-            val callbackName = if (targets.namedApi) "onCompatStrategyChanged" else "run"
+            val callbackName = "run"
             val key = "${runnableClass.name}#$callbackName#searchBarEntry"
             if (installedHookKeys.add(key)) {
                 val handles = runCatching {
-                    XposedBridge.hookAllMethods(
+                    ModernHookBridge.hookAllMethods(
                         runnableClass,
                         callbackName,
-                        object : XC_MethodHook() {
-                            override fun afterHookedMethod(param: MethodHookParam) {
+                        HookInterceptor(
+                            after = fun(param: HookCall) {
                                 val fragment = param.thisObject?.javaClass?.declaredFields
                                     ?.asSequence()
                                     ?.mapNotNull { field ->
@@ -364,8 +360,8 @@ object LauncherHooker {
                                         settingsClass.isInstance(it)
                                     }
                                 if (fragment != null) applySettingsEntryMode(fragment, mode, targets)
-                            }
-                        },
+                            },
+                        ),
                     )
                 }.onFailure { error ->
                     installedHookKeys.remove(key)
@@ -381,24 +377,24 @@ object LauncherHooker {
     private fun applySettingsEntryMode(fragment: Any?, mode: Int, targets: LauncherSearchTargets) {
         if (fragment == null) return
         val category = runCatching {
-            XposedHelpers.getObjectField(fragment, "mLauncherCategory")
+            ModernReflect.getObjectField(fragment, "mLauncherCategory")
         }.getOrNull() ?: return
         val domesticEntry = runCatching {
-            XposedHelpers.getObjectField(fragment, "mOpenBottomSearchBoxEntry")
+            ModernReflect.getObjectField(fragment, "mOpenBottomSearchBoxEntry")
         }.getOrNull()
         val internationalEntry = runCatching {
-            XposedHelpers.getObjectField(fragment, "mDockSearchBoxForQSB")
+            ModernReflect.getObjectField(fragment, "mDockSearchBoxForQSB")
         }.getOrNull()
 
         listOfNotNull(domesticEntry, internationalEntry).forEach { entry ->
-            runCatching { XposedHelpers.callMethod(category, targets.removePreference, entry) }
+            runCatching { ModernReflect.callMethod(category, targets.removePreference, entry) }
         }
         val selectedEntry = when (mode) {
             LspConfig.LAUNCHER_SEARCH_BAR_MODE_CHINA -> domesticEntry
             LspConfig.LAUNCHER_SEARCH_BAR_MODE_INTERNATIONAL -> internationalEntry
             else -> null
         } ?: return
-        runCatching { XposedHelpers.callMethod(category, targets.addPreference, selectedEntry) }
+        runCatching { ModernReflect.callMethod(category, targets.addPreference, selectedEntry) }
             .onFailure { error ->
                 HookLog.w(TAG, "Failed to expose the selected launcher search entry", error)
             }
@@ -407,26 +403,26 @@ object LauncherHooker {
     }
 
     private fun hookInternationalSwitchState(classLoader: ClassLoader?, targets: LauncherSearchTargets): Int {
-        val managerClass = XposedHelpers.findClassIfExists(
+        val managerClass = ModernReflect.findClassIfExists(
             targets.manager,
             classLoader,
         ) ?: return 0
-        val utilsClass = XposedHelpers.findClassIfExists(
+        val utilsClass = ModernReflect.findClassIfExists(
             targets.utils,
             classLoader,
         ) ?: return 0
         val key = "${targets.manager}#${targets.enabledMethod}#actualSwitch"
         if (!installedHookKeys.add(key)) return 0
         val handles = runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 managerClass,
                 targets.enabledMethod,
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val context = param.args.firstOrNull() ?: return
-                        param.result = XposedHelpers.callStaticMethod(utilsClass, targets.switchOnMethod, context)
-                    }
-                },
+                HookInterceptor(
+                    after = fun(param: HookCall) {
+                        val context = param.argOrNull(0) ?: return
+                        param.result = ModernReflect.callStaticMethod(utilsClass, targets.switchOnMethod, context)
+                    },
+                ),
             )
         }.onFailure { error ->
             installedHookKeys.remove(key)
@@ -441,31 +437,31 @@ object LauncherHooker {
         implementationField: java.lang.reflect.Field,
         targets: LauncherSearchTargets,
     ): Int {
-        val utilsClass = XposedHelpers.findClassIfExists(
+        val utilsClass = ModernReflect.findClassIfExists(
             targets.utils,
             classLoader,
         ) ?: return 0
-        val taskbarUtilsClass = XposedHelpers.findClassIfExists(
+        val taskbarUtilsClass = ModernReflect.findClassIfExists(
             TASKBAR_UTILS_CLASS,
             classLoader,
         ) ?: return 0
         val key = "${targets.utils}#${targets.saveSwitchMethod}#internationalRefresh"
         if (!installedHookKeys.add(key)) return 0
         val handles = runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 utilsClass,
                 targets.saveSwitchMethod,
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        if (param.args.size != 3 || param.args[2] != true) return
-                        val launcher = XposedHelpers.callStaticMethod(
+                HookInterceptor(
+                    after = fun(param: HookCall) {
+                        if (param.argCount != 3 || param[2] != true) return
+                        val launcher = ModernReflect.callStaticMethod(
                             taskbarUtilsClass,
                             "getOplusLauncher",
                         ) ?: return
                         val implementation = implementationField.get(null) ?: return
-                        XposedHelpers.callMethod(implementation, targets.refreshMethod, launcher, false)
-                    }
-                },
+                        ModernReflect.callMethod(implementation, targets.refreshMethod, launcher, false)
+                    },
+                ),
             )
         }.onFailure { error ->
             installedHookKeys.remove(key)
@@ -480,7 +476,7 @@ object LauncherHooker {
         methodName: String,
         classLoader: ClassLoader?,
     ): Int {
-        val targetClass = XposedHelpers.findClassIfExists(className, classLoader) ?: run {
+        val targetClass = ModernReflect.findClassIfExists(className, classLoader) ?: run {
             HookLog.w(TAG, "Taskbar search target missing: $className")
             return 0
         }
@@ -488,14 +484,14 @@ object LauncherHooker {
         if (!installedHookKeys.add(key)) return 0
 
         val handles = runCatching {
-            XposedBridge.hookAllMethods(
+            ModernHookBridge.hookAllMethods(
                 targetClass,
                 methodName,
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    after = fun(param: HookCall) {
                         param.result = true
-                    }
-                },
+                    },
+                ),
             )
         }.onFailure { error ->
             installedHookKeys.remove(key)
@@ -507,11 +503,11 @@ object LauncherHooker {
     }
 
     private fun hookWidgetMethods(key: String, target: Class<*>, name: String,
-        callback: XC_MethodHook): Set<XposedInterface.HookHandle> {
-        val scope = HookActivationScope.current ?: return XposedBridge.hookAllMethods(target, name, callback)
+        callback: XposedInterface.Hooker): Set<XposedInterface.HookHandle> {
+        val scope = checkNotNull(HookActivationScope.current)
         scope.own { installedHookKeys.remove(key) }
         return target.declaredMethods.filter { it.name == name }.mapTo(mutableSetOf()) {
-            ModernHookRegistry.installCompat("launcher:widget:$key:${it.toGenericString()}", it, callback)
+            ModernHookRegistry.installFast("launcher:widget:$key:${it.toGenericString()}", it, callback)
         }
     }
 
@@ -520,7 +516,7 @@ object LauncherHooker {
         classLoader: ClassLoader?,
         methodNames: List<String>,
     ): Int {
-        val targetClass = XposedHelpers.findClassIfExists(className, classLoader) ?: run {
+        val targetClass = ModernReflect.findClassIfExists(className, classLoader) ?: run {
             HookLog.w(TAG, "Widget label target missing: $className")
             return 0
         }
@@ -533,11 +529,11 @@ object LauncherHooker {
                 hookWidgetMethods(key,
                     targetClass,
                     methodName,
-                    object : XC_MethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
+                    HookInterceptor(
+                        after = fun(param: HookCall) {
                             hideCardLabel(param.thisObject)
-                        }
-                    },
+                        },
+                    ),
                 )
             }.onFailure { error ->
                 installedHookKeys.remove(key)
@@ -557,7 +553,7 @@ object LauncherHooker {
         methodName: String,
         argument: Any,
     ): Int {
-        val targetClass = XposedHelpers.findClassIfExists(className, classLoader) ?: run {
+        val targetClass = ModernReflect.findClassIfExists(className, classLoader) ?: run {
             HookLog.w(TAG, "Widget label target missing: $className")
             return 0
         }
@@ -568,15 +564,14 @@ object LauncherHooker {
             hookWidgetMethods(key,
                 targetClass,
                 methodName,
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (param.args.isNotEmpty()) param.args[0] = argument
-                    }
-
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                HookInterceptor(
+                    before = fun(param: HookCall) {
+                        if (LspConfig.isLauncherHideWidgetLabelsEnabledXposed() && param.argCount != 0) param[0] = argument
+                    },
+                    after = fun(param: HookCall) {
                         hideCardLabel(param.thisObject)
-                    }
-                },
+                    },
+                ),
             )
         }.onFailure { error ->
             installedHookKeys.remove(key)
@@ -619,7 +614,7 @@ object LauncherHooker {
         className: String,
         methods: List<Pair<String, Any>>,
     ): Int {
-        val labelClass = XposedHelpers.findClassIfExists(className, classLoader)
+        val labelClass = ModernReflect.findClassIfExists(className, classLoader)
             ?: run {
                 HookLog.w(TAG, "Widget label target missing: $className")
                 return 0
@@ -631,18 +626,18 @@ object LauncherHooker {
                 hookWidgetMethods(key,
                     labelClass,
                     methodName,
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
+                    HookInterceptor(
+                        before = fun(param: HookCall) {
                             val label = param.thisObject as? View ?: return
-                            if (!isCardLabel(label)) return
-                            if (param.args.isNotEmpty()) param.args[0] = hiddenValue
-                        }
-
-                        override fun afterHookedMethod(param: MethodHookParam) {
+                            if (!LspConfig.isLauncherHideWidgetLabelsEnabledXposed() || !isCardLabel(label)) return
+                            rememberCardLabel(label)
+                            if (param.argCount != 0) param[0] = hiddenValue
+                        },
+                        after = fun(param: HookCall) {
                             val label = param.thisObject as? View ?: return
                             if (isCardLabel(label)) keepCardLabelHidden(label)
-                        }
-                    },
+                        },
+                    ),
                 )
             }.onFailure { error ->
                 installedHookKeys.remove(key)
@@ -659,7 +654,7 @@ object LauncherHooker {
         sequenceOf("getLauncherCardName", "getSelfTitle")
             .mapNotNull { methodName ->
                 runCatching {
-                    XposedHelpers.callMethod(cardView, methodName) as? View
+                    ModernReflect.callMethod(cardView, methodName) as? View
                 }.getOrNull()
             }
             .distinct()
@@ -677,7 +672,7 @@ object LauncherHooker {
             if (isTitleOwner) {
                 val ownsLabel = sequenceOf("getLauncherCardName", "getSelfTitle").any { methodName ->
                     runCatching {
-                        XposedHelpers.callMethod(ancestor, methodName) === label
+                        ModernReflect.callMethod(ancestor, methodName) === label
                     }.getOrDefault(false)
                 }
                 if (ownsLabel) return true
@@ -687,23 +682,24 @@ object LauncherHooker {
         return false
     }
 
+    private fun rememberCardLabel(label: View) {
+        synchronized(guardedCardLabels) {
+            if (!guardedCardLabels.containsKey(label)) {
+                val listener = View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                    if (!HotReloadLifecycle.isRetiring && guardedCardLabels.containsKey(view)) keepCardLabelHidden(view)
+                }
+                // Both setters can synchronously re-enter label hooks. Save the native
+                // values and publish the listener before writing either field.
+                guardedCardLabels[label] = HiddenLabel(listener, label.visibility, label.alpha)
+                label.addOnLayoutChangeListener(listener)
+            }
+        }
+    }
+
     private fun keepCardLabelHidden(label: View) {
-        if (HotReloadLifecycle.isRetiring) return
-        val originalVisibility = label.visibility
-        val originalAlpha = label.alpha
+        if (HotReloadLifecycle.isRetiring || !LspConfig.isLauncherHideWidgetLabelsEnabledXposed()) return
+        rememberCardLabel(label)
         if (label.visibility != View.GONE) label.visibility = View.GONE
         if (label.alpha != 0f) label.alpha = 0f
-
-        // Keep widget titles hidden after dragging or editing.
-        val listener = View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-            if (HotReloadLifecycle.isRetiring) return@OnLayoutChangeListener
-            if (view.visibility != View.GONE) view.visibility = View.GONE
-            if (view.alpha != 0f) view.alpha = 0f
-        }
-        synchronized(guardedCardLabels) {
-            if (guardedCardLabels.containsKey(label)) return
-            guardedCardLabels[label] = HiddenLabel(listener, originalVisibility, originalAlpha)
-        }
-        label.addOnLayoutChangeListener(listener)
     }
 }

@@ -9,7 +9,10 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
+import com.mi.onextbox.lsp.compat.HookActivationScope
+import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
+import java.util.WeakHashMap
 import java.lang.reflect.AccessibleObject
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -17,7 +20,7 @@ import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Bottom Google search bar extras (ColorOS 17.5.4 / 17.5.5). Always on, no settings.
+ * Bottom Google search bar extras (ColorOS 17.5.4 / 17.5.5). Owned by the bottom search mode.
  *
  * - Google menu: on the Google bar, hide the browser-only "Search settings" item and make
  *   "Customize appearance" open the Google search widget customization (stock overseas way:
@@ -35,14 +38,20 @@ internal object LauncherSearchBar {
     private val INT = Int::class.javaPrimitiveType!!
     private val BOOL = Boolean::class.javaPrimitiveType!!
 
-    fun hook(loader: ClassLoader, apkPath: String) {
-        runCatching { hookMenu(loader) }.onFailure { HookLog.w(TAG, "Search bar menu unavailable", it) }
-        runCatching { hookKeepSize(loader) }.onFailure { HookLog.w(TAG, "Search bar size unavailable", it) }
-        // Scanning class names is slow; do it off the launcher start path (only used when the switch is toggled).
-        Thread({
-            runCatching { hookNoRelayout(loader, apkPath) }
+    private const val WIDGET_HOST = "com.android.launcher3.widget.CustomLauncherAppWidgetHostView"
+    private fun enabled() = LspConfig.getLauncherSearchBarModeXposed() != LspConfig.LAUNCHER_SEARCH_BAR_MODE_OFF
+
+    fun hook(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible(
+            TAG, setOf("launcher_taskbar_search_box"), ::enabled,
+            legacyTarget = { (it.name == "setChildScale" && it.declaringClass.name == WIDGET_HOST) ||
+                (it.name == "isEnabled" && it.declaringClass.name == SHORTCUT + "CustomizeSearchBoxAppearanceSetting") },
+        ) { late ->
+            runCatching { hookMenu(loader) }.onFailure { HookLog.w(TAG, "Search bar menu unavailable", it) }
+            runCatching { hookKeepSize(loader, late) }.onFailure { HookLog.w(TAG, "Search bar size unavailable", it) }
+            runCatching { hookNoRelayout(loader) }
                 .onFailure { HookLog.w(TAG, "Search bar relayout guard unavailable", it) }
-        }, "OnextboxQsbScan").start()
+        }
     }
 
     private fun <T : AccessibleObject> T.open(): T = apply { isAccessible = true }
@@ -88,13 +97,13 @@ internal object LauncherSearchBar {
         val setting = loader.loadClass(SHORTCUT + "CustomizeSearchBoxAppearanceSetting")
         ModernHookRegistry.installFast("$TAG:hideSetting", setting.getDeclaredMethod("isEnabled")) { chain ->
             val result = chain.proceed()
-            if (result == true && isGoogleItem(chain.thisObject!!)) false
+            if (result == true && enabled() && chain.thisObject?.let(::isGoogleItem) == true) false
             else result
         }
         val appearance = loader.loadClass(SHORTCUT + "CustomizeSearchBoxAppearance")
         ModernHookRegistry.installFast("$TAG:customize", appearance.getDeclaredMethod("onClick", View::class.java)) { chain ->
             val self = chain.thisObject ?: return@installFast chain.proceed()
-            if (!isGoogleItem(self)) return@installFast chain.proceed()
+            if (!enabled() || !isGoogleItem(self)) return@installFast chain.proceed()
             val opened = runCatching {
                 val launcher = field(self.javaClass, "mTarget").get(self) as? Activity ?: return@runCatching false
                 val info = field(self.javaClass, "mItemInfo").get(self) ?: return@runCatching false
@@ -122,50 +131,67 @@ internal object LauncherSearchBar {
     }
 
     // ───────────── keep size ─────────────
-    private fun hookKeepSize(loader: ClassLoader) {
-        val host = loader.loadClass("com.android.launcher3.widget.CustomLauncherAppWidgetHostView")
-        ModernHookRegistry.installFast("$TAG:childScale", host.getDeclaredMethod("setChildScale", FLOAT, FLOAT)) { chain ->
+    private fun hookKeepSize(loader: ClassLoader, late: Boolean) {
+        val scope = checkNotNull(HookActivationScope.current)
+        val host = loader.loadClass(WIDGET_HOST)
+        val setter = host.getDeclaredMethod("setChildScale", FLOAT, FLOAT).open()
+        val scaleX = field(host, "mChildScaleX")
+        val scaleY = field(host, "mChildScaleY")
+        val original = WeakHashMap<View, FloatArray>()
+        ModernHookRegistry.installFast("$TAG:childScale", setter) { chain ->
             val view = chain.thisObject as? View
-            if (view == null || !isBottomBar(view)) return@installFast chain.proceed()
+            if (!scope.active || view == null || !isBottomBar(view) || !enabled()) return@installFast chain.proceed()
+            original[view] = floatArrayOf(chain.getArg(0) as Float, chain.getArg(1) as Float)
             chain.proceed(arrayOf(1f, 1f))
         }
         ModernHookRegistry.installFast("$TAG:layout",
             host.getDeclaredMethod("onLayout", BOOL, INT, INT, INT, INT)) { chain ->
             val result = chain.proceed()
-            val view = chain.thisObject as? View
-            if (view != null && isBottomBar(view)) {
-                runCatching {
-                    field(host, "mChildScaleX").set(view, 1f)
-                    field(host, "mChildScaleY").set(view, 1f)
-                }
-                (view as? ViewGroup)?.takeIf { it.childCount > 0 }?.getChildAt(0)?.apply {
-                    scaleX = 1f
-                    scaleY = 1f
+            val view = chain.thisObject as? ViewGroup
+            if (view != null && isBottomBar(view) && enabled()) {
+                original.getOrPut(view) { floatArrayOf(scaleX.getFloat(view), scaleY.getFloat(view)) }
+                scaleX.setFloat(view, 1f)
+                scaleY.setFloat(view, 1f)
+                view.getChildAt(0)?.apply {
+                    this.scaleX = 1f
+                    this.scaleY = 1f
                 }
             }
             result
         }
+        HotReloadLifecycle.register("$TAG:scales", detach = {
+            original.forEach { (view, scale) ->
+                runCatching {
+                    if (scaleX.getFloat(view) == 1f && scaleY.getFloat(view) == 1f) {
+                        setter.invoke(view, scale[0], scale[1])
+                        view.requestLayout()
+                    }
+                }
+            }
+            original.clear()
+        })
+        if (late || HotReloadLifecycle.isStaging) HotReloadLifecycle.afterCommit {
+            if (enabled()) SystemUiWindowViews.find(loader) { host.isInstance(it) && isBottomBar(it) }
+                .forEach(View::requestLayout)
+        }
     }
 
-    // ───────────── no relayout ─────────────
-    @Suppress("DEPRECATION")
-    private fun hookNoRelayout(loader: ClassLoader, apkPath: String) {
+    private fun hookNoRelayout(loader: ClassLoader) {
         val launcher = loader.loadClass("com.android.launcher3.Launcher")
-        val dex = dalvik.system.DexFile(apkPath)
-        var found: Class<*>? = null
-        try {
-            found = dex.entries().asSequence()
-                .filter { it.indexOf('.') < 0 && it.length <= 4 } // short names in the default package
-                .mapNotNull { runCatching { Class.forName(it, false, loader) }.getOrNull() }
-                .firstOrNull { looksLikeCompat(it, launcher) }
-        } finally {
-            dex.close()
-        }
-        val compat = found
-        if (compat == null) {
-            HookLog.w(TAG, "BottomSearchCompat not found")
-            return
-        }
+        // Resolve the two known C17 aliases first. On other builds, use the
+        // launcher's structural cache, never an unowned thread racing hot reload.
+        val compat = sequenceOf("du0", "vt0")
+            .mapNotNull { runCatching { loader.loadClass(it) }.getOrNull() }
+            .firstOrNull { looksLikeCompat(it, launcher) }
+            ?: LauncherDexResolver.type(loader, "bottom-search-relayout") { dex ->
+                dex.findMethod {
+                    matcher { name = "getLogTag"; returnType = "java.lang.String"; paramCount = 0 }
+                }.map { it.className }.distinct().filter { name ->
+                    '.' !in name && name.length <= 4 &&
+                        runCatching { looksLikeCompat(loader.loadClass(name), launcher) }.getOrDefault(false)
+                }.single()
+            }
+        check(looksLikeCompat(compat, launcher))
         for (m in compat.declaredMethods) {
             val p = m.parameterTypes
             val static = Modifier.isStatic(m.modifiers)
@@ -173,21 +199,23 @@ internal object LauncherSearchBar {
                 // Re-lays out the home rows for the bar → skip.
                 !static && p.size == 1 && p[0] == launcher && m.returnType == Void.TYPE ->
                     ModernHookRegistry.installFast("$TAG:relayout", m) { chain ->
-                        null
+                        if (enabled()) null else chain.proceed()
                     }
                 // "Reset layout" warning needed? (same shape as "bar in use", told apart by name — o in 17.5.4/17.5.5)
                 static && m.name == "o" && p.size == 1 && p[0] == Context::class.java && m.returnType == BOOL ->
                     ModernHookRegistry.installFast("$TAG:needAlert", m) { chain ->
-                        false
+                        if (enabled()) false else chain.proceed()
                     }
                 // Schedules the warning → skip.
                 static && p.size == 2 && p[0] == Context::class.java && p[1] == BOOL && m.returnType == Void.TYPE ->
                     ModernHookRegistry.installFast("$TAG:setAlert", m) { chain ->
-                        null
+                        if (enabled()) null else chain.proceed()
                     }
             }
         }
-        runCatching { (compat.getDeclaredField("r").open().get(null) as? AtomicBoolean)?.set(false) }
+        HotReloadLifecycle.afterCommit {
+            if (enabled()) runCatching { (compat.getDeclaredField("r").open().get(null) as? AtomicBoolean)?.set(false) }
+        }
         HookLog.i(TAG, "Relayout guard installed on ${compat.name}")
     }
 

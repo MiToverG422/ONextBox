@@ -42,6 +42,18 @@ internal object LauncherCategoryPageHooker {
     private val pendingPaletteJobs = AtomicInteger()
 
     fun hook(loader: ClassLoader) {
+        var idle: () -> Boolean = { true }
+        SystemUiHookActivation.installReversible(
+            "launcher:category-page", setOf(LauncherFeature.RightmostCategories.key),
+            enabled = { LspConfig.isLauncherFeatureEnabledXposed(LauncherFeature.RightmostCategories) },
+            canDeactivate = { idle() },
+        ) {
+            com.mi.onextbox.lsp.compat.HookActivationScope.current?.own { idle = { true } }
+            installPage(loader) { idle = it }
+        }
+    }
+
+    private fun installPage(loader: ClassLoader, onIdle: (() -> Boolean) -> Unit) {
         runCatching {
             val api = NativeApi(loader)
             val sessions = ConcurrentHashMap<Activity, Session>()
@@ -55,6 +67,11 @@ internal object LauncherCategoryPageHooker {
             fun isActivePanelView(view: Any?): Boolean = view is View && sessions.values.any { it.hasActivePanel && it.isPanelView(view) }
             val unavailable = WeakHashMap<Activity, Boolean>()
             val failedGestures = WeakHashMap<Activity, Boolean>()
+            onIdle {
+                pendingPaletteJobs.get() == 0 &&
+                    sessions.none { (activity, session) -> session.ownsGesture && activity.hasWindowFocus() } &&
+                    failedGestures.none { (activity, claimed) -> claimed && activity.hasWindowFocus() }
+            }
             val reordering = ThreadLocal<Session>()
             fun install(method: Method, callback: (XposedInterface.Chain) -> Any?) {
                 ModernHookRegistry.installFast("$TAG:${method.toGenericString()}", method, XposedInterface.Hooker(callback))
@@ -82,8 +99,15 @@ internal object LauncherCategoryPageHooker {
                 val activity = chain.thisObject as? Activity ?: return@install chain.proceed()
                 val event = chain.getArg(0) as? MotionEvent ?: return@install chain.proceed()
                 if (!LspConfig.isLauncherFeatureEnabledXposed(LauncherFeature.RightmostCategories)) {
+                    val claimed = failedGestures.remove(activity) == true || sessions[activity]?.ownsGesture == true
                     runCatching { sessions.remove(activity)?.dispose() }
                         .onFailure { HookLog.w(TAG, "Failed to close category entry", it) }
+                    if (claimed && event.actionMasked != MotionEvent.ACTION_DOWN) {
+                        if (event.actionMasked != MotionEvent.ACTION_UP && event.actionMasked != MotionEvent.ACTION_CANCEL) {
+                            failedGestures[activity] = true
+                        }
+                        return@install true
+                    }
                     return@install chain.proceed()
                 }
                 failedGestures[activity]?.let { claimed ->

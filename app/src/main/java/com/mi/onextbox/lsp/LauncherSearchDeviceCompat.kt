@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.app.Activity
 import android.app.Application
 import android.content.Context
@@ -9,7 +11,6 @@ import android.view.View
 import android.view.ViewGroup
 import com.mi.onextbox.lsp.compat.ModernHookBridge
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import io.github.libxposed.api.XposedInterface
 import java.lang.ref.WeakReference
@@ -51,16 +52,16 @@ internal object LauncherSearchDeviceCompat {
                 capture = { recoveryStarted },
                 replay = { saved -> if (saved == true) bootstrap.onApplicationReady(true) })
             // OEM feature initialization needs the context set by attachBaseContext.
-            ModernHookBridge.hookMethod(onCreate, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookBridge.hookMethodFast(onCreate, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable != null || !isRepairEnabled(selectedClass)) return
                     val application = param.thisObject as? Application ?: return
                     bootstrap.onApplicationReady(
                         application.baseContext != null &&
                             ModernReflect.callStaticMethod(applicationClass, "getAppContext") is Context,
                     )
-                }
-            })
+                },
+            ))
             bootstrapInstalled = true
             1
         }.onFailure { HookLog.w(TAG, "Failed to defer search compatibility", it) }.getOrDefault(0)
@@ -97,17 +98,17 @@ internal object LauncherSearchDeviceCompat {
                     selectedClass, "q", selectedClass, baseLauncher, Boolean::class.javaPrimitiveType!!,
                 )
                 check(Modifier.isStatic(bind.modifiers) && bind.returnType == Void.TYPE)
-                handles += ModernHookBridge.hookMethod(bind, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                handles += ModernHookBridge.hookMethodFast(bind, HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable != null || !repairEnabled()) return
-                        val activity = param.args.getOrNull(1) as? Activity ?: return
+                        val activity = param.argOrNull(1) as? Activity ?: return
                         recovery.onBindingComplete(activity)
-                    }
-                })
+                    },
+                ))
                 val stateManager = ModernReflect.findClass(STATE_MANAGER, loader)
                 for (name in listOf("onStateTransitionStart", "onStateTransitionEnd", "onStateTransitionCanceled")) {
-                    val methods = ModernHookBridge.hookAllMethods(stateManager, name, object : ModernMethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
+                    val methods = ModernHookBridge.hookAllMethods(stateManager, name, HookInterceptor(
+                        after = fun(param: HookCall) {
                             if (param.throwable != null || !repairEnabled()) return
                             val owner = param.thisObject ?: return
                             val activity = ModernReflect.getObjectField(owner, "mActivity") as? Activity ?: return
@@ -117,34 +118,34 @@ internal object LauncherSearchDeviceCompat {
                                 "onStateTransitionEnd" -> recovery.onPageSettled(activity)
                                 else -> recovery.schedule(activity)
                             }
-                        }
-                    })
+                        },
+                    ))
                     handles += methods
                     check(methods.isNotEmpty()) { "Missing search recovery state callback: $name" }
                 }
                 val support = ModernReflect.findDeclaredMethodExact(selectedClass, "e", Context::class.java)
                 check(support.returnType == Boolean::class.javaPrimitiveType)
-                handles += ModernHookBridge.hookMethod(support, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                handles += ModernHookBridge.hookMethodFast(support, HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable != null || param.result != false || !repairEnabled()) return
                         if (LauncherSearchRecoveryRules.supportsInternationalDevice(
                                 foldScreen = foldScreen,
                                 tablet = tablet,
                             )
                         ) param.result = true
-                    }
-                })
+                    },
+                ))
             }
             if (tablet || (international && foldScreen)) {
                 val baseLauncher = ModernReflect.findClass(BASE_LAUNCHER, loader)
                 val modes = LauncherModeApi(loader)
                 val layoutSupport = ModernReflect.findDeclaredMethodExact(impl, "n", baseLauncher)
                 check(layoutSupport.returnType == Boolean::class.javaPrimitiveType)
-                handles += ModernHookBridge.hookMethod(layoutSupport, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                handles += ModernHookBridge.hookMethodFast(layoutSupport, HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable != null || param.result != false || !repairEnabled()) return
                         if (!selectedClass.isInstance(implementationField.get(null))) return
-                        val activity = param.args.firstOrNull() as? Activity ?: return
+                        val activity = param.argOrNull(0) as? Activity ?: return
                         val profile = ModernReflect.callMethod(activity, "getDeviceProfile") ?: return
                         val config = ModernReflect.callMethod(profile, "config") ?: return
                         val mode = modes.instance.invoke(null) ?: return
@@ -162,24 +163,24 @@ internal object LauncherSearchDeviceCompat {
                             )
                         }
                         if (supported) param.result = true
-                    }
-                })
+                    },
+                ))
             }
             for (name in listOf("onCreate", "onResume", "onConfigurationChanged", "onIdpChanged", "finishBindingItems")) {
-                handles += ModernHookBridge.hookAllMethods(launcher, name, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                handles += ModernHookBridge.hookAllMethods(launcher, name, HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable == null && repairEnabled()) {
                             (param.thisObject as? Activity)?.let(recovery::schedule)
                         }
-                    }
-                })
+                    },
+                ))
             }
             for (name in if (international) listOf("onPause", "onDestroy") else listOf("onDestroy")) {
-                handles += ModernHookBridge.hookAllMethods(launcher, name, object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                handles += ModernHookBridge.hookAllMethods(launcher, name, HookInterceptor(
+                    before = fun(param: HookCall) {
                         (param.thisObject as? Activity)?.let(recovery::cancel)
-                    }
-                })
+                    },
+                ))
             }
             HookLog.i(TAG, "Search compatibility installed after application startup: ${handles.size} methods, tablet=$tablet")
         }.onFailure { error ->

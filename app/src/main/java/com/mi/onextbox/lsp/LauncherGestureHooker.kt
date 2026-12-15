@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.Context
 import android.graphics.Canvas
 import android.view.View
@@ -7,7 +9,6 @@ import android.view.ViewGroup
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import io.github.libxposed.api.XposedInterface
 import java.util.WeakHashMap
@@ -18,9 +19,22 @@ internal object LauncherGestureHooker {
     private val reported = ConcurrentHashMap.newKeySet<String>()
     private fun report(stage: String) { if (reported.add(stage)) HookLog.i(TAG, "Native launcher adapter reached: $stage") }
     fun hook(loader: ClassLoader) {
-        runCatching { hookMenu(loader) }.onFailure { HookLog.w(TAG, "Secondary-menu adapter unavailable", it) }
-        runCatching { LauncherWidgetMenuHooker.hook(loader) }.onFailure { HookLog.w(TAG, "Widget-menu adapter unavailable", it) }
-        runCatching { hookTop(loader) }.onFailure { HookLog.w(TAG, "Swipe-top adapter unavailable", it) }
+        SystemUiHookActivation.installReversible("$TAG:menu", setOf(LauncherGestureSettings.MENU),
+            LauncherGestureSettings::menuXposed, legacyTarget = { it.name == "getNotificationKeysForItem" }) {
+            hookMenu(loader)
+        }
+        SystemUiHookActivation.installReversible("$TAG:widgets", setOf(LauncherGestureSettings.WIDGETS),
+            LauncherGestureSettings::widgetsXposed, legacyTarget = {
+                it.declaringClass.name == "com.android.launcher.Launcher" && it.name == "getSupportedShortcuts"
+            }) {
+            LauncherWidgetMenuHooker.hook(loader)
+        }
+        SystemUiHookActivation.installReversible("$TAG:panel-widths", setOf(LauncherGestureSettings.TOP),
+            LauncherGestureSettings::topXposed, legacyTarget = {
+                it.declaringClass == ViewGroup::class.java && it.name == "dispatchDraw"
+            }) {
+            hookTop(loader)
+        }
     }
     private fun deopt(type: Class<*>, names: Set<String>) {
         type.declaredMethods.filter { it.name in names }.forEach { method ->
@@ -65,7 +79,6 @@ internal object LauncherGestureHooker {
         HookLog.i(TAG, "Native secondary-menu grouping hook installed")
     }
     private fun hookTop(loader: ClassLoader) {
-        val c16 = SystemAdaptationDetector.current() == SystemAdaptationVersion.ColorOs16
         val prefix = "com.oplus.quickstep.rapidreaction."
         val namedBase = "${prefix}panelparams.TriggerPanelParams"
         val options = ModernReflect.findClass("$namedBase\$SelectionOptions", loader)
@@ -79,7 +92,7 @@ internal object LauncherGestureHooker {
         val enums = requireNotNull(options.enumConstants).associateBy { (it as Enum<*>).name }
         val floating = requireNotNull(enums["FLOATING_WINDOW"])
         val none = requireNotNull(enums["NONE"])
-        val axisFor = (resolvedAxis ?: base.getDeclaredMethod(if (c16) "getEntranceAxisCode" else "c", options))
+        val axisFor = (resolvedAxis ?: base.getDeclaredMethod("c", options))
             .apply { isAccessible = true }
         val widths = WeakHashMap<Any, Int>()
         fun restoreWidths(state: Any?) {
@@ -104,53 +117,48 @@ internal object LauncherGestureHooker {
                     HostClassLookup.load(it, false, loader).superclass == base
                 }.also { require(it.size == 2) }
             }
-            c16 -> listOf("${prefix}panelparams.SplitFloatParams", "${prefix}panelparams.SplitCapsuleFloatParams")
             else -> listOf("${prefix}panelparams.a", "${prefix}panelparams.b")
         }
         types.forEach { name ->
             val type = ModernReflect.findClass(name, loader)
             check(base.isAssignableFrom(type))
-            val updateName = if (c16) "updateParams" else if (base.name == namedBase) "l" else "f"
+            val updateName = if (base.name == namedBase) "l" else "f"
             val update = if (base.name != namedBase) LauncherDexResolver.method(loader, "gesture-bounds:$name") { dex ->
                 dex.findMethod { matcher { declaredClass = name; usingStrings("initBoundaryProgress: thresholdScale")
                     paramTypes(Context::class.java.name, "int", "int"); returnType = "void" } }.single()
             } else type.getDeclaredMethod(updateName, Context::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-            val select = if (c16) type.getDeclaredMethod("calculateSelectArea", Float::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+            val select = type.getDeclaredMethod("a", Float::class.javaPrimitiveType, Int::class.javaPrimitiveType,
                 Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-            else type.getDeclaredMethod("a", Float::class.javaPrimitiveType, Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-            val decode = type.getDeclaredMethod(if (c16) "getEntranceType" else "d", Int::class.javaPrimitiveType)
-            ModernHookRegistry.installCompat("$TAG:bounds:$name", update, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            val decode = type.getDeclaredMethod("d", Int::class.javaPrimitiveType)
+            ModernHookRegistry.installFast("$TAG:bounds:$name", update, HookInterceptor(
+                before = fun(param: HookCall) {
                     val owner = param.thisObject ?: return
-                    val context = param.args[0] as Context
+                    val context = param[0] as Context
                     synchronized(widths) { widths[owner] = context.resources.displayMetrics.widthPixels }
-                }
-            })
-            ModernHookRegistry.installCompat("$TAG:axis:$name", select, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+                },
+            ))
+            ModernHookRegistry.installFast("$TAG:axis:$name", select, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable != null || !LauncherGestureSettings.topXposed()) return
                     val owner = param.thisObject ?: return
                     val original = param.result as? Int ?: return
                     val floatingAxis = axisFor.invoke(owner, floating) as Int
-                    val next = LauncherGestureRules.selectAxis(original, floatingAxis, param.args[1] as Int,
-                        synchronized(widths) { widths[owner] } ?: 0, param.args[2] as Int, LauncherGestureSettings.widthXposed())
+                    val next = LauncherGestureRules.selectAxis(original, floatingAxis, param[1] as Int,
+                        synchronized(widths) { widths[owner] } ?: android.content.res.Resources.getSystem().displayMetrics.widthPixels, param[2] as Int, LauncherGestureSettings.widthXposed())
                     param.result = next
                     if (next != original) report("floating-hit-area")
-                }
-            })
-            ModernHookRegistry.installCompat("$TAG:split:$name", decode, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+                },
+            ))
+            ModernHookRegistry.installFast("$TAG:split:$name", decode, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable == null && LauncherGestureRules.blockSplit(LauncherGestureSettings.topXposed(),
                         (param.result as? Enum<*>)?.name)) {
                         param.result = none
                         report("swipe-split-disabled")
                     }
-                }
-            })
-            deopt(type, if (c16) setOf("calculateSelectArea", "getEntranceAxisCode", "getEntranceType", "updateParams")
-                else setOf("a", "c", "d", updateName))
+                },
+            ))
+            deopt(type, setOf("a", "c", "d", updateName))
         }
         val panel = ModernReflect.findClass("${prefix}widget.MultiTriggerPanelView", loader)
         // Suppress ONLY this panel's child rendering, not visibility/alpha/progress or

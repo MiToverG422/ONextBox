@@ -52,7 +52,7 @@ class LauncherCompatibilityTargetsTest {
             check("dock search") {
                 val target = LauncherDockSearch17.resolve(loader)
                 if (target == null) {
-                    val legacy = LauncherSearchTargets.forVersion(SystemAdaptationDetector.current())
+                    val legacy = LauncherSearchTargets.ColorOs17
                     assertTrue("Launcher requires a compatible constructor/injector dock-search API",
                         legacy.isAvailable(loader))
                     return@check

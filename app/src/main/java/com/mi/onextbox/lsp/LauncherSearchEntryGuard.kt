@@ -1,8 +1,9 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.content.Context
 import com.mi.onextbox.lsp.compat.ModernHookBridge
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import java.util.Collections
 import java.util.WeakHashMap
@@ -38,12 +39,12 @@ internal object LauncherSearchEntryGuard {
             return
         }
         runCatching {
-            val handles = ModernHookBridge.hookAllMethods(preference, "setEnabled", object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            val handles = ModernHookBridge.hookAllMethods(preference, "setEnabled", HookInterceptor(
+                before = fun(param: HookCall) {
                     val owner = param.thisObject ?: return
-                    if (retained[owner] == true && param.args.firstOrNull() == false) param.args[0] = true
-                }
-            })
+                    if (retained[owner] == true && param.argOrNull(0) == false) param[0] = true
+                },
+            ))
             hooked = handles.isNotEmpty()
         }.onFailure { HookLog.w(TAG, "Failed to guard the search entry state", it) }
     }
