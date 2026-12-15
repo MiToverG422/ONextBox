@@ -14,7 +14,20 @@ import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernReflect
 import java.lang.ref.WeakReference
 
-internal class LauncherBadgeRefresh(loader: ClassLoader) {
+internal class LauncherBadgeRefresh private constructor(private val loader: ClassLoader) {
+    companion object {
+        fun hook(loader: ClassLoader) {
+            val key = "LauncherBadgeRefresh@${System.identityHashCode(loader)}"
+            val features = listOf(LauncherFeature.ColorfulNotificationDot, LauncherFeature.NotificationDotShadow)
+            SystemUiHookActivation.installReversible(
+                key, features.map { it.key }.toSet(),
+                enabled = { features.any { LspConfig.isLauncherFeatureEnabledXposed(it) } },
+                legacyTarget = { it.declaringClass.name == "com.android.launcher.Launcher" &&
+                    it.name == "onWindowFocusChanged" },
+            ) { LauncherBadgeRefresh(loader).install(key) }
+        }
+    }
+    @Volatile private var attached = false
     private val main = Handler(Looper.getMainLooper())
     private val launcher = loader.loadClass("com.android.launcher.Launcher")
     private var activity = WeakReference<Activity>(null)
@@ -24,22 +37,18 @@ internal class LauncherBadgeRefresh(loader: ClassLoader) {
     private var lastApplied: Pair<Boolean, Boolean>? = null
     private var preferences: SharedPreferences? = null
     private val refresh = Runnable {
-        if (HotReloadLifecycle.isRetiring) return@Runnable
+        if (!attached || HotReloadLifecycle.isRetiring) return@Runnable
         val appearance = LspConfig.isLauncherFeatureEnabledXposed(LauncherFeature.ColorfulNotificationDot) to
             LspConfig.isLauncherFeatureEnabledXposed(LauncherFeature.NotificationDotShadow)
         if (appearance == lastApplied) return@Runnable
-        val root = activity.get()?.window?.peekDecorView() as? ViewGroup ?: return@Runnable
-        if (!root.isAttachedToWindow || root.windowVisibility != View.VISIBLE) return@Runnable
-        invalidateHosts(root)
-        lastApplied = appearance
+        if (invalidateHosts()) lastApplied = appearance
     }
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == null || key == MODERN_PREFERENCES_REVISION_KEY ||
             key == LauncherFeature.ColorfulNotificationDot.key || key == LauncherFeature.NotificationDotShadow.key) schedule()
     }
 
-    fun install() {
-        val key = "LauncherBadgeRefresh@${System.identityHashCode(launcher.classLoader)}"
+    private fun install(key: String) {
         val focus = launcher.getDeclaredMethod("onWindowFocusChanged", Boolean::class.javaPrimitiveType)
         ModernHookRegistry.installFast("$key:focus", focus) { chain ->
             chain.proceed().also {
@@ -62,24 +71,44 @@ internal class LauncherBadgeRefresh(loader: ClassLoader) {
                 it.registerOnSharedPreferenceChangeListener(listener)
             }
         }
+        attached = true
         schedule()
     }
 
     private fun detach() {
+        attached = false
         preferences?.unregisterOnSharedPreferenceChangeListener(listener)
         preferences = null
         main.removeCallbacks(refresh)
+        if (!HotReloadLifecycle.isRetiring) invalidateHosts()
         activity.clear()
         lastApplied = null
     }
 
     private fun schedule() {
+        if (!attached) return
         main.removeCallbacks(refresh)
         main.post(refresh)
     }
 
+    private fun isBadgeHost(view: View) =
+        bubble.isInstance(view) || folder.isInstance(view) || shortcut?.isInstance(view) == true
+
+    private fun invalidateHosts(): Boolean {
+        val root = activity.get()?.window?.peekDecorView()
+        if (root != null) {
+            if (!root.isAttachedToWindow || root.windowVisibility != View.VISIBLE) return false
+            invalidateHosts(root)
+            return true
+        }
+        // First live enable can happen after the launcher has already gained focus.
+        val hosts = SystemUiWindowViews.find(loader, ::isBadgeHost)
+        hosts.forEach { it.invalidate() }
+        return hosts.isNotEmpty()
+    }
+
     private fun invalidateHosts(view: View) {
-        if (bubble.isInstance(view) || folder.isInstance(view) || shortcut?.isInstance(view) == true) view.invalidate()
+        if (isBadgeHost(view)) view.invalidate()
         if (view is ViewGroup) for (index in 0 until view.childCount) invalidateHosts(view.getChildAt(index))
     }
 }

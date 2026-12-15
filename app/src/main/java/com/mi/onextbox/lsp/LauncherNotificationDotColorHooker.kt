@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PorterDuff
@@ -8,9 +10,9 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import androidx.core.graphics.ColorUtils
 import com.mi.onextbox.lsp.LspConfig.LauncherFeature
+import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import java.lang.reflect.Modifier
 
@@ -25,7 +27,6 @@ import java.lang.reflect.Modifier
 // of the drawable: it reads this.color into the new FastBitmapDrawable. We fill this.color there
 // (before the constructor consumes it) using ColorOS's own ColorExtractor over the icon bitmap.
 internal object LauncherNotificationDotColorHooker {
-    private val oxygen15 get() = SystemAdaptationDetector.current() == SystemAdaptationVersion.OxygenOs15
     private const val TAG = "ONextBox-LauncherDotColor"
     private const val OPLUS_DOT_RENDERER = "com.android.launcher3.icons.OplusDotRenderer"
     private const val BITMAP_INFO = "com.android.launcher3.icons.BitmapInfo"
@@ -49,7 +50,22 @@ internal object LauncherNotificationDotColorHooker {
     private val pendingFolderDotColor = ThreadLocal<Int>()
 
     fun hook(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible(
+            TAG, setOf(LauncherFeature.ColorfulNotificationDot.key), ::enabled,
+            legacyTarget = { it.name == "draw" &&
+                (it.declaringClass.name == OPLUS_DOT_RENDERER || it.declaringClass.name == BIG_FOLDER_NUM_BADGE) },
+        ) { install(loader) }
+    }
+
+    private fun install(loader: ClassLoader) {
         launcherClassLoader = loader
+        HookActivationScope.current?.own {
+            launcherClassLoader = null
+            dotDrawable = null
+            readDotDrawable = null
+            extractor = null
+            pendingFolderDotColor.remove()
+        }
         runCatching { installRestoreColor(loader) }.onSuccess {
             HookLog.i(TAG, "Icon color restoration installed")
         }.onFailure {
@@ -99,18 +115,18 @@ internal object LauncherNotificationDotColorHooker {
         }
         // The return animation draws its badge from a container rather than the
         // workspace BubbleTextView. Its DrawParams do not carry an icon color.
-        ModernHookRegistry.installCompat("$TAG:shortcut-container", render, object : ScopedTintHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
+        ModernHookRegistry.installFast("$TAG:shortcut-container", render, HookInterceptor(
+            before = fun(param: HookCall) {
                 if (!enabled()) return
                 val host = param.thisObject ?: return
                 val color = iconColor(host) ?: return
                 val renderer = ModernReflect.getObjectField(host, "mDotRenderer")
                     ?: return
-                tint(param, resolveDotDrawable(loader), color)
+                tint(param, resolveDotDrawable(), color)
                 tint(param, numberPill(renderer), color)
                 textColor(param, renderer, color)
-            }
-        })
+            },
+        ))
     }
 
     // Recompute the icon's dominant color at drawable creation when newIcon() is about to read a
@@ -122,70 +138,60 @@ internal object LauncherNotificationDotColorHooker {
             it.name == "newIcon" && it.parameterTypes.size == 2 && it.returnType.name == "com.android.launcher3.icons.FastBitmapDrawable"
         }
         runCatching { ModernHookRuntime.requireModule().deoptimize(newIcon) }
-        ModernHookRegistry.installCompat("$TAG:restore-color", newIcon, object : ScopedTintHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
+        ModernHookRegistry.installFast("$TAG:restore-color", newIcon, HookInterceptor(
+            before = fun(param: HookCall) {
                 if (!enabled()) return
                 restoreColor(param.thisObject ?: return)
-            }
-        })
+            },
+        ))
     }
 
     private fun installDot(loader: ClassLoader) {
         val renderer = ModernReflect.findClass(OPLUS_DOT_RENDERER, loader)
-        val draw = renderer.declaredMethods.single { it.name == "draw" && it.parameterCount == (if (oxygen15) 2 else 3) }
+        val draw = renderer.declaredMethods.single { it.name == "draw" && it.parameterCount == 3 }
         dotDrawable = null
         readDotDrawable = null
-        if (!oxygen15 && SystemAdaptationDetector.current() != SystemAdaptationVersion.ColorOs16) {
-            val holder by lazy {
-                runCatching {
-                    val field = LauncherDexResolver.field(loader, "notification-dot-drawable") { dex ->
-                        requireNotNull(dex.getMethodData(draw)).usingFields.map { it.field }.distinctBy { it.descriptor }.single { data ->
-                            val member = data.getFieldInstance(loader)
-                            Modifier.isStatic(member.modifiers) && member.type.methods.any { it.name == "getValue" && it.parameterCount == 0 }
-                        }
+        val holder by lazy {
+            runCatching {
+                val field = LauncherDexResolver.field(loader, "notification-dot-drawable") { dex ->
+                    requireNotNull(dex.getMethodData(draw)).usingFields.map { it.field }.distinctBy { it.descriptor }.single { data ->
+                        val member = data.getFieldInstance(loader)
+                        Modifier.isStatic(member.modifiers) && member.type.methods.any { it.name == "getValue" && it.parameterCount == 0 }
                     }
-                    field to field.type.getMethod("getValue")
-                }.onFailure { HookLog.w(TAG, "Unable to resolve the notification dot drawable", it) }.getOrNull()
-            }
-            readDotDrawable = { holder?.let { (field, getter) -> getter.invoke(field.get(null)) as? Drawable } }
+                }
+                field to field.type.getMethod("getValue")
+            }.onFailure { HookLog.w(TAG, "Unable to resolve the notification dot drawable", it) }.getOrNull()
         }
+        readDotDrawable = { holder?.let { (field, getter) -> getter.invoke(field.get(null)) as? Drawable } }
         runCatching { ModernHookRuntime.requireModule().deoptimize(draw) }
-        ModernHookRegistry.installCompat("$TAG:dot", draw, object : ScopedTintHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
+        ModernHookRegistry.installFastMigrating("$TAG:dot", draw, 0, HookInterceptor(
+            before = fun(param: HookCall) {
                 if (!enabled()) return
                 // The renderer pipeline calls setDrawDotView(hostView) right before draw(), so the
                 // host BubbleTextView is available here even though draw() has no host parameter.
-                val host = if (oxygen15) null else ModernReflect.getObjectField(param.thisObject ?: return, "drawDotView")
-                val color = iconColor(host) ?: drawParamsColor(param.args[1]) ?: return
-                val drawable = resolveDotDrawable(loader) ?: return
+                val host = ModernReflect.getObjectField(param.thisObject ?: return, "drawDotView")
+                val color = iconColor(host) ?: drawParamsColor(param[1]) ?: return
+                val drawable = resolveDotDrawable() ?: return
                 tint(param, drawable, color)
-            }
-
-            override fun afterHookedMethod(param: MethodHookParam) {
-                super.afterHookedMethod(param)
-            }
-        })
+            },
+        ))
     }
 
     private fun installNumber(loader: ClassLoader) {
         val renderer = ModernReflect.findClass(OPLUS_DOT_RENDERER, loader)
-        val drawNumber = renderer.declaredMethods.single { it.name == "drawNumber" && it.parameterCount == (if (oxygen15) 4 else 5) }
+        val drawNumber = renderer.declaredMethods.single { it.name == "drawNumber" && it.parameterCount == 5 }
         runCatching { ModernHookRuntime.requireModule().deoptimize(drawNumber) }
-        ModernHookRegistry.installCompat("$TAG:number", drawNumber, object : ScopedTintHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
+        ModernHookRegistry.installFast("$TAG:number", drawNumber, HookInterceptor(
+            before = fun(param: HookCall) {
                 if (!enabled()) return
                 // drawNumber(Canvas, int count, DrawParams, Boolean, View host) — the last arg is
                 // the host BubbleTextView.
-                val color = iconColor(param.args.getOrNull(4)) ?: drawParamsColor(param.args[2]) ?: return
+                val color = iconColor(param.argOrNull(4)) ?: drawParamsColor(param[2]) ?: return
                 val pill = numberPill(param.thisObject) ?: return
                 tint(param, pill, color)
                 textColor(param, param.thisObject, color)
-            }
-
-            override fun afterHookedMethod(param: MethodHookParam) {
-                super.afterHookedMethod(param)
-            }
-        })
+            },
+        ))
     }
 
     // Big folders paint a notification dot per previewed app via BigFolderNumBadgeRender, which    // builds its own DotRenderer$DrawParams (no host view) and never sees the app's icon color. We
@@ -198,54 +204,45 @@ internal object LauncherNotificationDotColorHooker {
                 it.parameterTypes[1].name.endsWith("PreviewItemDrawingParams")
         }
         runCatching { ModernHookRuntime.requireModule().deoptimize(drawDot) }
-        ModernHookRegistry.installCompat("$TAG:big-folder-dot-color", drawDot, object : ScopedTintHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
+        ModernHookRegistry.installFast("$TAG:big-folder-dot-color", drawDot, HookInterceptor(
+            before = fun(param: HookCall) {
                 if (!enabled()) return
-                val params = param.args[1] ?: return
+                val params = param[1] ?: return
                 val item = ModernReflect.getObjectField(params, "item") ?: return
                 val info = ModernReflect.getObjectField(item, "bitmap") ?: return
                 val color = ModernReflect.getIntField(info, "color")
                 if (color == 0 || color == -0x1000000) return
                 pendingFolderDotColor.set(scrim(color))
-            }
-
-            override fun afterHookedMethod(param: MethodHookParam) {
+            },
+            after = fun(param: HookCall) {
                 pendingFolderDotColor.remove()
-            }
-        })
+            },
+        ))
 
         val render = ModernReflect.findClass(BIG_FOLDER_NUM_BADGE, loader)
-        val draw = render.declaredMethods.single { it.name == "draw" && it.parameterCount == (if (oxygen15) 3 else 4) }
+        val draw = render.declaredMethods.single { it.name == "draw" && it.parameterCount == 4 }
         val drawNumber = render.declaredMethods.single {
-            it.name == "drawNumberForBigFolderItem" && it.parameterCount == (if (oxygen15) 4 else 6)
+            it.name == "drawNumberForBigFolderItem" && it.parameterCount == 6
         }
         runCatching { ModernHookRuntime.requireModule().deoptimize(draw) }
         runCatching { ModernHookRuntime.requireModule().deoptimize(drawNumber) }
-        ModernHookRegistry.installCompat("$TAG:big-folder-dot", draw, object : ScopedTintHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
+        ModernHookRegistry.installFastMigrating("$TAG:big-folder-dot", draw, 0, HookInterceptor(
+            before = fun(param: HookCall) {
                 if (!enabled()) return
                 val color = pendingFolderDotColor.get() ?: return
-                val drawable = resolveDotDrawable(loader) ?: return
+                val drawable = resolveDotDrawable() ?: return
                 tint(param, drawable, color)
-            }
-
-            override fun afterHookedMethod(param: MethodHookParam) {
-                super.afterHookedMethod(param)
-            }
-        })
-        ModernHookRegistry.installCompat("$TAG:big-folder-number", drawNumber, object : ScopedTintHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
+            },
+        ))
+        ModernHookRegistry.installFast("$TAG:big-folder-number", drawNumber, HookInterceptor(
+            before = fun(param: HookCall) {
                 if (!enabled()) return
                 val color = pendingFolderDotColor.get() ?: return
                 val pill = numberPill(param.thisObject) ?: return
                 tint(param, pill, color)
                 textColor(param, param.thisObject, color)
-            }
-
-            override fun afterHookedMethod(param: MethodHookParam) {
-                super.afterHookedMethod(param)
-            }
-        })
+            },
+        ))
     }
 
     // A folder icon aggregates several apps; its notification dot belongs to whichever app inside
@@ -257,52 +254,38 @@ internal object LauncherNotificationDotColorHooker {
         val folderIcon = ModernReflect.findClass(FOLDER_ICON, loader)
         val drawDot = folderIcon.declaredMethods.single { it.name == "drawDot" && it.parameterTypes.size == 1 }
         runCatching { ModernHookRuntime.requireModule().deoptimize(drawDot) }
-        ModernHookRegistry.installCompat("$TAG:folder-icon-dot", drawDot, object : ScopedTintHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
+        ModernHookRegistry.installFast("$TAG:folder-icon-dot", drawDot, HookInterceptor(
+            before = fun(param: HookCall) {
                 if (!enabled()) return
                 val host = param.thisObject ?: return
                 val color = folderDotColor(host) ?: return
                 // Both the plain dot (draw) and the number pill (drawNumber) read from the renderer,
                 // so tint both for the duration of the draw.
-                val drawable = resolveDotDrawable(loader)
+                val drawable = resolveDotDrawable()
                 tint(param, drawable, color)
                 val pill = numberPill(ModernReflect.getObjectField(host, "mDotRenderer"))
                 tint(param, pill, color)
                 val renderer = ModernReflect.getObjectField(host, "mDotRenderer")
                 textColor(param, renderer, color)
-            }
-
-            override fun afterHookedMethod(param: MethodHookParam) {
-                super.afterHookedMethod(param)
-            }
-        })
+            },
+        ))
     }
 
     // Restore only state changed by this invocation, including nested folder draws and failures.
-    private abstract class ScopedTintHook : ModernMethodHook() {
-        private val restores = java.util.Collections.synchronizedMap(
-            java.util.IdentityHashMap<MethodHookParam, MutableList<() -> Unit>>()
-        )
+    private fun tint(param: HookCall, drawable: Drawable?, color: Int) {
+        drawable ?: return
+        val original = drawable.colorFilter
+        param.onExit { drawable.colorFilter = original }
+        drawable.colorFilter = PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
+    }
 
-        protected fun tint(param: MethodHookParam, drawable: Drawable?, color: Int) {
-            drawable ?: return
-            val original = drawable.colorFilter
-            restores.getOrPut(param) { mutableListOf() }.add { drawable.colorFilter = original }
-            drawable.colorFilter = PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
+    private fun textColor(param: HookCall, renderer: Any?, color: Int) {
+        renderer ?: return
+        val original = ModernReflect.getIntField(renderer, "mBadgeNumTextColor")
+        param.onExit {
+            ModernReflect.setIntField(renderer, "mBadgeNumTextColor", original)
         }
-
-        protected fun textColor(param: MethodHookParam, renderer: Any?, color: Int) {
-            renderer ?: return
-            val original = ModernReflect.getIntField(renderer, "mBadgeNumTextColor")
-            restores.getOrPut(param) { mutableListOf() }.add {
-                ModernReflect.setIntField(renderer, "mBadgeNumTextColor", original)
-            }
-            setTextColorForBg(renderer, color)
-        }
-
-        override fun afterHookedMethod(param: MethodHookParam) {
-            restores.remove(param)?.asReversed()?.forEach { restore -> runCatching { restore() } }
-        }
+        setTextColorForBg(renderer, color)
     }
 
     // Resolve the first notified app inside the folder, then return its (scrimmed) dominant color.
@@ -465,14 +448,9 @@ internal object LauncherNotificationDotColorHooker {
         runCatching { ModernReflect.setIntField(renderer, "mBadgeNumTextColor", textColor) }
     }
 
-    private fun resolveDotDrawable(loader: ClassLoader): Drawable? {
+    private fun resolveDotDrawable(): Drawable? {
         dotDrawable?.let { return it }
         dotDrawable = runCatching {
-            if (oxygen15 || SystemAdaptationDetector.current() == SystemAdaptationVersion.ColorOs16) {
-                val cache = ModernReflect.findClass("com.android.common.util.CacheUtils", loader)
-                val instance = cache.getDeclaredField("INSTANCE").get(null)
-                return@runCatching cache.getDeclaredMethod("getDotDrawable").invoke(instance) as? GradientDrawable
-            }
             readDotDrawable?.invoke()
         }.getOrNull()
         return dotDrawable
