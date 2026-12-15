@@ -38,7 +38,6 @@ internal object SoftwareUpdateFeatureItems {
         Item(SoftwareUpdateFeature.BlockSystemFiles, R.string.ota_block_files_title, R.string.ota_block_files_summary),
     )
     val automatic = listOf(
-        Item(SoftwareUpdateFeature.VpnSystemFiles, R.string.ota_vpn_files_title, R.string.ota_vpn_files_summary),
         Item(SoftwareUpdateFeature.DisableAutoDownload, R.string.ota_disable_download_title, R.string.ota_disable_download_summary),
         Item(SoftwareUpdateFeature.DisableNightInstall, R.string.ota_disable_night_title, R.string.ota_disable_night_summary),
         Item(SoftwareUpdateFeature.HideRecommendations, R.string.ota_hide_recommendations_title, R.string.ota_hide_recommendations_summary),
@@ -77,16 +76,12 @@ internal fun SoftwareUpdateFeaturesPage() {
         }
     }
 
-    val oxygen15 = com.mi.onextbox.ui.common.rememberSystemAdaptationVersion() == com.mi.onextbox.lsp.SystemAdaptationVersion.OxygenOs15
     listOf(
         R.string.ota_checks_group to SoftwareUpdateFeatureItems.checks,
         R.string.ota_blocking_group to SoftwareUpdateFeatureItems.blocking,
         R.string.ota_automatic_group to SoftwareUpdateFeatureItems.automatic,
         R.string.ota_information_group to SoftwareUpdateFeatureItems.information,
-    ).forEach { (heading, group) ->
-        val items = if (oxygen15)
-            group.filter { it.feature in SoftwareUpdateSettings.oxygen15Features } else group.filterNot { it.feature == SoftwareUpdateFeature.VpnSystemFiles }
-        if (items.isEmpty()) return@forEach
+    ).forEach { (heading, items) ->
         SettingsSection(title = stringResource(heading))
         SettingsGroup {
             items.forEachIndexed { index, item ->
