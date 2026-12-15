@@ -51,37 +51,42 @@ internal object AospVolumeCallbackBridge {
                 HookLog.i("ONextBox-AospVolume", "Native volume state delivery failed: $error")
             }
         }
-        methods.forEach { method ->
-            ModernHookRegistry.installFast("aosp-volume:dispatcher:state:${method.parameterCount}", method,
-                XposedInterface.Hooker { chain ->
-                    val result = chain.proceed()
-                    runCatching {
-                        val listeners = callbackMap.get(chain.thisObject) as Map<*, *>
-                        val source = chain.getArg(0)
-                        val targets = listeners.entries.filter { shouldForward(producer.isInstance(it.key), source != null) }
-                        if (targets.isNotEmpty()) {
-                            val snapshot = copy.invoke(source)
-                            targets.forEach { entry ->
-                                val target = entry.key
-                                val handler = entry.value as Handler
-                                handler.post {
-                                    HotReloadLifecycle.withHook(fallback = {}, action = {
-                                        // destroy() may unregister the subscriber before this runs.
-                                        if (listeners[target] === handler) {
-                                            runCatching {
+        try {
+            methods.forEach { method ->
+                ModernHookRegistry.installFast("aosp-volume:dispatcher:state:${method.parameterCount}", method,
+                    XposedInterface.Hooker { chain ->
+                        val result = chain.proceed()
+                        runCatching {
+                            val listeners = callbackMap.get(chain.thisObject) as Map<*, *>
+                            val source = chain.getArg(0)
+                            val targets = AospVolumeCallbackMethods.snapshot<Handler>(listeners.entries) {
+                                shouldForward(producer.isInstance(it), source != null)
+                            }
+                            if (targets.isNotEmpty()) {
+                                val snapshot = copy.invoke(source)
+                                targets.forEach { (target, handler) ->
+                                    handler.post {
+                                        HotReloadLifecycle.withHook(fallback = {}, action = {
+                                            // destroy() may unregister the subscriber before this runs.
+                                            runCatching deliver@{
+                                                if (listeners[target] !== handler) return@deliver
                                                 update.invoke(target, snapshot)
                                                 if (delivered.compareAndSet(false, true)) {
                                                     HookLog.i("ONextBox-AospVolume", "Native volume live state delivered")
                                                 }
                                             }.onFailure(::reportFailure)
-                                        }
-                                    })
+                                        })
+                                    }
                                 }
                             }
-                        }
-                    }.onFailure(::reportFailure)
-                    result
-                })
+                        }.onFailure(::reportFailure)
+                        result
+                    })
+            }
+        } catch (error: Throwable) {
+            // Never leave only some dispatcher overloads installed after a failed proxy.
+            ModernHookRegistry.unhookPrefix("aosp-volume:dispatcher:state:")
+            throw error
         }
         installed = true
         // Initial-state delivery already invokes the one-argument callback on this ROM.

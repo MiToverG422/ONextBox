@@ -4,6 +4,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AospVolumeCallbackBridgeTest {
+    @Test fun reusedArrayMapEntryIsCopiedBeforeIteratorAdvances() {
+        val cursor = object : Map.Entry<String, Any> {
+            override var key = "first"
+            override var value: Any = 1
+        }
+        val entries = sequence {
+            yield(cursor)
+            cursor.key = "second"
+            cursor.value = 2
+            yield(cursor)
+            cursor.key = "invalid"
+            cursor.value = "not a handler"
+            yield(cursor)
+        }.asIterable()
+        val snapshot = AospVolumeCallbackMethods.snapshot<Int>(entries) { true }
+        assertEquals(listOf("first" to 1, "second" to 2), snapshot)
+    }
+
     @Test fun onlyNativeProducerReceivesNonNullState() {
         assertTrue(AospVolumeCallbackBridge.shouldForward(true, true))
         assertFalse(AospVolumeCallbackBridge.shouldForward(false, true))
