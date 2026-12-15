@@ -8,6 +8,7 @@ import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import io.github.libxposed.api.XposedInterface
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -18,44 +19,74 @@ internal object AodScreenshotHooker {
     private fun enabled() = LspConfig.isKeyguardFeatureEnabledXposed(KeyguardFeature.AodScreenshot)
 
     fun hook(loader: ClassLoader) {
-        hook(loader, "com.oplus.screenshot.common.core.ScreenshotRequest",
-            "com.oplus.screenshot.screenshot.task.TaskCapture", "com.oplus.screenshot.common.utils.l")
+        SystemUiHookActivation.installReversible(
+            "capture:aod-service", setOf(KeyguardFeature.AodScreenshot.key), ::enabled,
+            legacyTarget = {
+                (it.declaringClass.name == "com.oplus.screenshot.screenshot.task.TaskCapture" && it.name == "e") ||
+                    (it.declaringClass.name == "com.oplus.screenshot.common.utils.l" && it.name == "a")
+            },
+        ) {
+            runCatching { install(resolve(loader)) }
+                .onSuccess { HookLog.i(TAG, "Installed screenshot-service AOD capture gate") }
+                .onFailure { HookLog.w(TAG, "Unavailable screenshot-service AOD gate, stock handling retained", it) }
+        }
     }
 
-    fun hookOxygen15(loader: ClassLoader) = hook(loader, "n4.c", "ib.d", "c5.o", "O", "k", "p")
-
-    fun hookColorOs16(loader: ClassLoader) {
-        hook(loader, "com.oplus.screenshot.common.core.e",
-            "com.oplus.screenshot.screenshot.task.d", "com.oplus.screenshot.common.utils.p")
+    private class Targets(
+        val execute: Method,
+        val screenOn: Method,
+        val read: (Any) -> AodRequest?,
+    ) {
+        init {
+            require(!Modifier.isStatic(execute.modifiers) && execute.returnType == Void.TYPE)
+            require(Modifier.isStatic(screenOn.modifiers) && screenOn.returnType == Boolean::class.javaPrimitiveType)
+        }
     }
 
-    private fun hook(loader: ClassLoader, requestName: String, captureName: String, screenName: String,
-        source: String = "V", context: String = "o", display: String = "t") {
-        if (!enabled()) return
-        runCatching { install(loader, requestName, captureName, screenName, source, context, display) }
-            .onSuccess { HookLog.i(TAG, "Installed screenshot-service AOD capture gate") }
-            .onFailure { HookLog.w(TAG, "Unavailable screenshot-service AOD gate, stock handling retained", it) }
+    private fun resolve(loader: ClassLoader): Targets {
+        val request = Reflect.findClassIfExists("com.oplus.screenshot.common.core.ScreenshotRequest", loader)
+            ?: return resolveInline(loader)
+        val capture = Reflect.findClass("com.oplus.screenshot.screenshot.task.TaskCapture", loader)
+        val screen = Reflect.findClass("com.oplus.screenshot.common.utils.l", loader)
+        fun getter(name: String, result: Class<*>) = request.getDeclaredMethod(name).apply {
+            require(!Modifier.isStatic(modifiers) && returnType == result)
+            isAccessible = true
+        }
+        val source = getter("V", String::class.java)
+        val service = getter("o", Service::class.java)
+        val display = getter("t", Display::class.java)
+        return Targets(capture.getDeclaredMethod("e", request), screen.getDeclaredMethod("a", Context::class.java)) {
+            val context = service.invoke(it) as? Service ?: return@Targets null
+            val target = display.invoke(it) as? Display ?: return@Targets null
+            AodRequest(context, target, source.invoke(it) as? String)
+        }
     }
 
-    private fun install(loader: ClassLoader, requestName: String, captureName: String, screenName: String,
-        sourceMethod: String, contextMethod: String, displayMethod: String) {
-        val requestClass = Reflect.findClass(requestName, loader)
-        val captureClass = Reflect.findClass(captureName, loader)
-        val screenUtil = Reflect.findClass(screenName, loader)
-        // Runtime class and method names.
-        // C16 16.15.18 and C17 use the same scoped capture flow with different class names.
-        val sourceGetter = requestClass.getDeclaredMethod(sourceMethod).apply { isAccessible = true }
-        val contextGetter = requestClass.getDeclaredMethod(contextMethod).apply { isAccessible = true }
-        val displayGetter = requestClass.getDeclaredMethod(displayMethod).apply { isAccessible = true }
-        val execute = captureClass.getDeclaredMethod("e", requestClass)
-        val screenOn = screenUtil.getDeclaredMethod("a", Context::class.java)
-        check(sourceGetter.returnType == String::class.java &&
-            contextGetter.returnType == Service::class.java &&
-            displayGetter.returnType == Display::class.java &&
-            listOf(sourceGetter, contextGetter, displayGetter, execute).none { Modifier.isStatic(it.modifiers) } &&
-            execute.returnType == Void.TYPE && Modifier.isStatic(screenOn.modifiers) &&
-            screenOn.returnType == Boolean::class.javaPrimitiveType) { "Unknown screenshot contract" }
+    // Screenshot 17.11.10 inlines all three getters. Read the request's actual
+    // service and display so an unrelated screen-state check cannot inherit it.
+    private fun resolveInline(loader: ClassLoader): Targets {
+        val request = Reflect.findClass("sm2", loader)
+        val capture = Reflect.findClass("com.oplus.screenshot.screenshot.task.b", loader)
+        val screen = Reflect.findClass("xl3", loader)
+        val host = Reflect.findClass("er2", loader)
+        fun field(owner: Class<*>, name: String, expected: Class<*>) = owner.getDeclaredField(name).apply {
+            require(!Modifier.isStatic(modifiers) && type == expected)
+            isAccessible = true
+        }
+        val session = field(request, "a", host)
+        val service = field(host, "a", Service::class.java)
+        val display = field(request, "T", Display::class.java)
+        val source = field(request, "n", String::class.java)
+        return Targets(capture.getDeclaredMethod("d", request), screen.getDeclaredMethod("K", Context::class.java)) {
+            val context = service.get(session.get(it) ?: return@Targets null) as? Service ?: return@Targets null
+            val target = display.get(it) as? Display ?: return@Targets null
+            AodRequest(context, target, source.get(it) as? String)
+        }
+    }
 
+    private fun install(targets: Targets) {
+        val execute = targets.execute
+        val screenOn = targets.screenOn
         val scope = CaptureRequestScope<AodRequest>()
         val logged = AtomicBoolean()
         // ScreenUtil is small enough to be AOT-inlined, deoptimize only its verified caller.
@@ -79,10 +110,7 @@ internal object AodScreenshotHooker {
             "capture:aod-service:" + execute.toGenericString(), execute, XposedInterface.Hooker { chain ->
                 val active = runCatching {
                     val request = chain.getArg(0) ?: return@runCatching null
-                    val source = sourceGetter.invoke(request) as? String
-                    val context = contextGetter.invoke(request) as? Context ?: return@runCatching null
-                    val display = displayGetter.invoke(request) as? Display ?: return@runCatching null
-                    AodRequest(context, display, source).takeIf { it.allowed() }
+                    targets.read(request)?.takeIf { it.allowed() }
                 }.getOrNull()
                 scope.withValue(active) { chain.proceed() }
             },

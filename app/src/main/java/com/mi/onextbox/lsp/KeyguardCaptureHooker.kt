@@ -1,11 +1,12 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.app.KeyguardManager
 import android.os.HandlerThread
 import android.os.Looper
 import com.mi.onextbox.lsp.LspConfig.KeyguardFeature
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Method
@@ -40,26 +41,6 @@ internal object KeyguardCaptureHooker {
         install("recorder quick panel") { installRecorderQuickPanel() }
     }
 
-    fun hookOxygen15ScreenshotPolicy(loader: ClassLoader) {
-        if (LspConfig.isKeyguardFeatureEnabledXposed(KeyguardFeature.AodScreenshot)) {
-            install("OOS15 hardware-key AOD screenshot") { installAodScreenshot(loader) }
-        }
-    }
-
-    fun hookOxygen15Recorder(loader: ClassLoader) {
-        if (recordingEnabled()) install("OOS15 recorder screen-off events") {
-            installRecorderEvents(loader, "x3.i", setOf("x3.b", "x3.g", "x3.k"))
-        }
-    }
-
-    fun hookColorOs16Recorder(loader: ClassLoader) {
-        if (!recordingEnabled()) return
-        install("C16 recorder screen-off events") {
-            installRecorderEvents(loader, "t4.i", setOf("t4.b", "t4.g", "t4.k"))
-        }
-        install("C16 recorder quick panel") { installRecorderQuickPanel() }
-    }
-
     private inline fun install(label: String, block: () -> Unit) {
         runCatching(block)
             .onSuccess { HookLog.i(TAG, "Installed $label") }
@@ -80,21 +61,21 @@ internal object KeyguardCaptureHooker {
                 it.parameterTypes[0].name == "com.android.server.policy.PhoneWindowManager" &&
                 it.parameterTypes[1] == HandlerThread::class.java
         }
-        ModernHookRegistry.installCompat("capture:aod:" + init.toGenericString(), init, object : ModernMethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
+        ModernHookRegistry.installFast("capture:aod:" + init.toGenericString(), init, HookInterceptor(
+            after = fun(param: HookCall) {
                 if (param.throwable != null ||
                     !LspConfig.isKeyguardFeatureEnabledXposed(KeyguardFeature.AodScreenshot)) return
                 val owner = param.thisObject ?: return
                 if (enabledField.getBoolean(owner)) return // Already supported by the ROM.
-                val pwm = param.args[0] ?: return
-                val thread = param.args[1] as? HandlerThread ?: return
+                val pwm = param[0] ?: return
+                val thread = param[1] as? HandlerThread ?: return
                 val handler = constructor.newInstance(owner, thread.looper)
                 pwmField.set(owner, pwm)
                 handlerField.set(owner, handler)
                 enabledField.setBoolean(owner, true) // Publish only after both dependencies exist.
                 HookLog.i(TAG, "Enabled stock AOD power + volume-down screenshot flow")
-            }
-        })
+            },
+        ))
     }
 
     private fun installProjection(loader: ClassLoader) {
