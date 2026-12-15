@@ -5,8 +5,11 @@ import android.content.Context
 import android.graphics.Canvas
 import android.view.View
 import com.mi.onextbox.diagnostics.RuntimeDiagnostics
+import com.mi.onextbox.lsp.compat.HookActivationScope
+import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
+import com.mi.onextbox.lsp.compat.ModernHotReloadSession
 import com.mi.onextbox.lsp.compat.ModernReflect
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Constructor
@@ -20,33 +23,37 @@ internal object CouiDividerHooker {
     private const val RECYCLER = "androidx.recyclerview.widget.RecyclerView"
     private const val COUI_RECYCLER = "androidx.recyclerview.widget.COUIRecyclerView"
 
+    private val registered = ConcurrentHashMap.newKeySet<String>()
+
     fun hook(packageName: String, loader: ClassLoader, apkPath: String, systemUi: Boolean) {
         if (packageName == "android" || packageName == "system" || packageName == "com.mi.onextbox") return
-        val installHooks = {
-            RuntimeDiagnostics.measure("CouiDividerHooker.hook") { install(packageName, loader, apkPath) }
-        }
-        if (systemUi) {
-            // Package-ready callbacks also report isolated clock and UI-engine loaders
-            // inside SystemUI. Those loaders must not install the process-wide View hook while off.
-            val state = CouiDividerViewHooker.STATE
-            val key = if (packageName == "com.android.systemui") state else "$state:$packageName@${System.identityHashCode(loader)}"
-            SystemUiHookActivation.install(key, setOf(CouiDividerSettings.ENABLED), CouiDividerSettings::enabledXposed,
-                legacyTarget = if (key == state) null else { target ->
+        val state = CouiDividerViewHooker.STATE
+        val key = if (systemUi && packageName == "com.android.systemui") state else "$state:$packageName@${System.identityHashCode(loader)}"
+        if (!registered.add(key)) return
+        // Only one package owns the shared View constructor and clip listeners.
+        // A plugin can arrive before the primary package in the same process.
+        if (registered.add("$state:views")) {
+            SystemUiHookActivation.installReversible("$state:views", setOf(CouiDividerSettings.ENABLED),
+                CouiDividerSettings::enabledXposed, legacyTarget = { target ->
                     target is Constructor<*> && target.declaringClass == View::class.java && target.parameterCount == 4
                 },
-            ) {
-                ApkDexSession.withSession(apkPath) { installHooks() }
+            ) { late -> CouiDividerViewHooker.hook(loader, late) }
+        }
+        SystemUiHookActivation.installReversible(key, setOf(CouiDividerSettings.ENABLED),
+            CouiDividerSettings::enabledXposed, legacyTarget = { target ->
+                target is Constructor<*> && target.declaringClass == View::class.java && target.parameterCount == 4
+            },
+        ) { late ->
+            ApkDexSession.withSession(apkPath) {
+                RuntimeDiagnostics.measure("CouiDividerHooker.hook") { install(packageName, loader, apkPath, late) }
             }
-        } else {
-            installHooks()
         }
     }
 
-    private fun install(packageName: String, loader: ClassLoader, apkPath: String) {
+    private fun install(packageName: String, loader: ClassLoader, apkPath: String, late: Boolean) {
+        val activation = checkNotNull(HookActivationScope.current)
         val prefix = "$TAG@$packageName@${System.identityHashCode(loader)}:"
         CouiPreferenceDividerHooker.hook(loader, apkPath, prefix)
-        runCatching { CouiDividerViewHooker.hook() }
-            .onFailure { HookLog.w(TAG, "COUI divider view hooks unavailable in $packageName", it) }
         ModernReflect.findClassIfExists("com.coui.appcompat.utils.COUIDividerHelper", loader)?.let { helper ->
             runCatching {
                 val owner = helper.declaredFields.single { it.type == View::class.java }.apply { isAccessible = true }
@@ -92,8 +99,7 @@ internal object CouiDividerHooker {
             targets.distinctBy { it.method }.forEach(::install)
 
             val inspected = ConcurrentHashMap.newKeySet<Class<*>>()
-            fun inspect(decoration: Any?) {
-                val type = decoration?.javaClass ?: return
+            fun inspect(type: Class<*>) {
                 if (!inspected.add(type)) return
                 runCatching {
                     val resolved = CouiDividerTargets.resolveDecoration(type, recycler)
@@ -101,9 +107,23 @@ internal object CouiDividerHooker {
                         it.method.declaringClass.name.startsWith("androidx.recyclerview.widget.") ||
                             it.method.declaringClass.name.startsWith("com.coui.appcompat.preference.")
                     }) return
-                    resolved.forEach(::install)
+                    activation.run { resolved.forEach(::install) }
                 }.onFailure { HookLog.w(TAG, "Divider instance unavailable in $packageName", it) }
             }
+            // Runtime-only decoration subclasses must be replayed before hook coverage is checked.
+            val decorationKey = prefix + "decorations"
+            if (HotReloadLifecycle.isStaging && !HotReloadLifecycle.hasRestoredState(decorationKey)) {
+                // v5 added decoration callbacks while scrolling, without saving their owners.
+                // Recover only this loader's actual draw targets. The resolver below still
+                // verifies their COUI hierarchy and the RecyclerView parameter type.
+                ModernHotReloadSession.current?.previousTargets?.asSequence()
+                    ?.filter { it.declaringClass.classLoader === recycler.classLoader &&
+                        it.parameterCount in 2..3 && it.parameterTypes[0] == Canvas::class.java }
+                    ?.map { it.declaringClass }?.distinct()?.forEach(::inspect)
+            }
+            HotReloadLifecycle.registerReplay(decorationKey,
+                capture = { inspected.toTypedArray() },
+                replay = { saved -> (saved as? Array<*>)?.filterIsInstance<Class<*>>()?.forEach(::inspect) })
             recycler.declaredMethods.filter { method ->
                 val args = method.parameterTypes
                 method.returnType == Void.TYPE && args.isNotEmpty() && args.size <= 2 &&
@@ -111,7 +131,7 @@ internal object CouiDividerHooker {
                     (args.size == 1 || args[1] == Int::class.javaPrimitiveType)
             }.forEach { method ->
                 ModernHookRegistry.installFast(prefix + "register:" + method.toGenericString(), method,
-                    XposedInterface.Hooker { chain -> inspect(chain.args[0]); chain.proceed() })
+                    XposedInterface.Hooker { chain -> chain.args[0]?.javaClass?.let(::inspect); chain.proceed() })
             }
             val seenViews = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
             val lists = recycler.declaredFields.filter { List::class.java.isAssignableFrom(it.type) }
@@ -122,11 +142,16 @@ internal object CouiDividerHooker {
                         XposedInterface.Hooker { chain ->
                             val view = chain.thisObject
                             if (view != null && synchronized(seenViews) { seenViews.add(view) }) {
-                                lists.forEach { field -> runCatching { (field.get(view) as? List<*>)?.forEach(::inspect) } }
+                                lists.forEach { field -> runCatching { (field.get(view) as? List<*>)?.forEach { it?.javaClass?.let(::inspect) } } }
                             }
                             chain.proceed()
                         })
                 }
+            fun invalidateLists() {
+                SystemUiWindowViews.find(loader, recycler::isInstance).forEach(View::invalidate)
+            }
+            if (late) HotReloadLifecycle.afterCommit(::invalidateLists)
+            activation.own { if (!HotReloadLifecycle.isRetiring) invalidateLists() }
             // Invalidate callers that may already contain an inlined divider drawing method.
             val callers = listOfNotNull(recycler, couiRecycler) + (couiRecycler?.declaredClasses?.toList() ?: emptyList()) +
                 (couiRecycler?.declaredFields?.map { it.type } ?: emptyList()).filter { it.name.startsWith("androidx.recyclerview.widget.") }

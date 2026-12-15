@@ -40,7 +40,10 @@ internal object CouiPreferenceDividerHooker {
                             } else null
                             if (context != null && CouiDividerHooker.isSystemContext(context)) false else chain.proceed()
                         })
-                    method.declaringClass.declaredMethods.filter { !Modifier.isAbstract(it.modifiers) }.forEach {
+                    method.declaringClass.declaredMethods.filter {
+                        !Modifier.isAbstract(it.modifiers) && (it == method || it.name == "onBindViewHolder" ||
+                            it.parameterTypes.contains(android.graphics.Canvas::class.java))
+                    }.forEach {
                         runCatching { ModernHookRuntime.requireModule().deoptimize(it) }
                     }
                 }.onFailure { HookLog.w("ONextBox-CouiDividers", "Preference divider unavailable: ${method.declaringClass.name}", it) }

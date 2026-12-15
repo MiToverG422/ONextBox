@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewTreeObserver
 import com.mi.onextbox.R
 import com.mi.onextbox.lsp.compat.AdaptationHookGate
+import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHotReloadSession
@@ -20,7 +21,13 @@ internal object CouiDividerViewHooker {
     private val dividers = WeakHashMap<View, DividerClip>()
     private const val ANDROID = "http://schemas.android.com/apk/res/android"
 
-    init {
+    private val known = WeakHashMap<View, Boolean>()
+    private val backgroundResource by lazy {
+        runCatching { View::class.java.getDeclaredField("mBackgroundResource").apply { isAccessible = true } }.getOrNull()
+    }
+
+    fun hook(loader: ClassLoader, late: Boolean) {
+        val activation = checkNotNull(HookActivationScope.current)
         HotReloadLifecycle.register(STATE,
             capture = { synchronized(dividers) { dividers.keys.toTypedArray() } },
             detach = {
@@ -28,9 +35,10 @@ internal object CouiDividerViewHooker {
                     .forEach { (view, clip) -> clip.dispose(view) }
             },
             restore = { saved -> (saved as? Array<*>)?.filterIsInstance<View>()?.forEach(::watch) })
-    }
-
-    fun hook() {
+        if (late) HotReloadLifecycle.afterCommit {
+            synchronized(dividers) { known.keys.toList() }.forEach(::watch)
+            SystemUiWindowViews.find(loader, ::isExistingDivider).forEach(::watch)
+        }
         ModernHotReloadSession.current?.retireLegacyFirstSlot(View::class.java.getDeclaredMethod("draw", Canvas::class.java))
         View::class.java.declaredConstructors.filter {
             it.parameterTypes.contentEquals(arrayOf(Context::class.java, AttributeSet::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType))
@@ -43,7 +51,7 @@ internal object CouiDividerViewHooker {
                         val attrs = chain.args[1] as? AttributeSet
                         if (view != null && attrs != null && CouiDividerViewRules.isSimpleView(view.javaClass.name) &&
                             CouiDividerHooker.isSystemContext(view.context)) {
-                            rememberDivider(view, attrs)
+                            if (activation.active) rememberDivider(view, attrs, activation)
                         }
                     }
                     result
@@ -51,7 +59,19 @@ internal object CouiDividerViewHooker {
         }
     }
 
-    private fun rememberDivider(view: View, attrs: AttributeSet) {
+    private fun isExistingDivider(view: View): Boolean {
+        if (!CouiDividerViewRules.isSimpleView(view.javaClass.name)) return false
+        val layout = view.layoutParams ?: return false
+        if (!CouiDividerViewRules.isDividerView(view.javaClass.name, layout.width, layout.height,
+                view.resources.displayMetrics.density) || !CouiDividerHooker.isSystemContext(view.context)) return false
+        val resource = runCatching { backgroundResource?.getInt(view) }.getOrNull() ?: 0
+        // Dimensions alone are ambiguous (progress bars, spacers). Require a COUI resource.
+        return listOf(resource, view.id).any { id ->
+            id > 0 && runCatching { CouiDividerViewRules.isDividerBackground(view.resources.getResourceEntryName(id)) }.getOrDefault(false)
+        }
+    }
+
+    private fun rememberDivider(view: View, attrs: AttributeSet, activation: HookActivationScope) {
         val raw = attrs.getAttributeValue(ANDROID, "background").orEmpty()
         val backgroundId = attrs.getAttributeResourceValue(ANDROID, "background", 0).takeIf { it != 0 }
             ?: raw.removePrefix("?").removePrefix("@").toIntOrNull() ?: 0
@@ -68,13 +88,14 @@ internal object CouiDividerViewHooker {
             array.recycle()
         }
         if (CouiDividerViewRules.isDividerView(view.javaClass.name, width, height, view.resources.displayMetrics.density)) {
-            watch(view)
+            synchronized(dividers) { if (activation.active) watch(view) }
         }
     }
 
     private fun watch(view: View) {
         synchronized(dividers) {
             if (view in dividers) return
+            known[view] = true
             val clip = DividerClip(view)
             dividers[view] = clip
             view.addOnAttachStateChangeListener(clip)
