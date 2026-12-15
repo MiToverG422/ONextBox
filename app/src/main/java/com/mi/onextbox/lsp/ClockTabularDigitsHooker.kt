@@ -1,11 +1,12 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.os.Handler
 import android.os.Looper
 import android.widget.TextView
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.util.WeakHashMap
 
@@ -67,17 +68,17 @@ internal object ClockTabularDigitsHooker {
             }
             val precedingPeriod = if (HotReloadLifecycle.hasRestoredState(ClockPeriodHooker.VIEWS)) 1 else 0
             for ((name, method) in listOf("update" to update, "measure" to measure)) {
-                ModernHookRegistry.installCompatMigrating(PREFIX + name, method, if (method == update) precedingPeriod else 0, object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFastMigrating(PREFIX + name, method, if (method == update) precedingPeriod else 0, HookInterceptor(
+                    before = fun(param: HookCall) {
                         if (stat.isInstance(param.thisObject)) apply(param.thisObject as TextView)
-                    }
-                })
+                    },
+                ))
             }
-            if (refreshWidth != null) ModernHookRegistry.installCompatMigrating(PREFIX + "width", refreshWidth, 0, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            if (refreshWidth != null) ModernHookRegistry.installFastMigrating(PREFIX + "width", refreshWidth, 0, HookInterceptor(
+                before = fun(param: HookCall) {
                     apply(param.thisObject as TextView, refreshLayout = false)
-                }
-            })
+                },
+            ))
             val bootstrap = Runnable {
                 if (!HotReloadLifecycle.isRetiring && ClockPeriodSettings.tabularDigitsXposed()) runCatching {
                     SystemUiWindowViews.find(loader, stat::isInstance).filterIsInstance<TextView>().forEach { apply(it) }

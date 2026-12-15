@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -7,7 +9,6 @@ import android.view.ViewGroup
 import android.widget.TextView
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.util.WeakHashMap
 
@@ -33,17 +34,17 @@ internal object ClockSecondsLockHooker {
             fun refresh(view: TextView, native: Boolean) {
                 runCatching { apply.invoke(view, native) }
             }
-            ModernHookRegistry.installCompatMigrating(PREFIX + "apply", apply, 0, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFastMigrating(PREFIX + "apply", apply, 0, HookInterceptor(
+                before = fun(param: HookCall) {
                     val view = param.thisObject as TextView
-                    nativeChoices[view] = param.args[0] as Boolean
+                    nativeChoices[view] = param[0] as Boolean
                     if (!restoring && !HotReloadLifecycle.isRetiring && ClockPeriodSettings.secondsLockedXposed()) {
-                        param.args[0] = true
+                        param[0] = true
                     }
-                }
-            })
+                },
+            ))
             HotReloadLifecycle.register(VIEWS,
-                capture = { nativeChoices.toMap() },
+                capture = { LinkedHashMap(nativeChoices) },
                 detach = {
                     bootstrap?.let(main::removeCallbacks)
                     bootstrap = null

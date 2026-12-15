@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -7,7 +9,6 @@ import android.widget.TextView
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import io.github.libxposed.api.XposedInterface
 import java.util.WeakHashMap
@@ -48,35 +49,35 @@ internal object ClockSpacingHooker {
             // Both adapters owned these exact StatClock targets. Digits runs before the body
             // and spacing runs after it, independently of the old live activation order.
             val precedingDigits = if (HotReloadLifecycle.hasRestoredState(ClockTabularDigitsHooker.VIEWS)) 1 else 0
-            ModernHookRegistry.installCompatMigrating(PREFIX + "measure", measure, precedingDigits, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFastMigrating(PREFIX + "measure", measure, precedingDigits, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable != null || !enabled()) return
                     val view = param.thisObject as TextView
                     if (view !in hosts) hosts[view] = Unit
                     val width = compact(view, view.measuredWidth)
                     if (width != view.measuredWidth) {
                         measureText.invokeSpecial(view,
-                            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), param.args[1])
+                            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), param[1])
                     }
                     legacyWidth?.setInt(view, view.measuredWidth)
                     if (!showSeconds.getBoolean(view)) minutes?.setInt(view, view.measuredWidth)
-                }
-            })
-            if (fixedWidth != null) ModernHookRegistry.installCompatMigrating(PREFIX + "seconds-area", fixedWidth, 0, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+                },
+            ))
+            if (fixedWidth != null) ModernHookRegistry.installFastMigrating(PREFIX + "seconds-area", fixedWidth, 0, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable == null && enabled() && stat.isInstance(param.thisObject)) {
                         param.result = compact(param.thisObject as TextView, param.result as Int)
                     }
-                }
-            })
-            if (refreshWidth != null && minutes != null) ModernHookRegistry.installCompatMigrating(PREFIX + "minutes-area", refreshWidth, precedingDigits, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+                },
+            ))
+            if (refreshWidth != null && minutes != null) ModernHookRegistry.installFastMigrating(PREFIX + "minutes-area", refreshWidth, precedingDigits, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable == null && enabled()) {
                         val view = param.thisObject as TextView
                         minutes.setInt(view, compact(view, minutes.getInt(view), ClockSpacingMeasure.minutesText(view.text)))
                     }
-                }
-            })
+                },
+            ))
             val bootstrap = Runnable {
                 if (enabled()) SystemUiWindowViews.find(loader, stat::isInstance).filterIsInstance<TextView>().forEach {
                     hosts[it] = Unit

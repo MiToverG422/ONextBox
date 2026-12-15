@@ -1,11 +1,12 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.os.Handler
 import android.os.Looper
 import android.widget.TextView
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -39,8 +40,8 @@ internal object ClockPeriodHooker {
             val format = type.getDeclaredField("mClockFormat").apply { isAccessible = true }
             val update = type.getDeclaredMethod("updateClock").apply { isAccessible = true }
             fun refresh(view: TextView) { runCatching { update.invoke(view) } }
-            ModernHookRegistry.installCompatMigrating(PREFIX + "format", smallTime, 0, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFastMigrating(PREFIX + "format", smallTime, 0, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable != null || restoring || HotReloadLifecycle.isRetiring || !active(param.thisObject)) return
                     val view = param.thisObject as TextView
                     val formatter = hosts.getOrPut(view) { ClockPeriodFormatter() }
@@ -51,15 +52,15 @@ internal object ClockPeriodHooker {
                         val locale = view.resources.configuration.locales[0] ?: Locale.getDefault()
                         param.result = formatter.format(current, locale, native.toPattern(), settings.format, settings.small)
                     }.onFailure { HookLog.w("ONextBox-ClockPeriod", "Native clock retained after formatting failure", it) }
-                }
-            })
-            ModernHookRegistry.installCompatMigrating(PREFIX + "accessibility", update, 0, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+                },
+            ))
+            ModernHookRegistry.installFastMigrating(PREFIX + "accessibility", update, 0, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable == null && !restoring && !HotReloadLifecycle.isRetiring && active(param.thisObject)) {
                         (param.thisObject as TextView).let { it.contentDescription = it.text.toString() }
                     }
-                }
-            })
+                },
+            ))
             val bootstrap = Runnable {
                 if (!HotReloadLifecycle.isRetiring && ClockPeriodSettings.enabledXposed()) {
                     SystemUiWindowViews.find(loader, ::target).filterIsInstance<TextView>().forEach(::refresh)
