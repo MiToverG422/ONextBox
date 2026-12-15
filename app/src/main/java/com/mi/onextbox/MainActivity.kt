@@ -1,7 +1,5 @@
 package com.mi.onextbox
 
-import com.mi.onextbox.ui.common.observeFeatureCatalog
-import com.mi.onextbox.ui.common.LocalFeatureCatalog
 import androidx.compose.runtime.setValue
 
 import androidx.compose.runtime.getValue
@@ -257,15 +255,6 @@ class MainActivity : ComponentActivity() {
                 LspConfig.setNativeNotifyIconEnabled(this@MainActivity, value)
             }
             var nativeNotifyIconEnabled by nativeNotifyIconEnabledState
-            val nativeNotificationBubblesEnabledState = rememberConfigState(
-                initialLspConfig.nativeNotificationBubblesEnabled,
-            ) { value ->
-                LspConfig.setNativeNotificationBubblesEnabled(
-                    this@MainActivity,
-                    value
-                )
-            }
-            var nativeNotificationBubblesEnabled by nativeNotificationBubblesEnabledState
             val systemUiInternationalNetworkDisplayEnabledState = rememberConfigState(
                 initialLspConfig.systemUiInternationalNetworkDisplayEnabled,
             ) { value ->
@@ -344,12 +333,6 @@ class MainActivity : ComponentActivity() {
                 )
             }
             var gmsRegionRestrictionBypassEnabled by gmsRegionRestrictionBypassEnabledState
-            val extremeRefresh165EnabledState = rememberConfigState(
-                initialLspConfig.extremeRefresh165Enabled,
-            ) { value ->
-                LspConfig.setExtremeRefresh165Enabled(this@MainActivity, value)
-            }
-            var extremeRefresh165Enabled by extremeRefresh165EnabledState
             var permissionMonitorVisible by rememberSaveable {
                 mutableStateOf(false)
             }
@@ -426,15 +409,6 @@ class MainActivity : ComponentActivity() {
                 LspConfig.setAssistantPowerMode(this@MainActivity, value)
             }
             var assistantPowerMode by assistantPowerModeState
-            val assistantGestureCircleEnabledState = rememberConfigState(
-                initialLspConfig.assistantGestureCircleEnabled,
-            ) { value ->
-                LspConfig.setAssistantGestureCircleEnabled(
-                    this@MainActivity,
-                    value
-                )
-            }
-            var assistantGestureCircleEnabled by assistantGestureCircleEnabledState
             val assistantGestureCircleC17EnabledState = rememberConfigState(
                 initialLspConfig.assistantGestureCircleC17Enabled,
             ) { value ->
@@ -467,8 +441,6 @@ class MainActivity : ComponentActivity() {
             }
             fun applyLspConfigSnapshot(snapshot: LspConfig.UiSnapshot) {
                 nativeNotifyIconEnabledState.replaceFromSource(snapshot.nativeNotifyIconEnabled)
-                nativeNotificationBubblesEnabledState.replaceFromSource(snapshot.nativeNotificationBubblesEnabled)
-                extremeRefresh165EnabledState.replaceFromSource(snapshot.extremeRefresh165Enabled)
                 recentTaskRadiusEnabledState.replaceFromSource(snapshot.recentTaskRadiusEnabled)
                 recentTaskRadiusDpState.replaceFromSource(snapshot.recentTaskRadiusDp)
                 aodEnhanceEnabledState.replaceFromSource(snapshot.aodEnhanceEnabled)
@@ -488,7 +460,6 @@ class MainActivity : ComponentActivity() {
                 settingsForceGoogleEntryEnabledState.replaceFromSource(snapshot.settingsForceGoogleEntryEnabled)
                 gmsRegionRestrictionBypassEnabledState.replaceFromSource(snapshot.gmsRegionRestrictionBypassEnabled)
                 assistantPowerModeState.replaceFromSource(snapshot.assistantPowerMode)
-                assistantGestureCircleEnabledState.replaceFromSource(snapshot.assistantGestureCircleEnabled)
                 assistantGestureCircleC17EnabledState.replaceFromSource(snapshot.assistantGestureCircleC17Enabled)
                 assistantNativePowerEnabledState.replaceFromSource(snapshot.assistantNativePowerEnabled)
                 assistantNativeCircleEnabledState.replaceFromSource(snapshot.assistantNativeCircleEnabled)
@@ -595,7 +566,6 @@ class MainActivity : ComponentActivity() {
                 else Density(systemDensity.density * scale, systemDensity.fontScale)
             }
             CompositionLocalProvider(
-                LocalFeatureCatalog provides observeFeatureCatalog(prefs),
                 LocalContext provides localizedUiContext,
                 LocalConfiguration provides localizedUiContext.resources.configuration,
                 LocalResources provides localizedUiContext.resources,
@@ -688,8 +658,6 @@ class MainActivity : ComponentActivity() {
                 },
                 nativeNotifyIconEnabled = nativeNotifyIconEnabled,
                 onNativeNotifyIconEnabledChange = { nativeNotifyIconEnabled = it },
-                nativeNotificationBubblesEnabled = nativeNotificationBubblesEnabled,
-                onNativeNotificationBubblesEnabledChange = { nativeNotificationBubblesEnabled = it },
                 systemUiInternationalNetworkDisplayEnabled =
                     systemUiInternationalNetworkDisplayEnabled,
                 onSystemUiInternationalNetworkDisplayEnabledChange = {
@@ -723,8 +691,6 @@ class MainActivity : ComponentActivity() {
                 onGmsRegionRestrictionBypassEnabledChange = {
                     gmsRegionRestrictionBypassEnabled = it
                 },
-                extremeRefresh165Enabled = extremeRefresh165Enabled,
-                onExtremeRefresh165EnabledChange = { extremeRefresh165Enabled = it },
                 launcherLayoutUnlocked = launcherLayoutUnlocked,
                 onLauncherLayoutUnlockedChange = { enabled ->
                     launcherLayoutUnlocked = enabled
@@ -771,8 +737,6 @@ class MainActivity : ComponentActivity() {
                 onAodSingleClickBlockEnabledChange = { aodSingleClickBlockEnabled = it },
                 assistantPowerMode = assistantPowerMode,
                 onAssistantPowerModeChange = { assistantPowerMode = it },
-                assistantGestureCircleEnabled = assistantGestureCircleEnabled,
-                onAssistantGestureCircleEnabledChange = { assistantGestureCircleEnabled = it },
                 assistantGestureCircleC17Enabled = assistantGestureCircleC17Enabled,
                 onAssistantGestureCircleC17EnabledChange = {
                     assistantGestureCircleC17Enabled = it

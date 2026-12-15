@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun LargeNetworkTypeSettingsRow(drawableLabels: Boolean = false) {
+internal fun LargeNetworkTypeSettingsRow() {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -42,7 +42,7 @@ internal fun LargeNetworkTypeSettingsRow(drawableLabels: Boolean = false) {
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
-    val rows = largeNetworkRows(enabled, artwork, followFont, drawableLabels)
+    val rows = largeNetworkRows(enabled, artwork, followFont)
     FeatureAnimatedRows {
         // Register hidden rows too: their stable transition state must survive
         // until the shrink animation finishes, and start hidden before entry.
@@ -179,13 +179,13 @@ internal fun LargeNetworkTypeSettingsRow(drawableLabels: Boolean = false) {
 
 internal enum class LargeNetworkRow { Main, Position, Artwork, Lte, Font, Bold }
 
-internal fun largeNetworkRows(enabled: Boolean, artwork: Boolean, followFont: Boolean, drawableLabels: Boolean = false) = buildList {
+internal fun largeNetworkRows(enabled: Boolean, artwork: Boolean, followFont: Boolean) = buildList {
     add(LargeNetworkRow.Main)
     if (enabled) {
         add(LargeNetworkRow.Position)
         add(LargeNetworkRow.Artwork)
         if (artwork) add(LargeNetworkRow.Lte)
-        else if (!drawableLabels) {
+        else {
             add(LargeNetworkRow.Font)
             if (followFont) add(LargeNetworkRow.Bold)
         }

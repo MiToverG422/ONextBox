@@ -1,7 +1,6 @@
 package com.mi.onextbox.ui.screens
 
 import com.mi.onextbox.R
-import com.mi.onextbox.lsp.SystemAdaptationVersion
 
 internal object FeatureUpdatesCatalog {
     const val EDITION = "2026-10-29-r1"
@@ -65,8 +64,8 @@ internal object FeatureUpdatesCatalog {
         Overview(R.string.update_channel_title, R.string.update_channel_summary),
     )
 
-    fun items(version: SystemAdaptationVersion): List<Item> {
-        val destinations = featureSearchEntries(version).associateBy { it.title }
+    fun items(): List<Item> {
+        val destinations = FeatureSearchIndex.entries.associateBy { it.title }
         return changes.mapNotNull { change -> destinations[change.title]?.let { Item(change, it) } }
     }
 

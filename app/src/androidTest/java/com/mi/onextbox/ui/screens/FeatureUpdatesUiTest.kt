@@ -10,7 +10,6 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import com.mi.onextbox.R
-import com.mi.onextbox.lsp.SystemAdaptationVersion
 import com.mi.onextbox.ui.settings.SettingsGroup
 import com.mi.onextbox.ui.settings.SettingsToggleRow
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -65,7 +64,7 @@ class FeatureUpdatesUiTest {
             otherTitle = LocalResources.current.getString(R.string.browser_page_title)
             COUITheme {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    FeatureUpdatesContent(FeatureUpdatesCatalog.items(SystemAdaptationVersion.ColorOs17)) { opened = it }
+                    FeatureUpdatesContent(FeatureUpdatesCatalog.items()) { opened = it }
                 }
             }
         }

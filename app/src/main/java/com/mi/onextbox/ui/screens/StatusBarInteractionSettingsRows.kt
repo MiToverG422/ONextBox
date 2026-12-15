@@ -22,7 +22,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun StatusBarInteractionSettingsRows(hasFollowingRow: Boolean = false, oxygen15: Boolean = false) {
+internal fun StatusBarInteractionSettingsRows(hasFollowingRow: Boolean = false) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -43,7 +43,7 @@ internal fun StatusBarInteractionSettingsRows(hasFollowingRow: Boolean = false, 
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
-    val options = StatusBarInteractionFeature.entries.filter { !oxygen15 || it == StatusBarInteractionFeature.RemoveToTopWhitelist }
+    val options = StatusBarInteractionFeature.entries
     options.forEachIndexed { index, feature ->
         val title = when (feature) {
             StatusBarInteractionFeature.DoubleTapToTop -> R.string.feature_status_bar_double_tap_to_top_title

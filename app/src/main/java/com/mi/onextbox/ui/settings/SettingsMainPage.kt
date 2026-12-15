@@ -1,8 +1,5 @@
 package com.mi.onextbox.ui.settings
 
-import com.mi.onextbox.ui.common.LocalFeatureCatalog
-import com.mi.onextbox.ui.common.FeatureCatalogVersion
-import com.mi.onextbox.ui.common.FeatureCatalogPreference
 import com.mi.onextbox.ui.screens.FeatureExpandableVisibility
 import com.mi.onextbox.ui.common.AnimatedDataText
 import androidx.compose.runtime.setValue
@@ -173,6 +170,7 @@ private const val JETPACK_COMPOSE_URL = "https://developer.android.com/jetpack/c
 private const val ANDROIDX_URL = "https://developer.android.com/jetpack/androidx"
 private const val ANDROIDX_PALETTE_URL = "https://developer.android.com/develop/ui/views/graphics/palette-colors"
 private const val MATERIAL_ICONS_URL = "https://developer.android.com/reference/kotlin/androidx/compose/material/icons/package-summary"
+private const val YUKIHOOK_API_URL = "https://github.com/HighCapable/YukiHookAPI"
 private const val XPOSED_API_URL = "https://github.com/libxposed/api"
 private const val GAZE_CAPSULE_URL = "https://github.com/Mocha-Realm/gaze"
 private const val KOTLIN_URL = "https://kotlinlang.org/"
@@ -455,6 +453,9 @@ private fun AboutVersionDetails(
         AboutDetailText("${stringResource(R.string.about_detail_build_time)}: ${BuildConfig.APP_BUILD_TIME}")
         AboutDetailText(
             "${stringResource(R.string.about_detail_build_timestamp)}: ${BuildConfig.APP_BUILD_TIMESTAMP}",
+        )
+        AboutDetailText(
+            "${stringResource(R.string.about_reference_yukihook_api_title)}: ${BuildConfig.YUKIHOOK_VERSION}",
         )
         AboutDetailText(
             "${stringResource(R.string.about_reference_xposed_api_title)}: ${BuildConfig.LIBXPOSED_API_VERSION}",
@@ -1084,7 +1085,7 @@ fun SoftwareUpdateReleaseNotesPage(state: SoftwareUpdateUiState, onOpenFeatureUp
             releaseNotesText = releaseNotesText,
             stateKey = versionSummary,
         )
-        if (onOpenFeatureUpdates != null && availableUpdate == null && LocalFeatureCatalog.current.adaptation != null) {
+        if (onOpenFeatureUpdates != null && availableUpdate == null) {
             SettingsGroup {
                 SettingsCardRow(
                     title = stringResource(R.string.feature_updates_view_features),
@@ -1662,6 +1663,11 @@ fun AboutReferencesPage() {
             url = HIDDEN_API_BYPASS_REPOSITORY_URL,
         ),
         AboutLinkItem(
+            titleRes = R.string.about_reference_yukihook_api_title,
+            summaryRes = R.string.about_reference_yukihook_api_summary,
+            url = YUKIHOOK_API_URL,
+        ),
+        AboutLinkItem(
             titleRes = R.string.about_reference_xposed_api_title,
             summaryRes = R.string.about_reference_xposed_api_summary,
             url = XPOSED_API_URL,
@@ -2099,24 +2105,12 @@ fun AppSettingsPage(
 
     SettingsSection(title = stringResource(R.string.settings_section_general))
     SettingsGroup {
-        val versions = FeatureCatalogVersion.entries
-        val selected = LocalFeatureCatalog.current
-        SettingsWindowDropdownPreference(
-            title = stringResource(R.string.setting_feature_catalog_version),
-            items = versions.map { it.label },
-            selectedIndex = versions.indexOf(selected),
-            onSelectedIndexChange = { index ->
-                val preference = FeatureCatalogPreference
-                preference.preferences(context).edit().putInt(preference.KEY, versions[index].major).apply()
-            },
-        )
-        SettingsDivider()
         SettingsLanguageDropdown(
             title = stringResource(R.string.setting_app_language),
             summary = "",
             selectedLanguageTag = appLanguageTag,
             onLanguageChange = onAppLanguageChange,
-            hasDividerAbove = true,
+            hasDividerAbove = false,
             hasDividerBelow = true,
         )
         SettingsDivider()

@@ -62,7 +62,7 @@ class CameraGalleryRulesTest {
         assertFalse(allowed(mime = null))
     }
 
-    @Test fun cameraHasIndependentScopeCatalogAndResetKeyWithoutAdvertisingC16() {
+    @Test fun cameraHasIndependentScopeCatalogAndResetKey() {
         assertEquals(listOf(CameraGallerySettings.PACKAGE_NAME, GalleryAiRetouchSettings.PACKAGE_NAME), featureRestartPackages(FeaturePageMode.Camera))
         assertTrue(ModuleHotReloadPolicy.supportedPackages.contains(CameraGallerySettings.PACKAGE_NAME))
         val title = R.string.camera_default_gallery_title
@@ -70,8 +70,6 @@ class CameraGalleryRulesTest {
         assertEquals(FeaturePageMode.CameraGeneral, EnabledFeatureCatalog.entries.single { it.title == title }.page)
         assertEquals(listOf(CameraGallerySettings.PACKAGE_NAME), featureRestartPackages(FeaturePageMode.CameraGeneral))
         assertTrue(EnabledFeatureActions().supports(title))
-        assertFalse(ColorOs16FeaturePolicy.isPageAvailable(FeaturePageMode.Camera))
-        assertFalse(featureSearchEntries(SystemAdaptationVersion.ColorOs16).any { it.page == FeaturePageMode.Camera })
         assertEquals(setOf(CameraGallerySettings.FOLLOW_DEFAULT), CameraGallerySettings.keys)
     }
 }

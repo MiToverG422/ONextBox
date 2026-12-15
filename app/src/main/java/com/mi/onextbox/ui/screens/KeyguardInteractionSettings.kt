@@ -63,7 +63,7 @@ private fun KeyguardDisplaySwitch(
 }
 
 @Composable
-internal fun KeyguardInteractionSettings(oxygen15: Boolean = false) {
+internal fun KeyguardInteractionSettings() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
@@ -156,7 +156,6 @@ internal fun KeyguardInteractionSettings(oxygen15: Boolean = false) {
         }
     }
 
-    if (oxygen15) return
     SettingsSection(stringResource(R.string.keyguard_password_group))
     FeatureAnimatedGroup {
         row("shuffle-pin") { above, below ->

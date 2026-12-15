@@ -1,7 +1,6 @@
 package com.mi.onextbox.ui.screens
 
 import com.mi.onextbox.R
-import com.mi.onextbox.lsp.SystemAdaptationVersion
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.*
@@ -11,7 +10,7 @@ class FeatureUpdatesCatalogTest {
     @Test fun everyChangeHasOneCurrentDestinationAndIsListedOnce() {
         val changes = FeatureUpdatesCatalog.changes
         assertEquals(changes.size, changes.map { it.title }.distinct().size)
-        val items = FeatureUpdatesCatalog.items(SystemAdaptationVersion.ColorOs17)
+        val items = FeatureUpdatesCatalog.items()
         assertEquals(changes.map { it.title }.toSet(), items.map { it.destination.title }.toSet())
         assertFalse(items.any { it.destination.page in setOf(FeaturePageMode.Main, FeaturePageMode.Updates) })
     }
@@ -34,23 +33,9 @@ class FeatureUpdatesCatalogTest {
         assertEquals(FeatureUpdatesCatalog.overview.size, FeatureUpdatesCatalog.overview.map { it.title }.distinct().size)
     }
 
-    @Test fun colorOs16ShowsAuditedFeaturesAndOmitsUnsupportedPinInput() {
-        val items = FeatureUpdatesCatalog.items(SystemAdaptationVersion.ColorOs16)
-        assertTrue(items.any { it.destination.title == R.string.network_speed_hide_low_speed })
-        assertFalse(items.any { it.destination.title == R.string.hide_screenshot_floating_title })
-        assertFalse(items.any { it.destination.title == R.string.keyguard_swipe_pin_title })
-        assertFalse(items.any { it.destination.title == R.string.wallpaper_3d_force_title })
-        items.forEach {
-            assertTrue(it.destination.title in ColorOs16FeatureRegistry.titlesForPage(it.destination.page))
-        }
-    }
-
     @Test fun collectionIsAvailableWithoutOfferingAnyScopeRestart() {
         assertTrue(FeaturePageMode.Updates.isNestedPage)
-        assertTrue(isColorOs16FeaturePageAvailable(FeaturePageMode.Updates))
-        SystemAdaptationVersion.entries.forEach {
-            assertTrue(featureRestartPackages(FeaturePageMode.Updates, it).isEmpty())
-        }
+        assertTrue(featureRestartPackages(FeaturePageMode.Updates).isEmpty())
     }
 
     @Test fun completingAnOlderHighlightCannotClearANewerNavigationTarget() {

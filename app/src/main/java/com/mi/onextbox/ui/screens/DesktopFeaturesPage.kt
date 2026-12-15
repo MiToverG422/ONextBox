@@ -14,8 +14,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import com.mi.onextbox.ui.common.rememberSystemAdaptationVersion
-import com.mi.onextbox.lsp.SystemAdaptationVersion
 import com.mi.onextbox.R
 import com.mi.onextbox.lsp.LspConfig
 import com.mi.onextbox.lsp.LauncherSearchWidth
@@ -45,7 +43,6 @@ internal fun DesktopFeaturesPage(
     onRecentTaskRadiusDpChange: (Int) -> Unit,
     onOpenSubPage: (FeaturePageMode) -> Unit,
 ) {
-    val oxygen15 = rememberSystemAdaptationVersion() == SystemAdaptationVersion.OxygenOs15
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var hideWidgetLabelsEnabled by rememberSaveable {
@@ -71,7 +68,6 @@ internal fun DesktopFeaturesPage(
             )
         }
 
-        if (oxygen15) return
         SettingsSection(title = stringResource(R.string.launcher_group_pages))
         SettingsGroup { LauncherFeatureRows(LauncherFeatureItems.pages) }
     }
@@ -110,7 +106,6 @@ internal fun DesktopFeaturesPage(
             )
         }
 
-        if (oxygen15) return
         SettingsSection(title = stringResource(R.string.desktop_category_search))
         FeatureAnimatedGroup {
         row(0) { above, below ->
@@ -194,9 +189,9 @@ internal fun DesktopFeaturesPage(
     if (mode == FeaturePageMode.DesktopIcons) {
         SettingsSection(title = stringResource(R.string.custom_icon_size))
         SystemCustomizationGroup(com.mi.onextbox.lsp.SystemCustomizationSettings.Feature.DesktopIconSize)
-        if (oxygen15) LauncherIconMenuSettingsGroup(oxygen15DesktopIconTitles) else LauncherIconMenuSettingsGroup()
+        LauncherIconMenuSettingsGroup()
         SettingsSection(title = stringResource(R.string.launcher_group_badges))
-        SettingsGroup { LauncherFeatureRows(LauncherFeatureItems.badges.filter { !oxygen15 || it.title in oxygen15DesktopIconTitles }) }
+        SettingsGroup { LauncherFeatureRows(LauncherFeatureItems.badges) }
 
         SettingsSection(title = stringResource(R.string.launcher_group_folder))
         SettingsGroup {
@@ -204,9 +199,7 @@ internal fun DesktopFeaturesPage(
                 hasDividerBelow = true)
             SystemCustomizationRows(com.mi.onextbox.lsp.SystemCustomizationSettings.Feature.FolderIconSize,
                 hasDividerAbove = true, hasDividerBelow = true)
-            LauncherFeatureRows(LauncherFeatureItems.folder.filter {
-                !oxygen15 || it.title in oxygen15DesktopIconTitles
-            }, hasDividerAbove = true)
+            LauncherFeatureRows(LauncherFeatureItems.folder, hasDividerAbove = true)
         }
 
     }

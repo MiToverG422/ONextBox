@@ -1,6 +1,5 @@
 package com.mi.onextbox.ui.screens
 
-import com.mi.onextbox.ui.common.rememberSystemAdaptationVersion
 import androidx.compose.runtime.setValue
 
 import androidx.compose.runtime.getValue
@@ -167,11 +166,9 @@ internal fun SmartSidebarFeaturesPage() {
 internal fun SystemExtrasGroups(pkg: String) {
     val context = LocalContext.current.applicationContext
     val editor = rememberCustomization(SystemExtrasSettings.keys, SystemExtrasSettings::state)
-    val keyEntries = if (rememberSystemAdaptationVersion() == com.mi.onextbox.lsp.SystemAdaptationVersion.OxygenOs15)
-        EngineerKeySettings.oxygen15Entries else EngineerKeySettings.entries
+    val keyEntries = EngineerKeySettings.entries
     val keyEditor = rememberCustomization(EngineerKeySettings.keys, EngineerKeySettings::state)
-    val oxygen15 = rememberSystemAdaptationVersion() == com.mi.onextbox.lsp.SystemAdaptationVersion.OxygenOs15
-    SystemExtrasSettings.options.filter { it.pkg == pkg && (!oxygen15 || it.key != SystemExtrasSettings.WEATHER_ADS) }.groupBy { it.group }.forEach { (group, options) ->
+    SystemExtrasSettings.options.filter { it.pkg == pkg }.groupBy { it.group }.forEach { (group, options) ->
         SettingsSection(title = stringResource(group))
         FeatureAnimatedGroup {
             options.forEach { option ->
@@ -296,7 +293,6 @@ internal fun InstallerManagementGroup(onOpen: (FeaturePageMode) -> Unit) {
 internal fun CouiSystemMaterialSettingsGroup(onOpen: (FeaturePageMode) -> Unit) {
     val context = LocalContext.current.applicationContext
     val editor = rememberCustomization(setOf(CouiDividerSettings.ENABLED), CouiDividerSettings::enabled)
-    val showGlass = rememberSystemAdaptationVersion() == com.mi.onextbox.lsp.SystemAdaptationVersion.ColorOs17
     FeatureAnimatedGroup(animateChanges = true) {
         row(CouiDividerSettings.ENABLED) { above, below -> SettingsToggleRow(
             title = stringResource(R.string.coui_hide_dividers_title),
@@ -308,7 +304,7 @@ internal fun CouiSystemMaterialSettingsGroup(onOpen: (FeaturePageMode) -> Unit) 
                 editor.save(CouiDividerSettings.ENABLED, next) { CouiDividerSettings.setEnabled(context, next) }
             },
         ) }
-        row(FeaturePageMode.SoftLightGlass.name, visible = showGlass) { above, below ->
+        row(FeaturePageMode.SoftLightGlass.name) { above, below ->
             SettingsCardRow(title = stringResource(R.string.soft_light_glass_title), summary = "", showArrow = true,
                 onClick = { onOpen(FeaturePageMode.SoftLightGlass) }, hasDividerAbove = above, hasDividerBelow = below)
         }
@@ -589,11 +585,6 @@ internal fun SideVolumePercentageSettingsGroup(onOpenProperties: () -> Unit) {
 internal fun QsTileCornerSettingsPage() {
     val context = LocalContext.current.applicationContext
     val editor = rememberCustomization(QsTileCornerSettings.keys, QsTileCornerSettings::state)
-    if (com.mi.onextbox.ui.common.rememberSystemAdaptationVersion() == com.mi.onextbox.lsp.SystemAdaptationVersion.OxygenOs15) {
-        QsCornerSliderGroup(R.string.qs_tile_corner_radius,
-            listOf(QsTileCornerSettings.Size.OneXOne, QsTileCornerSettings.Size.TwoXOne), editor, context)
-        return
-    }
     QsCornerSliderGroup(R.string.qs_tile_corner_radius, QsTileCornerSettings.Size.entries, editor, context)
     QsCornerSliderGroup(R.string.qs_corner_device_space, QsTileCornerSettings.DeviceCard.entries, editor, context)
 }
@@ -644,17 +635,14 @@ private fun QsCornerSliderGroup(
 }
 
 @Composable
-internal fun StatusBarLayoutSettingsGroup(legacyMargins: Boolean = false, onOpenOrder: () -> Unit) {
+internal fun StatusBarLayoutSettingsGroup(onOpenOrder: () -> Unit) {
     val context = LocalContext.current.applicationContext
-    val editor = rememberCustomization(setOf(StatusBarLayoutSettings.ORDER_ENABLED, StatusBarLayoutSettings.ORDER,
-        StatusBarLayoutSettings.MARGINS_ENABLED, StatusBarLayoutSettings.LEFT, StatusBarLayoutSettings.RIGHT,
-        StatusBarLayoutSettings.VERTICAL_MARGINS_ENABLED, StatusBarLayoutSettings.TOP, StatusBarLayoutSettings.BOTTOM,
-        StatusBarLayoutSettings.SIM_ENABLED, StatusBarLayoutSettings.SIM_ORDER), StatusBarLayoutSettings::state)
+    val editor = rememberCustomization(setOf(StatusBarLayoutSettings.ORDER_ENABLED, StatusBarLayoutSettings.ORDER),
+        StatusBarLayoutSettings::state)
     val value = editor.state
-    fun save(key: String, next: StatusBarLayoutSettings.State) = editor.save(key, next) { StatusBarLayoutSettings.save(context, next) }
     val mirror = SystemUiAppearance.Mirror
-    val mirrorEditor = if (legacyMargins) null else rememberCustomization(setOf(mirror.key)) { mirror.read(it) != 0 }
-    SettingsSection(title = stringResource(if (legacyMargins) R.string.statusbar_layout_group else R.string.statusbar_arrangement_group))
+    val mirrorEditor = rememberCustomization(setOf(mirror.key)) { mirror.read(it) != 0 }
+    SettingsSection(title = stringResource(R.string.statusbar_arrangement_group))
     FeatureAnimatedGroup(animateChanges = true) {
         row("order") { above, below ->
             SettingsToggleRow(title = stringResource(R.string.statusbar_order_title), summary = "",
@@ -669,57 +657,15 @@ internal fun StatusBarLayoutSettingsGroup(legacyMargins: Boolean = false, onOpen
                 summary = "", showArrow = true,
                 hasDividerAbove = above, hasDividerBelow = below, onClick = onOpenOrder)
         }
-        if (mirrorEditor != null) {
-            row(mirror.key) { above, below ->
-                SettingsToggleRow(title = stringResource(mirror.title), summary = "", checked = mirrorEditor.state,
-                    interactionEnabled = mirrorEditor.savingKey == null, hasDividerAbove = above, hasDividerBelow = below,
-                    onCheckedChange = { enabled -> mirrorEditor.save(mirror.key, enabled) {
-                        mirror.save(context, if (enabled) 1 else 0)
-                    } })
-            }
-            return@FeatureAnimatedGroup
-        }
-        row("margins") { above, below ->
-            SettingsToggleRow(title = stringResource(R.string.statusbar_margins_title), summary = "",
-                checked = value.marginsEnabled, interactionEnabled = editor.savingKey != StatusBarLayoutSettings.MARGINS_ENABLED,
-                onCheckedChange = { save(StatusBarLayoutSettings.MARGINS_ENABLED, value.copy(marginsEnabled = it)) },
-                hasDividerAbove = above, hasDividerBelow = below)
-        }
-        listOf(true, false).forEach { left ->
-            val key = if (left) StatusBarLayoutSettings.LEFT else StatusBarLayoutSettings.RIGHT
-            val amount = if (left) value.left else value.right
-            row(key, visible = value.marginsEnabled) { above, below ->
-                FeatureSliderRow(heading = stringResource(if (left) R.string.statusbar_margin_left else R.string.statusbar_margin_right),
-                    currentValue = "$amount dp", value = amount.toFloat(), valueRange = -16f..40f, steps = 55,
-                    interactionEnabled = editor.savingKey != key,
-                    onValueChange = { next -> editor.state = if (left) editor.state.copy(left = next.roundToInt()) else editor.state.copy(right = next.roundToInt()) },
-                    onValueChangeFinished = { save(key, editor.state) },
-                    onReset = { save(key, if (left) value.copy(left = 0) else value.copy(right = 0)) },
-                    hasDividerAbove = above, hasDividerBelow = below)
-            }
-        }
-        row("vertical-margins") { above, below ->
-            SettingsToggleRow(title = stringResource(R.string.statusbar_vertical_margins_title), summary = "",
-                checked = value.verticalMarginsEnabled, interactionEnabled = editor.savingKey != StatusBarLayoutSettings.VERTICAL_MARGINS_ENABLED,
-                onCheckedChange = { next -> editor.save(StatusBarLayoutSettings.VERTICAL_MARGINS_ENABLED,
-                    value.copy(verticalMarginsEnabled = next)) { StatusBarLayoutSettings.setVerticalMarginsEnabled(context, next) } },
-                hasDividerAbove = above, hasDividerBelow = below)
-        }
-        listOf(true, false).forEach { top ->
-            val key = if (top) StatusBarLayoutSettings.TOP else StatusBarLayoutSettings.BOTTOM
-            val amount = if (top) value.top else value.bottom
-            row(key, visible = value.verticalMarginsEnabled) { above, below ->
-                FeatureSliderRow(heading = stringResource(if (top) R.string.statusbar_margin_top else R.string.statusbar_margin_bottom),
-                    currentValue = "$amount dp", value = amount.toFloat(), valueRange = -16f..40f, steps = 55,
-                    interactionEnabled = editor.savingKey != key,
-                    onValueChange = { next -> editor.state = if (top) editor.state.copy(top = next.roundToInt()) else editor.state.copy(bottom = next.roundToInt()) },
-                    onValueChangeFinished = { save(key, editor.state) },
-                    onReset = { save(key, if (top) value.copy(top = 0) else value.copy(bottom = 0)) },
-                    hasDividerAbove = above, hasDividerBelow = below)
-            }
+        row(mirror.key) { above, below ->
+            SettingsToggleRow(title = stringResource(mirror.title), summary = "", checked = mirrorEditor.state,
+                interactionEnabled = mirrorEditor.savingKey == null, hasDividerAbove = above, hasDividerBelow = below,
+                onCheckedChange = { enabled -> mirrorEditor.save(mirror.key, enabled) {
+                    mirror.save(context, if (enabled) 1 else 0)
+                } })
         }
     }
-    if (!legacyMargins) SystemUiAppearanceGroup(statusBar = true)
+    SystemUiAppearanceGroup(statusBar = true)
 }
 
 @Composable
@@ -821,7 +767,7 @@ private fun StatusBarOrderRow(title: String, up: Boolean, down: Boolean, onUp: (
 private data class LauncherIconMenuState(val disableSecondary: Boolean, val widgets: Boolean, val iconLabelSpacingEnabled: Boolean, val iconLabelSpacingOffset: Int)
 
 @Composable
-internal fun LauncherIconMenuSettingsGroup(availableTitles: Set<Int>? = null) {
+internal fun LauncherIconMenuSettingsGroup() {
     val context = LocalContext.current.applicationContext
     val editor = rememberCustomization(setOf(LauncherGestureSettings.MENU, LauncherGestureSettings.WIDGETS,
         LauncherGestureSettings.SPACING_ENABLED, LauncherGestureSettings.SPACING_OFFSET)) {
@@ -831,29 +777,28 @@ internal fun LauncherIconMenuSettingsGroup(availableTitles: Set<Int>? = null) {
     val value = editor.state
     SettingsSection(title = stringResource(R.string.launcher_icon_interaction_group))
     FeatureAnimatedGroup(animateChanges = true) {
-        row("secondary-menu", visible = availableTitles == null || R.string.launcher_disable_icon_menu_title in availableTitles) { above, below ->
+        row("secondary-menu") { above, below ->
             SettingsToggleRow(title = stringResource(R.string.launcher_disable_icon_menu_title), summary = stringResource(R.string.launcher_disable_icon_menu_summary),
                 checked = value.disableSecondary, interactionEnabled = editor.savingKey != LauncherGestureSettings.MENU,
                 onCheckedChange = { next -> editor.save(LauncherGestureSettings.MENU, value.copy(disableSecondary = next)) {
                     LauncherGestureSettings.save(context, LauncherGestureSettings.MENU, next)
                 } }, hasDividerAbove = above, hasDividerBelow = below)
         }
-        row("widgets-menu", visible = availableTitles == null || R.string.launcher_widgets_menu_title in availableTitles) { above, below ->
+        row("widgets-menu") { above, below ->
             SettingsToggleRow(title = stringResource(R.string.launcher_widgets_menu_title), summary = stringResource(R.string.launcher_widgets_menu_summary),
                 checked = value.widgets, interactionEnabled = editor.savingKey != LauncherGestureSettings.WIDGETS,
                 onCheckedChange = { next -> editor.save(LauncherGestureSettings.WIDGETS, value.copy(widgets = next)) {
                     LauncherGestureSettings.save(context, LauncherGestureSettings.WIDGETS, next)
                 } }, hasDividerAbove = above, hasDividerBelow = below)
         }
-        row("icon-label-spacing", visible = availableTitles == null || R.string.launcher_icon_label_spacing_title in availableTitles) { above, below ->
+        row("icon-label-spacing") { above, below ->
             SettingsToggleRow(title = stringResource(R.string.launcher_icon_label_spacing_title), summary = stringResource(R.string.launcher_icon_label_spacing_summary),
                 checked = value.iconLabelSpacingEnabled, interactionEnabled = editor.savingKey != LauncherGestureSettings.SPACING_ENABLED,
                 onCheckedChange = { next -> editor.save(LauncherGestureSettings.SPACING_ENABLED, value.copy(iconLabelSpacingEnabled = next)) {
                     LauncherGestureSettings.save(context, LauncherGestureSettings.SPACING_ENABLED, next)
                 } }, hasDividerAbove = above, hasDividerBelow = below)
         }
-        row("icon-label-spacing-offset", visible = value.iconLabelSpacingEnabled &&
-            (availableTitles == null || R.string.launcher_icon_label_spacing_title in availableTitles)) { above, below ->
+        row("icon-label-spacing-offset", visible = value.iconLabelSpacingEnabled) { above, below ->
             FeatureSliderRow(
                 heading = stringResource(R.string.launcher_icon_label_spacing_offset),
                 currentValue = "${value.iconLabelSpacingOffset} dp",

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_recommended_title">찾으시는 항목인가요:</string>
-    <string name="system_adaptation_no_content">현재 호환 버전에는 아직 기능이나 도구가 없습니다</string>
     <string name="setting_bottom_bar_hide_labels">하단 바 텍스트 숨기기</string>
     <string name="app_name">ONextBox</string>
     <string name="xposed_description">OPlus 시스템을 사용자 정의하기 위한 COUI 스타일 도구 상자</string>
@@ -93,8 +92,6 @@
     <string name="about_telegram_chat_summary">사용자 토론 및 지원</string>
     <string name="feature_native_notify_icon_title">기본 알림 아이콘</string>
     <string name="feature_native_notify_icon_summary">기본 아이콘 스타일을 활성화합니다. 이 기능은 모든 경우를 완전히 다룰 수는 없으며 여전히 앱 측 적응이 필요합니다. 시스템을 다시 시작해야 합니다</string>
-    <string name="feature_native_notification_bubbles_title">기본 알림 버블</string>
-    <string name="feature_native_notification_bubbles_summary">프레임워크에서 Android 대화 풍선을 강제 활성화합니다. ColorOS16 CN만 해당, 시스템을 다시 시작해야 합니다</string>
     <string name="feature_native_power_menu_title">기본 전원 메뉴</string>
     <string name="feature_native_power_menu_summary">기본 스타일 전원 메뉴 사용</string>
     <string name="feature_force_native_clipboard_overlay_title">기본 클립보드</string>
@@ -140,8 +137,6 @@
     <string name="feature_group_recent_tasks">최근 작업</string>
     <string name="feature_group_native">네이티브</string>
     <string name="feature_group_developer_options">개발자 옵션</string>
-    <string name="feature_extreme_refresh_165_title">글로벌 165Hz 익스트림 리프레시(ColorOS 16)</string>
-    <string name="feature_extreme_refresh_165_summary">전역 165Hz 높은 새로 고침을 활성화합니다. 이는 시스템 전략을 따르며 일부 시나리오에서 프레임 드롭을 효과적으로 방지할 수 있습니다. 개발자 옵션에서 \"165Hz Extreme Refresh\"를 활성화하십시오. 시스템을 다시 시작해야 합니다</string>
     <string name="feature_permission_monitor_title">권한 모니터 블록 표시</string>
     <string name="feature_permission_monitor_summary">개발자 옵션에서 \"권한 모니터링 비활성화\" 옵션을 복원합니다(16.1 이후에는 숨겨졌으나 이제 \"시스템 최적화 비활성화\"로 이름이 변경됨)</string>
     <string name="feature_settings_force_google_title">강제 쇼 Google</string>
@@ -290,8 +285,6 @@
     <string name="feature_assistant_native_combined_summary">ColorOS 글로벌 버전의 기본 기능을 통해 사용자 지정 디지털 어시스턴트와 제스처 바 길게 누르기로 실행하는 서클 투 서치, Google 렌즈의 대화/만들기를 활성화합니다. 시스템을 다시 시작해야 합니다</string>
     <string name="feature_assistant_international_power_chord_title">국제 전원 메뉴 바로 가기(실험적)</string>
     <string name="feature_assistant_international_power_chord_summary">활성화되면 전원과 볼륨 높이기를 함께 한 번 눌러 전원 메뉴를 엽니다. 비활성화되면 CN 장기 보유 동작을 유지합니다. 시스템을 다시 시작해야 합니다</string>
-    <string name="feature_assistant_gesture_title">제스처 바 길게 누르기(ColorOS 16)</string>
-    <string name="feature_assistant_gesture_summary">ColorOS 16 CN에서 검색하려면 제스처 바 길게 누르기의 Xiaobu 화면 인식을 Google 원으로 교체하고 시스템을 다시 시작해야 합니다</string>
     <string name="feature_assistant_gesture_c17_title">제스처 바 길게 누르기(ColorOS 17)</string>
     <string name="feature_assistant_gesture_c17_summary">ColorOS 17 API를 사용하여 제스처 바 길게 누르기를 Google 원으로 대체하여 ColorOS 17 CN에서 검색합니다. 시스템을 다시 시작해야 합니다</string>
     <string name="feature_assistant_ok_google_compatibility_title">강제 활성화 Hey Google 깨우기</string>
@@ -343,6 +336,8 @@
     <string name="about_reference_junit_title">JUnit</string>
     <string name="about_reference_oshin_summary">suqi8 · AGPL-3.0</string>
     <string name="about_reference_oshin_title">OShin</string>
+    <string name="about_reference_yukihook_api_summary">HighCapable · Apache-2.0</string>
+    <string name="about_reference_yukihook_api_title">YukiHookAPI</string>
     <string name="about_reference_xposed_api_summary">libxposed · Apache-2.0</string>
     <string name="about_reference_xposed_api_title">libxposed API</string>
     <string name="about_reference_luckytool_summary">luckyzyx · GPL-3.0</string>
@@ -418,7 +413,6 @@
     <string name="feature_mobile_network_title">모바일 네트워크</string>
     <string name="feature_group_mobile_network_privacy">개인 정보 보호</string>
     <string name="feature_mobile_network_hide_phone_number_title">한 번의 탭으로 전화번호 숨기기</string>
-    <string name="oxygen15_mobile_number_summary">모바일 네트워크 화면과 SIM 세부정보에서 전화번호를 숨깁니다</string>
     <string name="feature_mobile_network_hide_phone_number_summary">모바일 네트워크의 전화번호, SIM 세부정보 및 빠른 설정을 마스크하여 개인정보를 보호하세요</string>
     <string name="feature_group_mobile_network_carrier">캐리어 네트워크</string>
     <string name="feature_mobile_network_force_carrier_options_title">모든 이동통신사 네트워크 옵션 강제 표시</string>
@@ -430,8 +424,6 @@
     <string name="feature_mobile_network_hide_roaming_service_summary">모바일 네트워크 페이지에서 ORoaming 숨기기</string>
     <string name="feature_mobile_network_hide_high_data_sim_card_title">높은 데이터 SIM 카드 항목 숨기기</string>
     <string name="feature_mobile_network_hide_high_data_sim_card_summary">모바일 네트워크 페이지에서 대용량 SIM 카드 서비스 숨기기</string>
-    <string name="feature_mobile_network_hide_smart_cloud_acceleration_title">Smart Cloud Boost 항목 숨기기</string>
-    <string name="feature_mobile_network_hide_smart_cloud_acceleration_summary">모바일 네트워크 페이지에서 Smart Cloud Boost 숨기기</string>
     <string name="onboarding_welcome_first">안녕하세요</string>
     <string name="onboarding_welcome_second">ONextBox 17\n새로운 경험</string>
     <string name="onboarding_get_started">시작하기</string>
@@ -659,7 +651,6 @@
     <string name="keyguard_aod_screenshot_title">AOD 스크린샷</string>
     <string name="keyguard_aod_screenshot_summary">상시 표시 화면에서 전원 키와 볼륨 낮추기 키로 촬영, 시스템 재시작 필요</string>
     <string name="keyguard_screen_off_recording_title">잠금 화면 녹화</string>
-    <string name="oxygen15_recording_summary">시스템 녹화 권한에 따라 화면이 꺼져도 진행 중인 녹화를 계속합니다</string>
     <string name="keyguard_screen_off_recording_summary">잠금 화면에서 기본 녹화 사용 허용, 화면이 꺼져도 일시 중지하거나 종료하지 않음, 시스템 재시작 필요</string>
     <string name="config_sync_failed">설정을 완전히 적용하지 못했습니다, Root 권한과 저장 공간을 확인하고 다시 시도하세요</string>
     <string name="config_import_partial_success">설정을 가져왔지만 일부 시스템 설정은 동기화되지 않았습니다</string>
@@ -1123,8 +1114,6 @@
     <string name="ota_blocking_group">업데이트 차단</string>
     <string name="ota_block_system_title">시스템 업데이트 차단</string>
     <string name="ota_block_system_summary">새 시스템 OTA 버전 검색을 차단</string>
-    <string name="ota_vpn_files_title">VPN으로 시스템 파일 업데이트 허용</string>
-    <string name="ota_vpn_files_summary">VPN이 사용하는 Wi-Fi 또는 모바일 네트워크에 따라 다운로드를 허용합니다.</string>
     <string name="ota_block_files_title">시스템 파일 업데이트 차단</string>
     <string name="ota_block_files_summary">시스템 파일 업데이트 확인을 차단</string>
 
@@ -1170,14 +1159,8 @@
     <string name="theme_store_ads_summary">시작 광고, 홍보 팝업 및 식별된 광고 카드를 차단합니다</string>
     <string name="statusbar_geometry_group">아이콘 위치 및 크기</string>
     <string name="statusbar_arrangement_group">아이콘 배치</string>
-    <string name="statusbar_layout_group">아이콘 및 여백</string>
+    <string name="statusbar_layout_group">아이콘 배치</string>
     <string name="statusbar_order_title">상태 표시줄 아이콘 순서</string>
-    <string name="statusbar_margins_title">상태 표시줄 좌우 여백</string>
-    <string name="statusbar_vertical_margins_title">상태 표시줄 위아래 여백</string>
-    <string name="statusbar_margin_top">위쪽 여백 오프셋</string>
-    <string name="statusbar_margin_bottom">아래쪽 여백 오프셋</string>
-    <string name="statusbar_margin_left">왼쪽 여백 오프셋</string>
-    <string name="statusbar_margin_right">오른쪽 여백 오프셋</string>
     <string name="statusbar_order_up">앞으로 이동</string>
     <string name="statusbar_order_down">뒤로 이동</string>
     <string name="statusbar_icon_mobile">모바일 신호</string>
@@ -1395,7 +1378,6 @@
     <string name="feature_settings_disable_adaptive_refresh_rate_summary">화면이 켜져 있을 때 시스템 설정에서 선택한 주사율을 유지합니다. 사용 시 전력 소모가 늘어날 수 있습니다.</string>
     <string name="display_enhancement_group">화질 향상</string>
     <string name="display_enhancement_sr_thermal_title">초고화질 향상 온도 제한 해제</string>
-    <string name="display_enhancement_oos15_summary">온도가 높아도 설정에서 이 옵션을 변경할 수 있습니다. 재생 중 효과는 시스템에서 제어합니다.</string>
     <string name="display_enhancement_sr_thermal_summary">초고화질 향상 기능 자체의 온도 제한을 해제합니다</string>
     <string name="display_enhancement_color_thermal_title">동영상 색상 향상 온도 제한 해제</string>
     <string name="display_enhancement_color_thermal_summary">동영상 색상 향상 기능 자체의 온도 제한을 해제합니다</string>
@@ -1516,7 +1498,7 @@
     <string name="clock_lock_seconds">시·분·초 표시 고정</string>
     <string name="clock_page_title">시계</string>
     <string name="clock_page_summary">시간 표시, 시간대 및 간격</string>
-    <string name="statusbar_category_layout_summary">아이콘 순서 및 화면 여백</string>
+    <string name="statusbar_category_layout_summary">아이콘 순서, 좌우 반전 및 모양</string>
     <string name="statusbar_category_network_summary">통신사, 네트워크 유형 및 신호 아이콘</string>
     <string name="statusbar_category_speed_summary">새로고침 간격, 단위 및 글꼴</string>
     <string name="statusbar_category_power_summary">소비 전력 및 온도 표시</string>
@@ -1755,7 +1737,7 @@
     <string name="notification_batch_silent">무음 알림</string>
     <string name="notification_batch_live_activity">실시간 활동</string>
     <string name="home_support_notice_title">지원 시스템 변경 안내</string>
-    <string name="home_support_notice_summary">기능 목록은 정보 → 설정에서 선택한 버전에 따라 표시됩니다. OxygenOS 15에는 아직 등록된 기능이 없습니다.</string>
+    <string name="home_support_notice_summary">이 버전은 ColorOS 17만 지원합니다. 앱의 외형을 바꿔도 지원하는 시스템 버전은 바뀌지 않습니다.</string>
     <string name="home_support_notice_dismiss">닫고 다시 표시하지 않기</string>
     <string name="game_assistant_temperature_title">성능 패널에 온도 표시</string>
     <string name="game_assistant_temperature_summary">성능 패널 상단의 배터리 잔량을 기본 온도 측정값으로 대체합니다</string>
@@ -1765,7 +1747,6 @@
     <string name="retain_lockscreen_notifications_summary">다시 잠글 때 삭제하지 않은 알림을 계속 표시하며 잠금 화면 개인정보 설정을 따릅니다</string>
     <string name="keyguard_face_capsule_title">잠금 화면 플루이드 클라우드</string>
     <string name="keyguard_face_capsule_summary">잠금 화면에서 시스템 잠금 해제 상태를 나타내는 플루이드 클라우드를 표시합니다</string>
-    <string name="feature_unsupported_coloros16">ColorOS 16에서 지원되지 않음</string>
     <string name="soft_light_glass_title">글라스 (실험적)</string>
     <string name="soft_light_glass_summary">지원되는 시스템 배경에 유리 재질 적용</string>
     <string name="glass_style">글라스 스타일</string>
@@ -2567,7 +2548,4 @@
     <string name="np_need_allow">허용 필요</string>
     <string name="np_state_on">켜짐</string>
     <string name="np_state_off">꺼짐</string>
-    <string name="setting_feature_catalog_version">버전 선택</string>
-    <string name="settings_oneplus_direct_account">OnePlus 멤버십으로 연결 방지</string>
-    <string name="settings_oneplus_direct_account_summary">OnePlus 멤버십(Red Cable Club)이 계정 카드와 이동 경로를 변경하지 못하게 합니다.</string>
 </resources>

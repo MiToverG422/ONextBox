@@ -65,7 +65,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mi.onextbox.R
 import com.mi.onextbox.ui.common.ColorOsSearchSurface
-import com.mi.onextbox.ui.common.rememberSystemAdaptationVersion
 import com.mi.onextbox.ui.settings.SettingsCardRow
 import com.mi.onextbox.ui.settings.SettingsGroup
 import com.mi.onextbox.ui.settings.SettingsListGroup
@@ -223,10 +222,9 @@ internal fun FeatureSearchBar(
 internal fun rememberFeatureSearchResults(query: String): List<FeatureSearchIndex.Entry> {
     val resources = LocalResources.current
     val configuration = LocalConfiguration.current
-    val version = rememberSystemAdaptationVersion()
-    val documents = remember(configuration, resources, version) {
+    val documents = remember(configuration, resources) {
         lazy(LazyThreadSafetyMode.NONE) {
-            version?.let(::featureSearchEntries).orEmpty().map { entry ->
+            FeatureSearchIndex.entries.map { entry ->
                 FeatureSearchDocument(entry, resources.getString(entry.title),
                     if (entry.description == 0) "" else resources.getString(entry.description))
             }

@@ -1,7 +1,5 @@
 package com.mi.onextbox.ui.screens
 
-import com.mi.onextbox.lsp.SystemAdaptationVersion
-import com.mi.onextbox.ui.common.rememberSystemAdaptationVersion
 import androidx.compose.runtime.setValue
 
 import androidx.compose.runtime.getValue
@@ -66,12 +64,9 @@ internal fun SettingsFeaturesPage(
     onPermissionMonitorVisibleChange: (Boolean) -> Unit,
     settingsForceGoogleEntryEnabled: Boolean,
     onSettingsForceGoogleEntryEnabledChange: (Boolean) -> Unit,
-    extremeRefresh165Enabled: Boolean,
-    onExtremeRefresh165EnabledChange: (Boolean) -> Unit,
 ) {
-    val oxygen15 = rememberSystemAdaptationVersion() == SystemAdaptationVersion.OxygenOs15
     if (mode == FeaturePageMode.Settings) {
-        SettingsCategoriesPage(oxygen15, onOpenSubPage)
+        SettingsCategoriesPage(onOpenSubPage)
         return
     }
 
@@ -141,7 +136,7 @@ internal fun SettingsFeaturesPage(
     if (mode == FeaturePageMode.SettingsAppearance) {
         SettingsHomeCleanupGroup()
         SettingsAccountCardSizeGroup()
-        if (!oxygen15) SettingsTitleCollapseGroup()
+        SettingsTitleCollapseGroup()
     }
 
     if (mode == FeaturePageMode.SettingsPermissions) {
@@ -161,7 +156,7 @@ internal fun SettingsFeaturesPage(
         SettingsGroup {
             run {SettingsToggleRow(
                     title = stringResource(R.string.display_enhancement_sr_thermal_title),
-                    summary = stringResource(if (oxygen15) R.string.display_enhancement_oos15_summary else R.string.display_enhancement_sr_thermal_summary),
+                    summary = stringResource(R.string.display_enhancement_sr_thermal_summary),
                     checked = superResolutionThermalBypass,
                     interactionEnabled = !enhancementSaving,
                     onCheckedChange = { saveEnhancement(DisplayEnhancementThermalSettings.SUPER_RESOLUTION, it) },
@@ -170,7 +165,7 @@ internal fun SettingsFeaturesPage(
             SettingsDivider()
             run {SettingsToggleRow(
                     title = stringResource(R.string.display_enhancement_color_thermal_title),
-                    summary = stringResource(if (oxygen15) R.string.display_enhancement_oos15_summary else R.string.display_enhancement_color_thermal_summary),
+                    summary = stringResource(R.string.display_enhancement_color_thermal_summary),
                     checked = videoColorThermalBypass,
                     interactionEnabled = !enhancementSaving,
                     onCheckedChange = { saveEnhancement(DisplayEnhancementThermalSettings.VIDEO_COLOR, it) },
@@ -179,7 +174,6 @@ internal fun SettingsFeaturesPage(
         }
     }
 
-    if (oxygen15 && mode == FeaturePageMode.SettingsAppearance) return
 
     if (mode == FeaturePageMode.SettingsApps) {
         SettingsSection(title = stringResource(R.string.feature_group_app_management))
@@ -194,29 +188,26 @@ internal fun SettingsFeaturesPage(
                         withContext(Dispatchers.IO) { LspConfig.setSettingsAppInfoCardEnabled(context, enabled) }
                     }
                 },
-                hasDividerBelow = !oxygen15,
+                hasDividerBelow = true,
             )
-            if (!oxygen15) {
-                SettingsDivider()
-                SettingsToggleRow(
-                    title = stringResource(R.string.feature_settings_restore_app_open_button_title),
-                    summary = stringResource(R.string.feature_settings_restore_app_open_button_summary),
-                    checked = settingsRestoreAppOpenButtonEnabled,
-                    onCheckedChange = { enabled ->
-                        settingsRestoreAppOpenButtonEnabled = enabled
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                LspConfig.setSettingsRestoreAppOpenButtonEnabled(context, enabled)
-                            }
+            SettingsDivider()
+            SettingsToggleRow(
+                title = stringResource(R.string.feature_settings_restore_app_open_button_title),
+                summary = stringResource(R.string.feature_settings_restore_app_open_button_summary),
+                checked = settingsRestoreAppOpenButtonEnabled,
+                onCheckedChange = { enabled ->
+                    settingsRestoreAppOpenButtonEnabled = enabled
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            LspConfig.setSettingsRestoreAppOpenButtonEnabled(context, enabled)
                         }
-                    },
-                    hasDividerAbove = true,
-                )
-            }
+                    }
+                },
+                hasDividerAbove = true,
+            )
         }
     }
 
-    if (oxygen15 && mode == FeaturePageMode.SettingsApps) return
 
     if (mode == FeaturePageMode.SettingsPermissions) {
         SettingsSection(title = stringResource(R.string.feature_group_special_permissions))
@@ -239,7 +230,6 @@ internal fun SettingsFeaturesPage(
 
     if (mode == FeaturePageMode.SettingsAboutDevice) {
         OtaArtworkSettings()
-        if (oxygen15) return
         SettingsSection(title = stringResource(R.string.feature_group_about_device))
         SettingsGroup {
             SettingsToggleRow(

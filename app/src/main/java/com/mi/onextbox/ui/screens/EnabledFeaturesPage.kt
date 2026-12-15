@@ -29,7 +29,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mi.onextbox.R
 import com.mi.onextbox.lsp.LspPreferenceStore
-import com.mi.onextbox.ui.common.rememberSystemAdaptationVersion
 import com.mi.onextbox.ui.settings.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
@@ -65,19 +64,18 @@ internal fun EnabledFeaturesPage(
     val context = LocalContext.current
     val resources = LocalResources.current
     val configuration = LocalConfiguration.current
-    val version = rememberSystemAdaptationVersion() ?: return
-    val availableEntries = remember(version) { enabledFeatureEntries(version) }
+    val availableEntries = EnabledFeatureCatalog.entries
     val owner = LocalLifecycleOwner.current
     var revision by remember { mutableIntStateOf(0) }
-    var entries by remember(version) { mutableStateOf<List<EnabledFeatureCatalog.Entry>?>(null) }
-    var details by remember(version) { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var entries by remember { mutableStateOf<List<EnabledFeatureCatalog.Entry>?>(null) }
+    var details by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val actions = remember { EnabledFeatureActions() }
     var savingTitle by remember { mutableStateOf<Int?>(null) }
     val saving = savingTitle != null
-    var configured by remember(version) { mutableStateOf(emptySet<Int>()) }
-    var retained by remember(version) { mutableStateOf(emptySet<Int>()) }
+    var configured by remember { mutableStateOf(emptySet<Int>()) }
+    var retained by remember { mutableStateOf(emptySet<Int>()) }
     DisposableEffect(context, owner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) revision++
@@ -93,7 +91,7 @@ internal fun EnabledFeaturesPage(
             prefs.unregisterOnSharedPreferenceChangeListener(listener)
         }
     }
-    LaunchedEffect(revision, saving, configuration, version) {
+    LaunchedEffect(revision, saving, configuration) {
         if (saving) return@LaunchedEffect
         if (entries != null) delay(75) // Coalesce one multi-key commit/import before scanning.
         failed = false

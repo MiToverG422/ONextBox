@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import com.mi.onextbox.BuildConfig
 import com.mi.onextbox.R
 import com.mi.onextbox.ui.common.ColorOsTopBarButton
-import com.mi.onextbox.ui.common.rememberSystemAdaptationVersion
 import com.mi.onextbox.ui.settings.AppUpdatePreferences
 import com.mi.onextbox.ui.settings.SettingsCardRow
 import com.mi.onextbox.ui.settings.SettingsGroup
@@ -84,8 +83,7 @@ internal fun FeatureUpdatesPage(
     onOpen: (FeaturePageMode) -> Unit,
 ) {
     val context = LocalContext.current
-    val version = rememberSystemAdaptationVersion() ?: return
-    val items = remember(version) { FeatureUpdatesCatalog.items(version) }
+    val items = remember { FeatureUpdatesCatalog.items() }
     val spotlight = LocalFeatureSpotlight.current
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current

@@ -1,6 +1,5 @@
 package com.mi.onextbox.ui.screens
 
-import com.mi.onextbox.ui.common.rememberSystemAdaptationVersion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -47,14 +46,13 @@ internal fun KeyboardFeaturesPage() {
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
-    val extended = rememberSystemAdaptationVersion() == com.mi.onextbox.lsp.SystemAdaptationVersion.ColorOs17
-    if (extended) KeyboardPictorialOptions(com.mi.onextbox.lsp.KeyboardPictorialSettings.keyboard.filter { it.group == "配色" })
+    KeyboardPictorialOptions(com.mi.onextbox.lsp.KeyboardPictorialSettings.keyboard.filter { it.group == "配色" })
     val materialRow: @Composable () -> Unit = {
         SettingsToggleRow(
             title = stringResource(R.string.keyboard_material_unlock_title),
             summary = stringResource(R.string.keyboard_material_unlock_summary),
             checked = enabled,
-            hasDividerBelow = extended,
+            hasDividerBelow = true,
             onCheckedChange = { checked ->
                 enabled = checked
                 scope.launch {
@@ -65,12 +63,7 @@ internal fun KeyboardFeaturesPage() {
             },
         )
     }
-    if (extended) {
-        KeyboardPictorialOptions(com.mi.onextbox.lsp.KeyboardPictorialSettings.keyboard.filter { it.group == "材质" }, leading = materialRow)
-    } else {
-        SettingsSection(title = stringResource(R.string.keyboard_material_group))
-        SettingsGroup { materialRow() }
-    }
+    KeyboardPictorialOptions(com.mi.onextbox.lsp.KeyboardPictorialSettings.keyboard.filter { it.group == "材质" }, leading = materialRow)
     SettingsSection(title = stringResource(R.string.keyboard_layout_group))
     SettingsGroup {
         SettingsToggleRow(
@@ -103,7 +96,7 @@ internal fun KeyboardFeaturesPage() {
             },
         )
     }
-    if (extended) KeyboardPictorialOptions(com.mi.onextbox.lsp.KeyboardPictorialSettings.keyboard.filter { it.group in setOf("工具栏", "按键", "角标") })
+    KeyboardPictorialOptions(com.mi.onextbox.lsp.KeyboardPictorialSettings.keyboard.filter { it.group in setOf("工具栏", "按键", "角标") })
     if (KeyboardFeatureVisibility.emojiGroupVisible) {
         SettingsSection(title = stringResource(R.string.keyboard_emoji_group))
         SettingsGroup {

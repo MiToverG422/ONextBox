@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_recommended_title">猜你想搵：</string>
-    <string name="system_adaptation_no_content">目前適配版本暫無功能或工具</string>
     <string name="setting_bottom_bar_hide_labels">底欄無字</string>
     <string name="app_name">ONextBox</string>
     <string name="xposed_description">一個用 COUI 風格介面嘅 OPlus 系統自訂工具箱</string>
@@ -93,8 +92,6 @@
     <string name="about_telegram_chat_summary">交流同回報問題</string>
     <string name="feature_native_notify_icon_title">原生通知圖示</string>
     <string name="feature_native_notify_icon_summary">用原生通知圖示樣式，但唔係全部圖示都改到，要應用程式配合適配；要重新啟動系統</string>
-    <string name="feature_native_notification_bubbles_title">原生通知氣泡</string>
-    <string name="feature_native_notification_bubbles_summary">喺框架層強制放行 Android 對話泡泡；只限 ColorOS 16 CN，要重新啟動系統</string>
     <string name="feature_native_power_menu_title">原生關機選單</string>
     <string name="feature_native_power_menu_summary">用原生樣式嘅關機選單</string>
     <string name="feature_force_native_clipboard_overlay_title">原生剪貼簿</string>
@@ -140,8 +137,6 @@
     <string name="feature_group_recent_tasks">最近任務</string>
     <string name="feature_group_native">原生</string>
     <string name="feature_group_developer_options">開發人員選項</string>
-    <string name="feature_extreme_refresh_165_title">全局 165 Hz 極速高刷（ColorOS 16）</string>
-    <string name="feature_extreme_refresh_165_summary">用系統策略開啟全局 165 Hz 高刷，減少部分掉幀情況；要先喺開發人員模式開啟「165 Hz 極速高刷」，再重新啟動系統</string>
     <string name="feature_permission_monitor_title">重新顯示「禁止權限監控」</string>
     <string name="feature_permission_monitor_summary">重新顯示開發人員選項入面嘅「禁止權限監控」（16.1 之後隱藏咗，而家改名做「禁止系統優化」）</string>
     <string name="feature_settings_force_google_title">強制顯示 Google</string>
@@ -290,8 +285,6 @@
     <string name="feature_assistant_native_combined_summary">用 ColorOS 國際版嘅原生路由開啟自訂數碼助理同長按手勢列即圈即搜，並開啟 Google 智慧鏡頭說話／建立；要重新啟動系統</string>
     <string name="feature_assistant_international_power_chord_title">國際版關機組合鍵（實驗性）</string>
     <string name="feature_assistant_international_power_chord_summary">開啟後，同時撳一下電源鍵同音量加鍵就會開關機選單；關閉後保留國行長按方式，要重新啟動系統</string>
-    <string name="feature_assistant_gesture_title">替換長按手勢列功能（ColorOS 16）</string>
-    <string name="feature_assistant_gesture_summary">攔截長按導覽手勢列喚醒小布識屏嘅操作，改為叫出 Google Circle to Search；只限 ColorOS 16 CN，要重新啟動系統</string>
     <string name="feature_assistant_gesture_c17_title">替換長按手勢列功能（ColorOS 17）</string>
     <string name="feature_assistant_gesture_c17_summary">用 ColorOS 17 嘅新介面，將長按導覽手勢列改為叫出 Google Circle to Search；只限 ColorOS 17 CN，要重新啟動系統</string>
     <string name="feature_assistant_ok_google_compatibility_title">強制開啟 Hey Google 喚醒</string>
@@ -343,6 +336,8 @@
     <string name="about_reference_junit_title">JUnit</string>
     <string name="about_reference_oshin_summary">suqi8 · AGPL-3.0</string>
     <string name="about_reference_oshin_title">OShin</string>
+    <string name="about_reference_yukihook_api_summary">HighCapable · Apache-2.0</string>
+    <string name="about_reference_yukihook_api_title">YukiHookAPI</string>
     <string name="about_reference_xposed_api_summary">libxposed · Apache-2.0</string>
     <string name="about_reference_xposed_api_title">libxposed API</string>
     <string name="about_reference_luckytool_summary">luckyzyx · GPL-3.0</string>
@@ -418,7 +413,6 @@
     <string name="feature_mobile_network_title">流動網絡</string>
     <string name="feature_group_mobile_network_privacy">私隱保護</string>
     <string name="feature_mobile_network_hide_phone_number_title">一鍵隱藏手機號碼</string>
-    <string name="oxygen15_mobile_number_summary">遮住流動網絡首頁同 SIM 卡詳情入面嘅手機號碼</string>
     <string name="feature_mobile_network_hide_phone_number_summary">遮住流動網絡、SIM 卡詳情同快捷設定入面嘅手機號碼，避免洩露私隱</string>
     <string name="feature_group_mobile_network_carrier">電訊商網絡</string>
     <string name="feature_mobile_network_force_carrier_options_title">強制顯示全部電訊商網絡選項</string>
@@ -430,8 +424,6 @@
     <string name="feature_mobile_network_hide_roaming_service_summary">喺流動網絡頁面隱藏逍遙遊</string>
     <string name="feature_mobile_network_hide_high_data_sim_card_title">隱藏大流量卡入口</string>
     <string name="feature_mobile_network_hide_high_data_sim_card_summary">喺流動網絡頁面隱藏大流量卡服務</string>
-    <string name="feature_mobile_network_hide_smart_cloud_acceleration_title">隱藏智慧雲加速入口</string>
-    <string name="feature_mobile_network_hide_smart_cloud_acceleration_summary">喺流動網絡頁面隱藏智慧雲加速</string>
     <string name="onboarding_welcome_first">你好\nHello</string>
     <string name="onboarding_welcome_second">ONextBox 17\n全新體驗</string>
     <string name="onboarding_get_started">開始使用</string>
@@ -664,7 +656,6 @@
     <string name="keyguard_aod_screenshot_title">AOD 截圖</string>
     <string name="keyguard_aod_screenshot_summary">息屏顯示時可以撳電源鍵同音量下鍵截圖，需要重新啟動系統</string>
     <string name="keyguard_screen_off_recording_title">鎖屏錄屏</string>
-    <string name="oxygen15_recording_summary">開始錄影後，熄屏時繼續錄影，跟隨系統錄影權限</string>
     <string name="keyguard_screen_off_recording_summary">允許系統錄屏喺鎖屏時使用，息屏唔暫停或停止，需要重新啟動系統</string>
     <string name="config_sync_failed">設定未完全套用，請檢查 Root 權限同可用儲存空間後再試</string>
     <string name="config_import_partial_success">設定已匯入，但部分系統設定未同步</string>
@@ -1123,8 +1114,6 @@
     <string name="ota_blocking_group">封鎖更新</string>
     <string name="ota_block_system_title">封鎖系統更新</string>
     <string name="ota_block_system_summary">阻止取得新嘅系統 OTA 版本</string>
-    <string name="ota_vpn_files_title">允許透過 VPN 下載系統檔案更新</string>
-    <string name="ota_vpn_files_summary">按 VPN 使用嘅 Wi-Fi 或流動網絡判斷可否下載</string>
     <string name="ota_block_files_title">封鎖系統檔案更新</string>
     <string name="ota_block_files_summary">封鎖系統檔案更新查詢</string>
 
@@ -1170,14 +1159,8 @@
     <string name="theme_store_ads_summary">屏蔽開屏廣告、推廣彈窗同已識別嘅廣告卡片</string>
     <string name="statusbar_geometry_group">圖示位置同大小</string>
     <string name="statusbar_arrangement_group">圖示排列</string>
-    <string name="statusbar_layout_group">圖示同邊距</string>
+    <string name="statusbar_layout_group">圖示佈局</string>
     <string name="statusbar_order_title">狀態列圖示排序</string>
-    <string name="statusbar_margins_title">狀態列左右邊距</string>
-    <string name="statusbar_vertical_margins_title">狀態列上下邊距</string>
-    <string name="statusbar_margin_top">上邊邊距偏移</string>
-    <string name="statusbar_margin_bottom">下邊邊距偏移</string>
-    <string name="statusbar_margin_left">左邊邊距偏移</string>
-    <string name="statusbar_margin_right">右邊邊距偏移</string>
     <string name="statusbar_order_up">向前移</string>
     <string name="statusbar_order_down">向後移</string>
     <string name="statusbar_icon_mobile">流動訊號</string>
@@ -1370,7 +1353,6 @@
     <string name="feature_settings_disable_adaptive_refresh_rate_summary">亮屏時保持系統設定揀選嘅更新率，開啟可能增加耗電</string>
     <string name="display_enhancement_group">畫質增強</string>
     <string name="display_enhancement_sr_thermal_title">解除超清畫質增強溫控限制</string>
-    <string name="display_enhancement_oos15_summary">高溫時仍可喺系統設定調整呢項。播放時嘅實際效果由系統控制。</string>
     <string name="display_enhancement_sr_thermal_summary">解除超清畫質增強本身嘅溫控限制</string>
     <string name="display_enhancement_color_thermal_title">解除影片色彩增強溫控限制</string>
     <string name="display_enhancement_color_thermal_summary">解除影片色彩增強本身嘅溫控限制</string>
@@ -1491,7 +1473,7 @@
     <string name="clock_lock_seconds">鎖定時分秒顯示</string>
     <string name="clock_page_title">時鐘</string>
     <string name="clock_page_summary">時分秒顯示、時段同間距</string>
-    <string name="statusbar_category_layout_summary">圖示排序同螢幕邊距</string>
+    <string name="statusbar_category_layout_summary">圖示排序、鏡像同外觀</string>
     <string name="statusbar_category_network_summary">電訊商、網絡類型同訊號圖示</string>
     <string name="statusbar_category_speed_summary">更新間隔、單位同文字樣式</string>
     <string name="statusbar_category_power_summary">功耗讀數同溫度顯示</string>
@@ -1730,7 +1712,7 @@
     <string name="notification_batch_silent">靜默通知</string>
     <string name="notification_batch_live_activity">流體雲即時活動</string>
     <string name="home_support_notice_title">系統支援範圍調整公告</string>
-    <string name="home_support_notice_summary">功能列表會跟「關於 → 設定」揀嘅版本顯示。OxygenOS 15 暫時未有功能。</string>
+    <string name="home_support_notice_summary">呢個版本只支援 ColorOS 17。轉換應用程式介面風格唔會改變支援嘅系統版本。</string>
     <string name="home_support_notice_dismiss">關閉並唔再顯示</string>
     <string name="game_assistant_temperature_title">效能面板顯示溫度</string>
     <string name="game_assistant_temperature_summary">將效能面板頂部嘅電量換成原廠溫度讀數</string>
@@ -1740,7 +1722,6 @@
     <string name="retain_lockscreen_notifications_summary">再次鎖屏時繼續顯示未清除嘅通知，遵循鎖屏通知私隱設定</string>
     <string name="keyguard_face_capsule_title">鎖屏流體雲</string>
     <string name="keyguard_face_capsule_summary">鎖屏時顯示系統解鎖狀態指示嘅流體雲</string>
-    <string name="feature_unsupported_coloros16">唔支援 ColorOS 16</string>
     <string name="soft_light_glass_title">玻璃（實驗性）</string>
     <string name="soft_light_glass_summary">喺支援嘅系統背景套用玻璃材質</string>
     <string name="glass_style">玻璃樣式</string>
@@ -2565,7 +2546,4 @@
     <string name="np_need_allow">需要允許</string>
     <string name="np_state_on">已開啟</string>
     <string name="np_state_off">已關閉</string>
-    <string name="setting_feature_catalog_version">選擇版本</string>
-    <string name="settings_oneplus_direct_account">阻止一加會員攔截帳戶入口</string>
-    <string name="settings_oneplus_direct_account_summary">阻止一加會員（Red Cable Club）接管帳戶卡片同跳轉</string>
 </resources>

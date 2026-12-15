@@ -2,21 +2,15 @@ package com.mi.onextbox.ui.screens
 
 import com.mi.onextbox.R
 import com.mi.onextbox.lsp.ScreenTranslationSettings
-import com.mi.onextbox.lsp.SystemAdaptationVersion
 import org.junit.Assert.*
 import org.junit.Test
 
 class ScreenTranslationPageTest {
     @Test fun translationHasItsOwnRestartTargetAndSearchDestination() {
         assertEquals(listOf(ScreenTranslationSettings.PACKAGE_NAME), featureRestartPackages(FeaturePageMode.Translation))
-        val entries = featureSearchEntries(SystemAdaptationVersion.ColorOs17)
+        val entries = FeatureSearchIndex.entries
         assertTrue(entries.any { it.page == FeaturePageMode.Translation && it.title == R.string.translation_allow_floating_title })
         assertTrue(EnabledFeatureCatalog.entries.any { it.page == FeaturePageMode.Translation && it.title == R.string.translation_allow_floating_title })
-    }
-
-    @Test fun unauditedColorOs16TranslationIsNotAdvertisedAsAdapted() {
-        assertFalse(ColorOs16FeaturePolicy.isPageAvailable(FeaturePageMode.Translation))
-        assertFalse(featureSearchEntries(SystemAdaptationVersion.ColorOs16).any { it.page == FeaturePageMode.Translation })
     }
 
     @Test fun newRestrictionsFollowFloatingInTheRequestedOrderWithCompleteCatalogEntries() {
@@ -29,7 +23,7 @@ class ScreenTranslationPageTest {
             R.string.translation_allow_restricted_pages_title, R.string.translation_allow_landscape_title,
             R.string.translation_unlock_browser_title)
         assertEquals(titles, rows.map { it.second.title })
-        val search = featureSearchEntries(SystemAdaptationVersion.ColorOs17)
+        val search = FeatureSearchIndex.entries
         val actions = EnabledFeatureActions()
         titles.forEach { title ->
             assertEquals(FeaturePageMode.Translation, search.single { it.title == title }.page)

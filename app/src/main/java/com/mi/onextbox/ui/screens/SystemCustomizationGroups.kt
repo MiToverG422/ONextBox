@@ -5,8 +5,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.mi.onextbox.R
-import com.mi.onextbox.lsp.SystemAdaptationVersion
-import com.mi.onextbox.ui.common.LocalFeatureCatalog
 import com.mi.onextbox.lsp.SystemCustomizationSettings as Settings
 import com.mi.onextbox.ui.settings.SettingsDivider
 import com.mi.onextbox.ui.settings.SettingsGroup
@@ -42,9 +40,7 @@ internal fun SystemCustomizationRows(
         Settings.state(it, feature, values.map { pair -> pair.first })
     }
     val state = editor.state
-    val summary = if (LocalFeatureCatalog.current.adaptation == SystemAdaptationVersion.OxygenOs15) {
-        definition.summary
-    } else when (feature) {
+    val summary = when (feature) {
         Settings.Feature.FolderLayout -> R.string.custom_folder_layout_restart_summary
         Settings.Feature.DesktopIconSize -> R.string.custom_desktop_icon_size_restart_summary
         else -> definition.summary

@@ -27,8 +27,6 @@ import kotlinx.coroutines.withContext
 internal fun AssistantFeaturesPage(
     assistantPowerMode: Int,
     onAssistantPowerModeChange: (Int) -> Unit,
-    assistantGestureCircleEnabled: Boolean,
-    onAssistantGestureCircleEnabledChange: (Boolean) -> Unit,
     assistantGestureCircleC17Enabled: Boolean,
     onAssistantGestureCircleC17EnabledChange: (Boolean) -> Unit,
     assistantNativePowerEnabled: Boolean,

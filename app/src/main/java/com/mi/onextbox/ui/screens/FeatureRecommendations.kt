@@ -8,8 +8,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.mi.onextbox.R
 import com.mi.onextbox.lsp.ClockPeriodSettings
-import com.mi.onextbox.lsp.SystemAdaptationVersion
-import com.mi.onextbox.ui.common.rememberSystemAdaptationVersion
 import com.mi.onextbox.ui.settings.SettingsRecommendedLinks
 import io.github.suqi8.coui.kmp.preference.RecommendedItem
 
@@ -68,28 +66,16 @@ internal object FeatureRecommendations {
         ),
     )
 
-    fun destinations(page: FeaturePageMode, version: SystemAdaptationVersion): List<FeatureSearchIndex.Entry> {
-        val related = if (version == SystemAdaptationVersion.OxygenOs15) when (page) {
-            FeaturePageMode.AndroidSystem -> listOf(R.string.keyguard_aod_screenshot_title, R.string.power_indicator_title)
-            FeaturePageMode.Screenshot, FeaturePageMode.ScreenRecording -> listOf(R.string.feature_screen_capture_title, R.string.display_density_title)
-            FeaturePageMode.DesktopLayout, FeaturePageMode.SmartSidebar -> listOf(R.string.display_density_title)
-            FeaturePageMode.SystemUiClock, FeaturePageMode.SystemUiStatusBarPower -> listOf(R.string.network_speed_title, R.string.clock_period_title)
-            FeaturePageMode.SystemUiStatusBarSpeed -> listOf(R.string.carrier_name_title, R.string.power_indicator_title)
-            FeaturePageMode.SystemUiControlCenter -> listOf(R.string.side_volume_percentage_title, R.string.shade_hide_notification_settings)
-            FeaturePageMode.SystemUiFluidCloud -> listOf(R.string.keyguard_face_capsule_title, R.string.feature_fluid_cloud_battery_title)
-            FeaturePageMode.SystemUiNavigationBar -> listOf(R.string.back_gesture_haptics, R.string.keyguard_gesture_handle_title)
-            else -> emptyList()
-        } else emptyList()
-        val titles = related + titlesByPage[page].orEmpty()
-        val available = featureSearchEntries(version).associateBy { it.title }
+    fun destinations(page: FeaturePageMode): List<FeatureSearchIndex.Entry> {
+        val titles = titlesByPage[page].orEmpty()
+        val available = FeatureSearchIndex.entries.associateBy { it.title }
         return titles.mapNotNull(available::get).filter { it.page != page }.distinctBy { it.title }.take(5)
     }
 }
 
 @Composable
 internal fun FeatureRecommendedLinks(page: FeaturePageMode, onOpenSubPage: (FeaturePageMode) -> Unit) {
-    val version = rememberSystemAdaptationVersion() ?: return
-    val destinations = remember(page, version) { FeatureRecommendations.destinations(page, version) }
+    val destinations = remember(page) { FeatureRecommendations.destinations(page) }
     if (destinations.isEmpty()) return
     val context = LocalContext.current
     val spotlight = LocalFeatureSpotlight.current

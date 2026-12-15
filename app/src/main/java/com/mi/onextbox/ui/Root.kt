@@ -771,8 +771,6 @@ private fun RootFeatureEntry(
         onPermissionMonitorVisibleChange = actions.onPermissionMonitorVisibleChange,
         nativeNotifyIconEnabled = ui.nativeNotifyIconEnabled,
         onNativeNotifyIconEnabledChange = actions.onNativeNotifyIconEnabledChange,
-        nativeNotificationBubblesEnabled = ui.nativeNotificationBubblesEnabled,
-        onNativeNotificationBubblesEnabledChange = actions.onNativeNotificationBubblesEnabledChange,
         systemUiInternationalNetworkDisplayEnabled =
             ui.systemUiInternationalNetworkDisplayEnabled,
         onSystemUiInternationalNetworkDisplayEnabledChange =
@@ -799,8 +797,6 @@ private fun RootFeatureEntry(
         onSettingsForceGoogleEntryEnabledChange = actions.onSettingsForceGoogleEntryEnabledChange,
         gmsRegionRestrictionBypassEnabled = ui.gmsRegionRestrictionBypassEnabled,
         onGmsRegionRestrictionBypassEnabledChange = actions.onGmsRegionRestrictionBypassEnabledChange,
-        extremeRefresh165Enabled = ui.extremeRefresh165Enabled,
-        onExtremeRefresh165EnabledChange = actions.onExtremeRefresh165EnabledChange,
         launcherLayoutUnlocked = ui.launcherLayoutUnlocked,
         onLauncherLayoutUnlockedChange = actions.onLauncherLayoutUnlockedChange,
         assistantScreenOption = ui.assistantScreenOption,
@@ -823,8 +819,6 @@ private fun RootFeatureEntry(
         onAodSingleClickBlockEnabledChange = actions.onAodSingleClickBlockEnabledChange,
         assistantPowerMode = ui.assistantPowerMode,
         onAssistantPowerModeChange = actions.onAssistantPowerModeChange,
-        assistantGestureCircleEnabled = ui.assistantGestureCircleEnabled,
-        onAssistantGestureCircleEnabledChange = actions.onAssistantGestureCircleEnabledChange,
         assistantGestureCircleC17Enabled = ui.assistantGestureCircleC17Enabled,
         onAssistantGestureCircleC17EnabledChange =
             actions.onAssistantGestureCircleC17EnabledChange,
@@ -956,8 +950,6 @@ fun Root(
     onPermissionMonitorVisibleChange: (Boolean) -> Unit,
     nativeNotifyIconEnabled: Boolean,
     onNativeNotifyIconEnabledChange: (Boolean) -> Unit,
-    nativeNotificationBubblesEnabled: Boolean,
-    onNativeNotificationBubblesEnabledChange: (Boolean) -> Unit,
     systemUiInternationalNetworkDisplayEnabled: Boolean,
     onSystemUiInternationalNetworkDisplayEnabledChange: (Boolean) -> Unit,
     systemUiHideMobileRoamingIndicatorEnabled: Boolean,
@@ -978,8 +970,6 @@ fun Root(
     onSettingsForceGoogleEntryEnabledChange: (Boolean) -> Unit,
     gmsRegionRestrictionBypassEnabled: Boolean,
     onGmsRegionRestrictionBypassEnabledChange: (Boolean) -> Unit,
-    extremeRefresh165Enabled: Boolean,
-    onExtremeRefresh165EnabledChange: (Boolean) -> Unit,
     launcherLayoutUnlocked: Boolean,
     onLauncherLayoutUnlockedChange: (Boolean) -> Unit,
     assistantScreenOption: AssistantScreenOption,
@@ -1002,8 +992,6 @@ fun Root(
     onAodSingleClickBlockEnabledChange: (Boolean) -> Unit,
     assistantPowerMode: Int,
     onAssistantPowerModeChange: (Int) -> Unit,
-    assistantGestureCircleEnabled: Boolean,
-    onAssistantGestureCircleEnabledChange: (Boolean) -> Unit,
     assistantGestureCircleC17Enabled: Boolean,
     onAssistantGestureCircleC17EnabledChange: (Boolean) -> Unit,
     assistantNativePowerEnabled: Boolean,
@@ -1271,9 +1259,8 @@ fun Root(
         }
         var nextFeatureQueuePressToken by remember { mutableStateOf(0L) }
         var featureRouteReadySession by remember { mutableStateOf<FeatureLaunchSession?>(null) }
-        val featureCatalog = com.mi.onextbox.ui.common.LocalFeatureCatalog.current
-        val featureLauncherOrigins = remember(featureCatalog) { mutableStateMapOf<FeaturePageMode, FeatureLaunchOrigin>() }
-        var featureLauncherGridPosition by remember(featureCatalog) { mutableStateOf<Offset?>(null) }
+        val featureLauncherOrigins = remember { mutableStateMapOf<FeaturePageMode, FeatureLaunchOrigin>() }
+        var featureLauncherGridPosition by remember { mutableStateOf<Offset?>(null) }
         // Main-page content and title offsets outlive both pager items and detail navigation.
         val homePageScroll = rememberMainPageScrollState()
         val featurePageScroll = rememberMainPageScrollState()
@@ -2117,7 +2104,6 @@ fun Root(
             appThemeColorSpec = appThemeColorSpec,
             permissionMonitorVisible = permissionMonitorVisible,
             nativeNotifyIconEnabled = nativeNotifyIconEnabled,
-            nativeNotificationBubblesEnabled = nativeNotificationBubblesEnabled,
             systemUiInternationalNetworkDisplayEnabled =
                 systemUiInternationalNetworkDisplayEnabled,
             systemUiHideMobileRoamingIndicatorEnabled =
@@ -2131,7 +2117,6 @@ fun Root(
             systemUiForceNativeClipboardOverlayEnabled = systemUiForceNativeClipboardOverlayEnabled,
             settingsForceGoogleEntryEnabled = settingsForceGoogleEntryEnabled,
             gmsRegionRestrictionBypassEnabled = gmsRegionRestrictionBypassEnabled,
-            extremeRefresh165Enabled = extremeRefresh165Enabled,
             launcherLayoutUnlocked = launcherLayoutUnlocked,
             assistantScreenOption = assistantScreenOption,
             recentTaskRadiusEnabled = recentTaskRadiusEnabled,
@@ -2143,7 +2128,6 @@ fun Root(
             aodAllDayUnlockEnabled = aodAllDayUnlockEnabled,
             aodSingleClickBlockEnabled = aodSingleClickBlockEnabled,
             assistantPowerMode = assistantPowerMode,
-            assistantGestureCircleEnabled = assistantGestureCircleEnabled,
             assistantGestureCircleC17Enabled = assistantGestureCircleC17Enabled,
             assistantNativePowerEnabled = assistantNativePowerEnabled,
             assistantNativeCircleEnabled = assistantNativeCircleEnabled,
@@ -2172,7 +2156,6 @@ fun Root(
             onAppThemeColorSpecChange = onAppThemeColorSpecChange,
             onPermissionMonitorVisibleChange = onPermissionMonitorVisibleChange,
             onNativeNotifyIconEnabledChange = onNativeNotifyIconEnabledChange,
-            onNativeNotificationBubblesEnabledChange = onNativeNotificationBubblesEnabledChange,
             onSystemUiInternationalNetworkDisplayEnabledChange =
                 onSystemUiInternationalNetworkDisplayEnabledChange,
             onSystemUiHideMobileRoamingIndicatorEnabledChange =
@@ -2186,7 +2169,6 @@ fun Root(
             onSystemUiForceNativeClipboardOverlayEnabledChange = onSystemUiForceNativeClipboardOverlayEnabledChange,
             onSettingsForceGoogleEntryEnabledChange = onSettingsForceGoogleEntryEnabledChange,
             onGmsRegionRestrictionBypassEnabledChange = onGmsRegionRestrictionBypassEnabledChange,
-            onExtremeRefresh165EnabledChange = onExtremeRefresh165EnabledChange,
             onLauncherLayoutUnlockedChange = onLauncherLayoutUnlockedChange,
             onAssistantScreenOptionChange = onAssistantScreenOptionChange,
             onRecentTaskRadiusEnabledChange = onRecentTaskRadiusEnabledChange,
@@ -2198,7 +2180,6 @@ fun Root(
             onAodAllDayUnlockEnabledChange = onAodAllDayUnlockEnabledChange,
             onAodSingleClickBlockEnabledChange = onAodSingleClickBlockEnabledChange,
             onAssistantPowerModeChange = onAssistantPowerModeChange,
-            onAssistantGestureCircleEnabledChange = onAssistantGestureCircleEnabledChange,
             onAssistantGestureCircleC17EnabledChange =
                 onAssistantGestureCircleC17EnabledChange,
             onAssistantNativePowerEnabledChange = onAssistantNativePowerEnabledChange,
@@ -2253,7 +2234,7 @@ fun Root(
                 movableFeatureEntries.getValue(mode).invoke()
             }
         }
-        val rootEntryProvider = remember(rootBackStack, featureCatalog) {
+        val rootEntryProvider = remember(rootBackStack) {
             entryProvider<NavKey> {
             entry<RootRoute.Main> {
                         val ui = LocalRootUiState.current

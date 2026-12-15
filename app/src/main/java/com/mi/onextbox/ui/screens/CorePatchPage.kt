@@ -8,7 +8,6 @@ import androidx.compose.ui.res.stringResource
 import com.mi.onextbox.R
 import com.mi.onextbox.lsp.CorePatchSettings
 import com.mi.onextbox.lsp.LspPreferenceStore
-import com.mi.onextbox.ui.common.rememberSystemAdaptationVersion
 import com.mi.onextbox.ui.settings.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -16,7 +15,6 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun CorePatchPage() {
     val app = LocalContext.current.applicationContext
-    val adaptation = rememberSystemAdaptationVersion() ?: return
     val scope = rememberCoroutineScope()
     var revision by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
@@ -39,7 +37,7 @@ internal fun CorePatchPage() {
     }
     SettingsSection(title = "CorePatch N")
     FeatureAnimatedGroup {
-        CorePatchSettings.availableOptions(adaptation).forEach { option ->
+        CorePatchSettings.Option.entries.forEach { option ->
             row(option.key) { above, below ->
                 val enabled = remember(revision, option) { CorePatchSettings.enabled(app, option) }
                 SettingsToggleRow(title = stringResource(option.title), summary = stringResource(option.summary),

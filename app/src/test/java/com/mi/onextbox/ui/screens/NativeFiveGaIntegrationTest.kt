@@ -2,7 +2,6 @@ package com.mi.onextbox.ui.screens
 
 import com.mi.onextbox.R
 import com.mi.onextbox.lsp.NativeFiveGaSettings
-import com.mi.onextbox.lsp.SystemAdaptationVersion
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -18,13 +17,9 @@ class NativeFiveGaIntegrationTest {
         assertFalse(FeatureRestartPlan(NativeFiveGaSettings.restartPackages).includesFramework)
     }
 
-    @Test fun c16KeepsTheUnverifiedAdapterDisabledAndOutOfRelatedLinks() {
+    @Test fun networkStatusBarLinksToTheFiveGaSetting() {
         val title = R.string.native_5ga_title
-        assertFalse(featureSearchEntries(SystemAdaptationVersion.ColorOs16).any { it.title == title })
-        assertTrue(FeatureRecommendations.destinations(FeaturePageMode.SystemUiStatusBarNetwork,
-            SystemAdaptationVersion.ColorOs16).none { it.title == title })
-        val related = FeatureRecommendations.destinations(FeaturePageMode.SystemUiStatusBarNetwork,
-            SystemAdaptationVersion.ColorOs17)
+        val related = FeatureRecommendations.destinations(FeaturePageMode.SystemUiStatusBarNetwork)
         assertEquals(listOf(title), related.map { it.title })
         assertEquals(FeaturePageMode.GlobalNetwork, related.single().page)
     }

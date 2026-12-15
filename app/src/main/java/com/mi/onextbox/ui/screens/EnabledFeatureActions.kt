@@ -1,6 +1,5 @@
 package com.mi.onextbox.ui.screens
 
-import com.mi.onextbox.ui.common.FeatureCatalogPreference
 import android.content.Context
 import com.mi.onextbox.R
 import com.mi.onextbox.lsp.*
@@ -43,8 +42,6 @@ internal class EnabledFeatureActions {
         R.string.network_speed_follow_font_weight to { context, enabled -> LspConfig.setNetworkSpeedFeatureEnabled(context, LspConfig.NetworkSpeedFeature.FollowSystemFontWeight, enabled) },
         R.string.network_speed_custom_font_size to { context, enabled -> LspConfig.setNetworkSpeedFeatureEnabled(context, LspConfig.NetworkSpeedFeature.CustomFontSize, enabled) },
         R.string.statusbar_sim_order_title to { context, enabled -> StatusBarLayoutSettings.saveSimOrder(context, enabled, StatusBarLayoutSettings.state(context).simOrder) },
-        R.string.statusbar_margins_title to { context, enabled -> StatusBarLayoutSettings.save(context, StatusBarLayoutSettings.state(context).copy(marginsEnabled = enabled)) },
-        R.string.statusbar_vertical_margins_title to { context, enabled -> StatusBarLayoutSettings.setVerticalMarginsEnabled(context, enabled) },
         R.string.launcher_disable_icon_menu_title to { context, enabled -> LauncherGestureSettings.save(context, LauncherGestureSettings.MENU, enabled) },
         R.string.launcher_widgets_menu_title to { context, enabled -> LauncherGestureSettings.save(context, LauncherGestureSettings.WIDGETS, enabled) },
         R.string.launcher_swipe_top_title to { context, enabled -> LauncherGestureSettings.save(context, LauncherGestureSettings.TOP, enabled) },
@@ -53,7 +50,6 @@ internal class EnabledFeatureActions {
         R.string.feature_aod_single_click_block_title to { context, enabled -> LspConfig.setAodSingleClickBlockEnabled(context, enabled) },
         R.string.feature_assistant_international_power_chord_title to { context, enabled -> LspConfig.setAssistantInternationalPowerChordEnabled(context, enabled) },
         R.string.feature_assistant_ok_google_compatibility_title to { context, enabled -> LspConfig.setOkGoogleHotwordCompatibilityEnabled(context, enabled) },
-        R.string.feature_assistant_gesture_title to { context, enabled -> LspConfig.setAssistantGestureCircleEnabled(context, enabled) },
         R.string.feature_assistant_gesture_c17_title to { context, enabled -> LspConfig.setAssistantGestureCircleC17Enabled(context, enabled) },
         R.string.feature_athena_c17_swipe_up_protection_title to { context, enabled -> LspConfig.setAthenaC17SwipeUpProtectionEnabled(context, enabled) },
         R.string.feature_launcher_hide_widget_labels_title to { context, enabled -> LspConfig.setLauncherHideWidgetLabelsEnabled(context, enabled) },
@@ -159,7 +155,6 @@ internal class EnabledFeatureActions {
         R.string.settings_account_size_title to { context, enabled -> com.mi.onextbox.lsp.SettingsAppearanceSettings.setEnabled(
             context, com.mi.onextbox.lsp.SettingsAppearanceSettings.ACCOUNT_SIZE, enabled) },
         R.string.settings_home_hide_account_title to { context, enabled -> SettingsHomeCleanupSettings.set(context, SettingsHomeCleanupSettings.ACCOUNT, enabled) },
-        R.string.settings_oneplus_direct_account to { context, enabled -> SettingsHomeCleanupSettings.set(context, SettingsHomeCleanupSettings.DIRECT_ACCOUNT, enabled) },
         R.string.settings_home_hide_guide_title to { context, enabled -> SettingsHomeCleanupSettings.set(context, SettingsHomeCleanupSettings.GUIDE, enabled) },
         R.string.settings_show_process_manager_title to { context, enabled -> com.mi.onextbox.lsp.SettingsProcessManager.set(context, enabled) },
         R.string.settings_realme_app_volume to { context, enabled -> com.mi.onextbox.lsp.SettingsRealmeFeatures.set(context, com.mi.onextbox.lsp.SettingsRealmeFeature.AppVolume, enabled) },
@@ -182,7 +177,6 @@ internal class EnabledFeatureActions {
         R.string.feature_settings_disable_adaptive_refresh_rate_title to { context, enabled -> LspConfig.setSettingsDisableAdaptiveRefreshRateEnabled(context, enabled) },
         R.string.display_enhancement_sr_thermal_title to { context, enabled -> DisplayEnhancementThermalSettings.set(context, DisplayEnhancementThermalSettings.SUPER_RESOLUTION, enabled) },
         R.string.display_enhancement_color_thermal_title to { context, enabled -> DisplayEnhancementThermalSettings.set(context, DisplayEnhancementThermalSettings.VIDEO_COLOR, enabled) },
-        R.string.feature_extreme_refresh_165_title to { context, enabled -> LspConfig.setExtremeRefresh165Enabled(context, enabled) },
         R.string.feature_settings_force_google_title to { context, enabled -> LspConfig.setSettingsForceGoogleEntryEnabled(context, enabled) },
         R.string.feature_settings_international_title to { context, enabled -> LspConfig.setSettingsInternationalEnabled(context, enabled) },
         R.string.feature_settings_force_app_auto_start_title to { context, enabled -> LspConfig.setSettingsForceAppAutoStartEnabled(context, enabled) },
@@ -198,12 +192,10 @@ internal class EnabledFeatureActions {
         R.string.feature_mobile_network_hide_ai_link_boost_title to { context, enabled -> LspConfig.setMobileNetworkHideAiLinkBoostEnabled(context, enabled) },
         R.string.feature_mobile_network_hide_roaming_service_title to { context, enabled -> LspConfig.setMobileNetworkHideRoamingServiceEnabled(context, enabled) },
         R.string.feature_mobile_network_hide_high_data_sim_card_title to { context, enabled -> LspConfig.setMobileNetworkHideHighDataSimCardEnabled(context, enabled) },
-        R.string.feature_mobile_network_hide_smart_cloud_acceleration_title to { context, enabled -> LspConfig.setMobileNetworkHideSmartCloudAccelerationEnabled(context, enabled) },
         R.string.feature_permission_export_pages_title to { context, enabled -> LspConfig.setPermissionFeatureEnabled(context, LspConfig.PermissionFeature.ExportPermissionPages, enabled) },
         R.string.feature_permission_native_dialogs_title to { context, enabled -> LspConfig.setPermissionFeatureEnabled(context, LspConfig.PermissionFeature.NativePermissionDialogs, enabled) },
         R.string.feature_system_root_detection_title to { context, enabled -> LspConfig.setSystemRootDetectionBlocked(context, enabled) },
         R.string.feature_native_notify_icon_title to { context, enabled -> LspConfig.setNativeNotifyIconEnabled(context, enabled) },
-        R.string.feature_native_notification_bubbles_title to { context, enabled -> LspConfig.setNativeNotificationBubblesEnabled(context, enabled) },
         R.string.feature_native_power_menu_title to { context, enabled -> LspConfig.setSystemUiNativePowerMenuEnabled(context, enabled) },
         R.string.feature_force_native_clipboard_overlay_title to { context, enabled -> LspConfig.setSystemUiForceNativeClipboardOverlayEnabled(context, enabled) },
         R.string.feature_force_tonal_spot_title to { context, enabled -> LspConfig.setSystemUiForceTonalSpotEnabled(context, enabled) },
@@ -268,9 +260,7 @@ internal class EnabledFeatureActions {
         R.string.app_errors_enable to { context, enabled -> AppErrorTrackingSettings.setEnabled(context, enabled) },
         R.string.feature_assistant_native_combined_title to { context, enabled ->
             LspConfig.setAssistantNativePowerEnabled(context, enabled)
-            if (FeatureCatalogPreference.current(context).adaptation == SystemAdaptationVersion.ColorOs17) {
-                LspConfig.setAssistantNativeCircleEnabled(context, enabled)
-            }
+            LspConfig.setAssistantNativeCircleEnabled(context, enabled)
         },
         R.string.feature_launcher_layout_unlock_title to { context, enabled -> check(applyLauncherLayoutUnlocked(enabled).success) },
         R.string.feature_permission_monitor_title to { context, enabled -> check(applyPermissionMonitorVisibility(enabled).success) },

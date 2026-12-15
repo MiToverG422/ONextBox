@@ -183,7 +183,6 @@ internal object FeatureSearchIndex {
         SharedFeatureDefinitions.installerBlockNetwork.searchEntry(),
         SharedFeatureDefinitions.stdspAllowInstall.searchEntry(),
         Entry(FeaturePageMode.SystemUiNative, R.string.feature_native_notify_icon_title, R.string.feature_native_notify_icon_summary),
-        Entry(FeaturePageMode.SystemUiNative, R.string.feature_native_notification_bubbles_title, R.string.feature_native_notification_bubbles_summary),
         Entry(FeaturePageMode.SystemUiNative, R.string.feature_native_power_menu_title, R.string.feature_native_power_menu_summary),
         Entry(FeaturePageMode.SystemUiBackGesture, R.string.feature_aosp_back_panel_title, R.string.feature_aosp_back_panel_summary),
         Entry(FeaturePageMode.SystemUiBackGesture, R.string.back_gesture_title, R.string.back_gesture_summary),
@@ -382,7 +381,6 @@ internal object FeatureSearchIndex {
         Entry(FeaturePageMode.SettingsAppearance, R.string.feature_group_settings_interface),
         Entry(FeaturePageMode.SettingsAppearance, R.string.settings_home_cleanup_group),
         Entry(FeaturePageMode.SettingsAppearance, R.string.settings_home_hide_account_title, R.string.settings_home_hide_account_summary),
-        Entry(FeaturePageMode.SettingsAppearance, R.string.settings_oneplus_direct_account, R.string.settings_oneplus_direct_account_summary),
         Entry(FeaturePageMode.SettingsAppearance, R.string.settings_home_hide_guide_title, R.string.settings_home_hide_guide_summary),
         Entry(FeaturePageMode.SettingsRealme, R.string.settings_realme_title),
         Entry(FeaturePageMode.SecurityPermission, R.string.app_lock_group),
@@ -416,7 +414,6 @@ internal object FeatureSearchIndex {
         Entry(FeaturePageMode.SettingsAppearance, R.string.settings_account_size_percent),
         Entry(FeaturePageMode.SettingsAppearance, R.string.feature_settings_unlock_refresh_rate_title, R.string.feature_settings_unlock_refresh_rate_summary),
         Entry(FeaturePageMode.SettingsAppearance, R.string.feature_settings_disable_adaptive_refresh_rate_title, R.string.feature_settings_disable_adaptive_refresh_rate_summary),
-        Entry(FeaturePageMode.AndroidSystem, R.string.feature_extreme_refresh_165_title, R.string.feature_extreme_refresh_165_summary),
         Entry(FeaturePageMode.SettingsApps, R.string.feature_group_app_management, R.string.settings_apps_entry_summary),
         Entry(FeaturePageMode.SettingsApps, R.string.feature_settings_app_info_card_title, R.string.feature_settings_app_info_card_summary),
         Entry(FeaturePageMode.SettingsApps, R.string.feature_settings_restore_app_open_button_title, R.string.feature_settings_restore_app_open_button_summary),
@@ -465,7 +462,6 @@ internal object FeatureSearchIndex {
         Entry(FeaturePageMode.Assistant, R.string.feature_assistant_default_settings_title, R.string.feature_assistant_default_settings_summary),
         Entry(FeaturePageMode.Assistant, R.string.feature_assistant_ok_google_compatibility_title, R.string.feature_assistant_ok_google_compatibility_summary),
         Entry(FeaturePageMode.Assistant, R.string.feature_assistant_power_title, R.string.feature_assistant_power_summary),
-        Entry(FeaturePageMode.Assistant, R.string.feature_assistant_gesture_title, R.string.feature_assistant_gesture_summary),
         Entry(FeaturePageMode.Assistant, R.string.feature_assistant_gesture_c17_title, R.string.feature_assistant_gesture_c17_summary),
     )
 

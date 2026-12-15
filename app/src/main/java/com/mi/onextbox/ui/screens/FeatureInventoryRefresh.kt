@@ -7,7 +7,7 @@ import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_REVISION_KEY
 internal fun isFeatureInventoryPreference(key: String?): Boolean =
     key != MODERN_PREFERENCES_READY_KEY && key != MODERN_PREFERENCES_REVISION_KEY
 
-/** Include all recursive parents/exclusions, including cycles, before narrowing a C16 scan. */
+/** Include all recursive parents/exclusions, including cycles, before filtering the feature inventory. */
 internal fun featureInventoryDependencyClosure(requested: Set<Int>, dependencies: Map<Int, Set<Int>>): Set<Int> {
     val result = requested.toMutableSet()
     val pending = ArrayDeque(requested)

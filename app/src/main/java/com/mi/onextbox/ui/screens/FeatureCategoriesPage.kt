@@ -3,8 +3,6 @@ package com.mi.onextbox.ui.screens
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
-import com.mi.onextbox.ui.common.rememberSystemAdaptationVersion
-import com.mi.onextbox.lsp.SystemAdaptationVersion
 import com.mi.onextbox.R
 import com.mi.onextbox.ui.settings.SettingsCardRow
 import com.mi.onextbox.ui.settings.SettingsDivider
@@ -18,7 +16,6 @@ private data class FeatureCategoryLink(
 
 @Composable
 internal fun DesktopCategoriesPage(onOpen: (FeaturePageMode) -> Unit) {
-    val oxygen15 = rememberSystemAdaptationVersion() == SystemAdaptationVersion.OxygenOs15
     FeatureCategoryLinks(
         entries = listOf(
             FeatureCategoryLink(FeaturePageMode.DesktopLayout, R.string.desktop_category_layout, R.string.desktop_layout_entry_summary),
@@ -26,13 +23,13 @@ internal fun DesktopCategoriesPage(onOpen: (FeaturePageMode) -> Unit) {
             FeatureCategoryLink(FeaturePageMode.DesktopRecent, R.string.feature_group_recent_tasks, R.string.desktop_recent_entry_summary),
             FeatureCategoryLink(FeaturePageMode.DesktopPages, R.string.desktop_category_pages, R.string.desktop_pages_entry_summary),
             FeatureCategoryLink(FeaturePageMode.DesktopIosMotion, R.string.launcher_ios_motion_title, R.string.launcher_ios_motion_summary),
-        ).filter { !oxygen15 || it.page in oxygen15AppPages },
+        ),
         onOpen = onOpen,
     )
 }
 
 @Composable
-internal fun SystemUiCategoriesPage(onOpen: (FeaturePageMode) -> Unit, oxygen15: Boolean = false) {
+internal fun SystemUiCategoriesPage(onOpen: (FeaturePageMode) -> Unit) {
     FeatureCategoryLinks(
         entries = listOf(
             FeatureCategoryLink(
@@ -91,13 +88,13 @@ internal fun SystemUiCategoriesPage(onOpen: (FeaturePageMode) -> Unit, oxygen15:
                 R.string.feature_group_native,
                 R.string.feature_system_ui_native_entry_summary,
             ),
-        ).filter { !oxygen15 || it.page in oxygen15SystemUiPages },
+        ),
         onOpen = onOpen,
     )
 }
 
 @Composable
-internal fun StatusBarCategoriesPage(onOpen: (FeaturePageMode) -> Unit, oxygen15: Boolean = false) {
+internal fun StatusBarCategoriesPage(onOpen: (FeaturePageMode) -> Unit) {
     FeatureCategoryLinks(
         entries = listOf(
             FeatureCategoryLink(FeaturePageMode.SystemUiStatusBarLayout, R.string.statusbar_layout_group, R.string.statusbar_category_layout_summary),
@@ -106,13 +103,13 @@ internal fun StatusBarCategoriesPage(onOpen: (FeaturePageMode) -> Unit, oxygen15
             FeatureCategoryLink(FeaturePageMode.SystemUiStatusBarPower, R.string.power_indicator_title, R.string.statusbar_category_power_summary),
             FeatureCategoryLink(FeaturePageMode.SystemUiStatusBarBattery, R.string.status_bar_group_battery, R.string.statusbar_category_battery_summary),
             FeatureCategoryLink(FeaturePageMode.SystemUiStatusBarInteraction, R.string.status_bar_group_interaction, R.string.statusbar_category_interaction_summary),
-        ).filter { !oxygen15 || it.page in oxygen15SystemUiPages },
+        ),
         onOpen = onOpen,
     )
 }
 
 @Composable
-internal fun SettingsCategoriesPage(oxygen15: Boolean, onOpen: (FeaturePageMode) -> Unit) {
+internal fun SettingsCategoriesPage(onOpen: (FeaturePageMode) -> Unit) {
     FeatureCategoryLinks(
         entries = listOf(
             FeatureCategoryLink(
@@ -145,7 +142,7 @@ internal fun SettingsCategoriesPage(oxygen15: Boolean, onOpen: (FeaturePageMode)
                 R.string.settings_realme_title,
                 R.string.settings_realme_entry_summary,
             ),
-        ).filter { !oxygen15 || it.page in oxygen15SettingsPages },
+        ),
         onOpen = onOpen,
     )
 }
