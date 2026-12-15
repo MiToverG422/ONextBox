@@ -3,6 +3,7 @@ package com.mi.onextbox.lsp
 import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
+import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.MODERN_PREFERENCES_READY_KEY
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
@@ -15,15 +16,21 @@ internal object FluidCloudMediaBlacklistHooker {
 
     fun hook(loader: ClassLoader) {
         val stateKey = "$TAG:state@${System.identityHashCode(loader)}"
-        val saved = HotReloadLifecycle.restoredState(stateKey) as? Array<*>
-        val session = Session(loader)
-        HotReloadLifecycle.register(stateKey, capture = session::capture, detach = session::detach,
-            restore = session::restore, resumeAfterRejection = session::schedule)
-        session.install(saved?.getOrNull(0) as? Array<*>)
-        HotReloadLifecycle.afterCommit { if (saved == null) session.restore(null) }
+        SystemUiHookActivation.installReversible(
+            stateKey, setOf(FluidCloudMediaSettings.ENABLED, FluidCloudMediaSettings.PACKAGES),
+            { FluidCloudMediaSettings.blockedXposed().isNotEmpty() },
+        ) {
+            val saved = HotReloadLifecycle.restoredState(stateKey) as? Array<*>
+            val session = Session(loader)
+            HotReloadLifecycle.register(stateKey, capture = session::capture, detach = session::detach,
+                restore = session::restore, resumeAfterRejection = session::schedule)
+            session.install(saved?.getOrNull(0) as? Array<*>)
+            HotReloadLifecycle.afterCommit { if (saved == null) session.restore(null) }
+        }
     }
 
     private class Session(private val loader: ClassLoader) {
+        private val scope = checkNotNull(HookActivationScope.current)
         private val prefix = "$TAG@${System.identityHashCode(loader)}:"
         private val main = Handler(Looper.getMainLooper())
         private val seedlings = WeakHashMap<Any, Boolean>()
@@ -31,16 +38,22 @@ internal object FluidCloudMediaBlacklistHooker {
         private var preferences: SharedPreferences? = null
         private val refresh = Runnable {
             HotReloadLifecycle.withHook<Unit>({}) {
-                if (targets == null) install(null)
-                val native = targets ?: return@withHook
-                native.existingSeedlings(loader).forEach { owner -> synchronized(seedlings) { seedlings[owner] = true } }
-                val owners = synchronized(seedlings) { seedlings.keys.toList() }
-                owners.forEach { owner ->
-                    runCatching { native.refresh.invoke(owner, 0, "ONextBox media blacklist") }
-                        .onFailure { HookLog.w(TAG, "Media island refresh unavailable", it) }
+                scope.run {
+                    if (targets == null) install(null)
+                    targets?.let(::refreshOwners)
                 }
             }
         }
+
+        private fun refreshOwners(native: FluidCloudMediaTargets) {
+            native.existingSeedlings(loader).forEach { owner -> synchronized(seedlings) { seedlings[owner] = true } }
+            val owners = synchronized(seedlings) { seedlings.keys.toList() }
+            owners.forEach { owner ->
+                runCatching { native.refresh.invoke(owner, 0, "ONextBox media blacklist") }
+                    .onFailure { HookLog.w(TAG, "Media island refresh unavailable", it) }
+            }
+        }
+
         private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key == FluidCloudMediaSettings.ENABLED || key == FluidCloudMediaSettings.PACKAGES ||
                 key == MODERN_PREFERENCES_READY_KEY) schedule()
@@ -51,7 +64,7 @@ internal object FluidCloudMediaBlacklistHooker {
             if (saved == null && !FluidCloudMediaSettings.isEnabledXposed()) return
             runCatching {
                 val native = saved?.let(::FluidCloudMediaTargets) ?: FluidCloudMediaTargets.resolve(loader)
-                ModernHookRegistry.installFast("${prefix}entries", native.entries, XposedInterface.Hooker { chain ->
+                ModernHookRegistry.installFastMigrating("${prefix}entries", native.entries, 0, XposedInterface.Hooker { chain ->
                     val original = chain.proceed()
                     if (targets == null) return@Hooker original
                     val entries = original as? List<*> ?: return@Hooker original
@@ -59,12 +72,12 @@ internal object FluidCloudMediaBlacklistHooker {
                         runCatching { native.packageName.invoke(row) as? String }.getOrNull()
                     }
                 })
-                ModernHookRegistry.installFast("${prefix}update", native.update, XposedInterface.Hooker { chain ->
+                ModernHookRegistry.installFastMigrating("${prefix}update", native.update, 0, XposedInterface.Hooker { chain ->
                     if (targets != null) chain.thisObject?.let { synchronized(seedlings) { seedlings[it] = true } }
                     chain.proceed()
                 })
                 native.constructors.forEachIndexed { index, constructor ->
-                    ModernHookRegistry.installFast("${prefix}constructor:$index", constructor, XposedInterface.Hooker { chain ->
+                    ModernHookRegistry.installFastMigrating("${prefix}constructor:$index", constructor, 0, XposedInterface.Hooker { chain ->
                         val result = chain.proceed()
                         if (targets != null) chain.thisObject?.let { synchronized(seedlings) { seedlings[it] = true } }
                         result
@@ -80,7 +93,7 @@ internal object FluidCloudMediaBlacklistHooker {
         }
 
         fun schedule() {
-            if (HotReloadLifecycle.isRetiring) return
+            if (!scope.active || HotReloadLifecycle.isRetiring) return
             main.removeCallbacks(refresh)
             main.postDelayed(refresh, 80L)
         }
@@ -92,6 +105,10 @@ internal object FluidCloudMediaBlacklistHooker {
             main.removeCallbacks(refresh)
             preferences?.unregisterOnSharedPreferenceChangeListener(listener)
             preferences = null
+            val native = targets
+            targets = null
+            // Rebuild filtered islands after live disable. A reload successor does its own refresh.
+            if (native != null && !HotReloadLifecycle.isRetiring) refreshOwners(native)
             synchronized(seedlings) { seedlings.clear() }
         }
 

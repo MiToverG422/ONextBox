@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.View
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
+import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import io.github.libxposed.api.XposedInterface
@@ -30,13 +31,16 @@ internal object FluidCloudTemplateMaterialHooks {
     ) {
         val states = WeakHashMap<Any, State>()
         HotReloadLifecycle.registerReplay("$prefix:template-state",
-            capture = { states.map { (wrapper, state) -> arrayOf(wrapper, Bundle(state.original)) }.toTypedArray() },
+            capture = { states.map { (wrapper, state) -> arrayOf(wrapper, Bundle(state.original), state.applied) }.toTypedArray() },
             replay = { saved ->
                 (saved as? Array<*>)?.forEach { item ->
                     val values = item as? Array<*> ?: return@forEach
                     val wrapper = values.getOrNull(0) ?: return@forEach
                     val original = values.getOrNull(1) as? Bundle ?: return@forEach
-                    states[wrapper] = State(Bundle(original))
+                    states[wrapper] = State(Bundle(original)).apply {
+                        // Earlier generations exported only the original settings.
+                        applied = values.getOrNull(2) as? Boolean ?: true
+                    }
                 }
             })
         // Seedling.p/t/u obtain their view through f() again. Never reenter configuration updates.
@@ -65,6 +69,32 @@ internal object FluidCloudTemplateMaterialHooks {
             if (incoming.containsKey(BACKGROUND)) original.putBoolean(BACKGROUND, incoming.getBoolean(BACKGROUND))
         }
 
+        fun writeConfig(wrapper: Any, config: Bundle) {
+            Reflect.callMethod(wrapper, "p", config)
+            if (wrapper.javaClass.name.endsWith(".seedling.origin.F")) {
+                Reflect.callMethod(wrapper, "t", config.getInt(CONTENT))
+            } else {
+                // DefaultViewWrapper.t is empty. This is the native UIConfig transform.
+                val transform = Reflect.newInstance(
+                    Reflect.findClass("com.oplus.systemui.livealert.classic.origin.g", loader),
+                    10, config.getBoolean(BACKGROUND),
+                )
+                Reflect.callMethod(Reflect.getObjectField(wrapper, "c"), "p", transform)
+            }
+        }
+
+        HookActivationScope.current?.own {
+            // Live disable must restore the wrapper even if the plugin never asks for
+            // another view. During replacement its captured config belongs to the successor.
+            if (!HotReloadLifecycle.isRetiring) {
+                states.entries.toList().forEach { (wrapper, state) ->
+                    if (state.applied) runCatching { writeConfig(wrapper, Bundle(state.original)) }
+                        .onFailure { report("Cannot restore native template background", it) }
+                }
+            }
+            states.clear()
+        }
+
         fun apply(wrapper: Any, view: View, cardContainer: Boolean = false) {
             if (dispatching.get() == true || (!cardContainer && !expanded(wrapper))) return
             val current = state(wrapper)
@@ -73,17 +103,7 @@ internal object FluidCloudTemplateMaterialHooks {
             dispatching.set(true)
             try {
                 val config = if (use) unified(current.original) else Bundle(current.original)
-                Reflect.callMethod(wrapper, "p", config)
-                if (wrapper.javaClass.name.endsWith(".seedling.origin.F")) {
-                    Reflect.callMethod(wrapper, "t", config.getInt(CONTENT))
-                } else {
-                    // DefaultViewWrapper.t is empty. This is the native UIConfig transform.
-                    val transform = Reflect.newInstance(
-                        Reflect.findClass("com.oplus.systemui.livealert.classic.origin.g", loader),
-                        10, config.getBoolean(BACKGROUND),
-                    )
-                    Reflect.callMethod(Reflect.getObjectField(wrapper, "c"), "p", transform)
-                }
+                writeConfig(wrapper, config)
                 current.applied = use
                 current.view = WeakReference(view)
                 if (use) logged("content:${wrapper.javaClass.name}",
@@ -143,6 +163,7 @@ internal object FluidCloudTemplateMaterialHooks {
                     val incoming = chain.getArg(0) as Bundle
                     remember(state(wrapper).original, incoming)
                     if (!enabled() || !material.ready()) return@runCatching null
+                    state(wrapper).applied = true
                     chain.args.toTypedArray().also { it[0] = unified(incoming) }
                 }.onFailure { report("Cannot preserve template background config: $name", it) }.getOrNull()
                 if (args == null) chain.proceed() else chain.proceed(args)
@@ -160,6 +181,7 @@ internal object FluidCloudTemplateMaterialHooks {
                         original.putInt(CONTENT, incoming)
                         if (!seedling) original.putBoolean(BACKGROUND, incoming != 0)
                         if (!enabled() || !material.ready()) return@runCatching null
+                        state(wrapper).applied = true
                         chain.args.toTypedArray().also { it[0] = 1 }
                     }.onFailure { report("Cannot preserve template background flag: $name:t", it) }.getOrNull()
                     if (args == null) chain.proceed() else chain.proceed(args)

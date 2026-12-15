@@ -7,6 +7,7 @@ import android.graphics.drawable.Drawable
 import android.view.View
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
+import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import io.github.libxposed.api.XposedInterface
@@ -31,7 +32,7 @@ internal object FluidCloudMaterialHooker {
     private val applied = ConcurrentHashMap.newKeySet<String>()
     private lateinit var material: FluidCloudNotificationMaterial
     private lateinit var expandedMaterial: FluidCloudExpandedMaterialHooks
-    @Volatile private var materialHooksInstalled = false
+    @Volatile private var materialOwner: HookActivationScope? = null
 
     fun hook(loader: ClassLoader) {
         // The plugin factory can run before the feature is enabled. Record its loader
@@ -40,7 +41,7 @@ internal object FluidCloudMaterialHooker {
             capture = { pluginLoaders.toTypedArray() },
             replay = { saved -> (saved as? Array<*>)?.filterIsInstance<ClassLoader>()?.forEach(::rememberPlugin) })
         watchPluginFactory(loader)
-        SystemUiHookActivation.install(STATE, setOf(LspConfig.KEY_FLUID_CLOUD_MATERIAL), ::enabled) {
+        SystemUiHookActivation.installReversible(STATE, setOf(LspConfig.KEY_FLUID_CLOUD_MATERIAL), ::enabled) {
             installMaterialHooks(loader)
         }
     }
@@ -58,13 +59,22 @@ internal object FluidCloudMaterialHooker {
         installNormalNotificationAod(loader)
         installPanelMaterial(loader)
         installFlashlightMaterial(loader)
-        materialHooksInstalled = true
+        val owner = checkNotNull(HookActivationScope.current)
+        owner.own {
+            if (materialOwner === owner) {
+                materialOwner = null
+                installed.clear()
+            }
+        }
+        materialOwner = owner
         pluginLoaders.forEach(::installPlugin)
     }
 
     private fun rememberPlugin(loader: ClassLoader) {
         pluginLoaders += loader
-        if (materialHooksInstalled) installPlugin(loader)
+        // The factory callback can run long after initial activation. Its hooks must
+        // belong to that activation too, or they survive every later disable.
+        materialOwner?.run { installPlugin(loader) }
     }
 
     private fun watchPluginFactory(loader: ClassLoader) {

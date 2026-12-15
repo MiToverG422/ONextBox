@@ -10,7 +10,7 @@ internal object FluidCloudRecentsHooker {
     private const val VIEW_MODEL =
         "com.oplus.systemui.statusbar.pipeline.shared.ui.viewmodel.OplusHomeStatusBarViewModelImpl\$isSeedlingContainerVisible\$1"
 
-    fun hook(classLoader: ClassLoader) = SystemUiHookActivation.install(
+    fun hook(classLoader: ClassLoader) = SystemUiHookActivation.installReversible(
         TAG, setOf(FluidCloudRecentsSettings.ENABLED, StatusBarKeepSettings.ENABLED, NativeLiveUpdateSettings.KEY),
         { !NativeLiveUpdateSettings.active() &&
             (FluidCloudRecentsSettings.isEnabledXposed() || StatusBarKeepSettings.isEnabledXposed()) },
@@ -23,7 +23,7 @@ internal object FluidCloudRecentsHooker {
             val adapter = StatusBarVisibilityAdapter.load(classLoader)
             val combine = StatusBarVisibilityAdapter.combiner(classLoader, VIEW_MODEL, 6)
             val healthy = AtomicBoolean(true)
-            ModernHookRegistry.installFast("${key}capsule", combine, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("${key}capsule", combine, 0, XposedInterface.Hooker { chain ->
                 if (!healthy.get() || NativeLiveUpdateSettings.active()) return@Hooker chain.proceed()
                 val enabled = FluidCloudRecentsSettings.isEnabledXposed()
                 val statusBarKept = StatusBarKeepSettings.isEnabledXposed()
