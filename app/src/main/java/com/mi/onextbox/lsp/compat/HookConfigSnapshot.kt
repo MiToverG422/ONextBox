@@ -1,14 +1,15 @@
 package com.mi.onextbox.lsp.compat
 
 import android.content.SharedPreferences
-import com.mi.onextbox.lsp.SystemAdaptationDetector
 import com.mi.onextbox.lsp.SystemAdaptationVersion
 
 internal const val MODERN_PREFERENCES_READY_KEY = "__onextbox_api102_snapshot_ready"
 internal const val MODERN_PREFERENCES_REVISION_KEY = "__onextbox_api102_snapshot_revision"
 
 /** Immutable preference snapshot, replaced atomically outside Hook callbacks. */
-internal object HookConfigSnapshot : HookPreferenceSnapshot(SystemAdaptationDetector::current)
+// The configuration format is fixed. Eligibility of the running OS is checked before
+// binding the store and again at the callback gate, independently of preference values.
+internal object HookConfigSnapshot : HookPreferenceSnapshot({ SystemAdaptationVersion.ColorOs17 })
 
 internal open class HookPreferenceSnapshot(private val systemVersion: () -> SystemAdaptationVersion) {
     @Volatile
@@ -78,6 +79,18 @@ internal open class HookPreferenceSnapshot(private val systemVersion: () -> Syst
         refresh(preferences)
     }
 
+    /**
+     * Preference callbacks need not be delivered in registration order. A feature observer
+     * can reach main before the snapshot listener, especially with remote preferences.
+     * Read the same revision the predicates will see, without a second full binder read.
+     */
+    @Synchronized
+    fun activationValues(preferences: SharedPreferences): Map<String, Any?>? {
+        if (preferences !== attachedPreferences) return null
+        refreshIfAttached(preferences, MODERN_PREFERENCES_REVISION_KEY)
+        return values
+    }
+
     fun boolean(key: String, defaultValue: Boolean): Boolean? =
         values?.let { snapshot ->
             if (!AdaptationRuntimePolicy.allowsFeatureBoolean(adaptationVersion(), key)) false
@@ -110,8 +123,7 @@ internal open class HookPreferenceSnapshot(private val systemVersion: () -> Syst
         val current = runCatching { preferences.all }.getOrNull() ?: return
         loadedRevision = (current[MODERN_PREFERENCES_REVISION_KEY] as? Number)?.toLong()
         val previousValues = values
-        // Before the app-side service performs its first API 102 sync, retain the legacy mirrors
-        // for upgrade compatibility. Once marked ready, an empty map is a valid all-default config.
+        // Wait for the first API 102 publication. A ready but empty map means all defaults.
         values = if (current[MODERN_PREFERENCES_READY_KEY] == true) {
             current
                 .filterKeys { key -> key != MODERN_PREFERENCES_READY_KEY && key != MODERN_PREFERENCES_REVISION_KEY }

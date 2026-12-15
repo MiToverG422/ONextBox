@@ -21,12 +21,18 @@ class ModuleHotReloadPolicyTest {
     }
 
     @Test
-    fun oxygen15HostsCanReloadInTheirMainAndAuxiliaryProcesses() {
-        for (host in com.mi.onextbox.lsp.compat.AdaptationRuntimePolicy.oxygen15Packages) {
+    fun retiredHostsCannotReloadInTheirMainOrAuxiliaryProcesses() {
+        val retired = setOf("com.oplus.phonemanager", "com.oplus.securepay", "com.android.providers.downloads",
+            "com.oplus.mediacontroller", "net.oneplus.weather")
+        assertEquals(retired, com.mi.onextbox.lsp.compat.AdaptationRuntimePolicy.retiredPackages)
+        for (host in retired) {
+            assertFalse(host, canReload(host))
+            assertFalse(host, canReload("$host:ui", packages = setOf(host)))
+        }
+        for (host in setOf("com.coloros.phonemanager", "com.coloros.securepay", "com.coloros.weather2")) {
             assertTrue(host, canReload(host))
             assertTrue(host, canReload("$host:ui", packages = setOf(host)))
         }
-        assertTrue(canReload("system_server", systemServer = true, packages = setOf("system")))
     }
 
     @Test
