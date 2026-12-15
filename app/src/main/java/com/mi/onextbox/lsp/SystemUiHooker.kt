@@ -10,18 +10,16 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.ImageView
 import android.widget.TextView
-import com.mi.onextbox.lsp.compat.ModernHookBridge as XposedBridge
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
-import com.mi.onextbox.lsp.compat.ModernMethodHook as XC_MethodHook
-import com.mi.onextbox.lsp.compat.ModernReflect as XposedHelpers
+import com.mi.onextbox.lsp.compat.HookActivationScope
+import com.mi.onextbox.lsp.compat.ModernReflect
 import io.github.libxposed.api.XposedInterface
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.WeakHashMap
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 // These hooks execute only inside Android 16+ SystemUI. The module app's minSdk is not the host API.
@@ -74,7 +72,6 @@ object SystemUiHooker {
     private const val MOBILE_ROAMING_SPACE_VIEW_ID = 0x7f0a0889
     private const val MOBILE_ROAMING_TEXT_VIEW_ID = 0x7f0a088a
     private const val HIDE_MOBILE_ROAMING = "systemui:hide-mobile-roaming"
-    private val installedHookKeys = ConcurrentHashMap.newKeySet<String>()
     private val internationalNetworkDisplayApplied = AtomicBoolean(false)
     private val internationalNotificationStyleApplied = AtomicBoolean(false)
     private val tonalSpotStyleApplied = AtomicBoolean(false)
@@ -88,38 +85,33 @@ object SystemUiHooker {
         val layout: View.OnLayoutChangeListener,
         val drawing: ViewTreeObserver.OnPreDrawListener,
         val observer: ViewTreeObserver,
-        val originalVisibility: List<Pair<View, Int>>,
+        val originalVisibility: List<Pair<WeakReference<View>, Int>>,
+        val attachment: View.OnAttachStateChangeListener,
     )
     private val guardedWifiActivityRoots = Collections.synchronizedMap(WeakHashMap<View, WifiGuard>())
     @Volatile private var nativePowerMenuProvider: Any? = null
     @Volatile private var nativePowerMenuDialog: Any? = null
     @Volatile private var observedNativePowerMenuDialog: Any? = null
 
-    fun hookColorOs16(classLoader: ClassLoader) = hook(SYSTEM_UI_RESOURCE_PACKAGE, classLoader, colorOs16 = true)
-
-    fun hook(packageName: String, classLoader: ClassLoader?, colorOs16: Boolean = false) {
+    fun hook(packageName: String, classLoader: ClassLoader?) {
         fun install(label: String, action: () -> Unit) {
-            if (colorOs16) runCatching(action).onFailure {
-                HookLog.w(TAG, "C16 $label unavailable; remaining features retained", it)
-            } else action()
+            try {
+                action()
+            } catch (error: Throwable) {
+                // During handoff reject an incomplete generation instead of dropping
+                // working hooks. Cold starts can isolate an unsupported OEM component.
+                if (HotReloadLifecycle.isStaging || error is VirtualMachineError || error is ThreadDeath) throw error
+                HookLog.w(TAG, "Unavailable SystemUI component $label", error)
+            }
         }
         HotReloadLifecycle.register("systemui:views",
             capture = { arrayOf(synchronized(guardedWifiActivityRoots) { guardedWifiActivityRoots.keys.toTypedArray() },
-                nativePowerMenuProvider, nativePowerMenuDialog, observedNativePowerMenuDialog) },
+                nativePowerMenuProvider, nativePowerMenuDialog, observedNativePowerMenuDialog,
+                synchronized(mobileActivityBindings) {
+                    mobileActivityBindings.map { (binding, value) -> arrayOf(binding, value) }.toTypedArray()
+                }) },
             detach = {
-                synchronized(guardedWifiActivityRoots) {
-                    guardedWifiActivityRoots.toMap().forEach { (view, guard) ->
-                        view.removeOnLayoutChangeListener(guard.layout)
-                        if (guard.observer.isAlive) guard.observer.removeOnPreDrawListener(guard.drawing)
-                        if (view.viewTreeObserver !== guard.observer && view.viewTreeObserver.isAlive) {
-                            view.viewTreeObserver.removeOnPreDrawListener(guard.drawing)
-                        }
-                        guard.originalVisibility.forEach { (activity, visibility) ->
-                            if (activity.visibility == View.GONE) activity.visibility = visibility
-                        }
-                    }
-                    guardedWifiActivityRoots.clear()
-                }
+                releaseActivityViews()
                 nativePowerMenuProvider = null
                 nativePowerMenuDialog = null
                 observedNativePowerMenuDialog = null
@@ -131,6 +123,16 @@ object SystemUiHooker {
                 observedNativePowerMenuDialog = values?.getOrNull(3)
                 if (LspConfig.isSystemUiHideNetworkActivityIndicatorEnabledXposed()) {
                     (values?.getOrNull(0) as? Array<*>)?.filterIsInstance<View>()?.forEach(::guardWifiActivityViews)
+                    HotReloadLifecycle.afterCommit {
+                        if (LspConfig.isSystemUiHideNetworkActivityIndicatorEnabledXposed()) {
+                            (values?.getOrNull(4) as? Array<*>)?.filterIsInstance<Array<*>>()?.forEach { pair ->
+                                val binding = pair.getOrNull(0) ?: return@forEach
+                                val value = pair.getOrNull(1) as? Int ?: return@forEach
+                                runCatching { ModernReflect.callMethod(binding, "updateDataActivity", value) }
+                                    .onFailure { HookLog.w(TAG, "Cannot rebind mobile activity", it) }
+                            }
+                        }
+                    }
                 }
             })
         val previousHookTargets = com.mi.onextbox.lsp.compat.ModernHotReloadSession.current?.previousTargets.orEmpty()
@@ -147,49 +149,71 @@ object SystemUiHooker {
         ) {
             install("network-display") { hookInternationalNetworkDisplayResource() }
         }
-        if (colorOs16) {
-            if (LspConfig.isSystemUiHideMobileRoamingIndicatorEnabledXposed()) {
-                install("roaming") { ColorOs16SignalPresentationHooks.hookRoaming(requireNotNull(classLoader)) }
-            }
-        } else {
-            SystemUiHookActivation.installReversible(
-                HIDE_MOBILE_ROAMING, setOf(LspConfig.KEY_SYSTEMUI_HIDE_MOBILE_ROAMING_INDICATOR),
-                LspConfig::isSystemUiHideMobileRoamingIndicatorEnabledXposed,
-                legacyTarget = { it is Method && roamingTarget(it) != null },
-            ) { hookHideMobileRoamingIndicator(classLoader) }
+        SystemUiHookActivation.installReversible(
+            HIDE_MOBILE_ROAMING, setOf(LspConfig.KEY_SYSTEMUI_HIDE_MOBILE_ROAMING_INDICATOR),
+            LspConfig::isSystemUiHideMobileRoamingIndicatorEnabledXposed,
+            legacyTarget = { it is Method && roamingTarget(it) != null },
+        ) { hookHideMobileRoamingIndicator(classLoader) }
+        SystemUiHookActivation.installReversible(
+            "systemui:network-activity", setOf(LspConfig.KEY_SYSTEMUI_HIDE_NETWORK_ACTIVITY_INDICATOR),
+            LspConfig::isSystemUiHideNetworkActivityIndicatorEnabledXposed,
+            legacyTarget = { when (it.declaringClass.name) {
+                OPLUS_MOBILE_BINDING_CLASS -> it.name == "updateDataActivity"
+                OPLUS_STACKED_MOBILE_ICON_VIEW_MODEL_CLASS ->
+                    it.name == "getActivityContainerVisible" || it.name == "getActivityIndicatorIconResId"
+                WIFI_VIEW_BINDER_CLASS, OPLUS_WIFI_SIGNAL_EX_IMPL_CLASS -> it.name == "bind" || it.name == "bindEx"
+                else -> false
+            } },
+        ) { late ->
+            checkNotNull(HookActivationScope.current).own(::releaseActivityViews)
+            hookHideNetworkActivityIndicator(classLoader)
+            if (late && classLoader != null) SystemUiWindowViews.find(classLoader) {
+                it.javaClass.simpleName == "ModernStatusBarWifiView"
+            }.forEach(::guardWifiActivityViews)
         }
-        if (LspConfig.isSystemUiHideNetworkActivityIndicatorEnabledXposed()) {
-            install("network-activity") { hookHideNetworkActivityIndicator(classLoader) }
-            if (colorOs16) install("mobile-activity") { ColorOs16SignalPresentationHooks.hookActivity(requireNotNull(classLoader)) }
-        }
-        if (LspConfig.isSystemUiNativePowerMenuEnabledXposed()) {
-            install("power-menu") { hookNativePowerMenu(classLoader) }
-        }
-        if (LspConfig.isSystemUiInternationalNotificationStyleEnabledXposed()) {
-            install("notification-style") { hookInternationalNotificationStyle(classLoader) }
-        }
-        if (LspConfig.isSystemUiForceTonalSpotEnabledXposed()) {
-            install("tonal-spot") { hookForceTonalSpotStyle(classLoader) }
-        }
-        val monetColorSpecMode = LspConfig.getSystemUiMonetColorSpecModeXposed()
-        if (!colorOs16 && monetColorSpecMode != LspConfig.SYSTEMUI_MONET_COLOR_SPEC_OFF) {
-            hookForceMonetColorSpec(classLoader, monetColorSpecMode)
-        }
+        SystemUiHookActivation.installReversible(
+            "systemui:power-menu", setOf(LspConfig.KEY_SYSTEMUI_NATIVE_POWER_MENU),
+            LspConfig::isSystemUiNativePowerMenuEnabledXposed,
+            legacyTarget = { it.declaringClass.name == GLOBAL_ACTIONS_IMPL_CLASS ||
+                it.declaringClass.name == GLOBAL_ACTIONS_DIALOG_LITE_CLASS ||
+                it.declaringClass.name in NATIVE_POWER_MENU_PROVIDER_HOLDER_CLASSES },
+        ) { hookNativePowerMenu(classLoader) }
+        SystemUiHookActivation.installReversible(
+            "systemui:notification-style", setOf(LspConfig.KEY_SYSTEMUI_INTERNATIONAL_NOTIFICATION_STYLE),
+            LspConfig::isSystemUiInternationalNotificationStyleEnabledXposed,
+            legacyTarget = { it.declaringClass.name == NOTIFICATION_SORT_EX_IMPL_CLASS ||
+                it.declaringClass.name == OPLUS_NODE_SPEC_BUILDER_EX_IMPL_CLASS ||
+                (it.declaringClass.name == FEATURE_OPTION_CLASS && it.name == "isExpRegion") },
+        ) { hookInternationalNotificationStyle(classLoader) }
+        SystemUiHookActivation.installReversible(
+            "systemui:tonal-spot", setOf(LspConfig.KEY_SYSTEMUI_FORCE_TONAL_SPOT),
+            LspConfig::isSystemUiForceTonalSpotEnabledXposed,
+            legacyTarget = { it.declaringClass.name == THEME_OVERLAY_CONTROLLER_CLASS &&
+                it.name == "fetchThemeStyleFromSetting" },
+        ) { hookForceTonalSpotStyle(classLoader) }
+        SystemUiHookActivation.installReversible(
+            "systemui:monet-spec", setOf(LspConfig.KEY_SYSTEMUI_MONET_COLOR_SPEC_MODE),
+            { LspConfig.getSystemUiMonetColorSpecModeXposed() != LspConfig.SYSTEMUI_MONET_COLOR_SPEC_OFF },
+            legacyTarget = { it.declaringClass.name == MONET_DYNAMIC_SCHEME_CLASS && it.parameterCount == 12 },
+        ) { hookForceMonetColorSpec(classLoader) }
 
         SystemUiControlCenterHooks.hook(classLoader)
-        if (LspConfig.isSystemUiForceNativeClipboardOverlayEnabledXposed()) {
-            install("clipboard-overlay") { hookForceNativeClipboardOverlay(classLoader) }
-        }
-        if (LspConfig.isNativeNotifyIconEnabledXposed()) {
-            install("notification-icons") { SystemUiNotificationIconHooker.hook(classLoader, packageName) }
-        }
+        SystemUiHookActivation.installReversible(
+            "systemui:clipboard-overlay", setOf(LspConfig.KEY_SYSTEMUI_FORCE_NATIVE_CLIPBOARD_OVERLAY),
+            LspConfig::isSystemUiForceNativeClipboardOverlayEnabledXposed,
+            legacyTarget = { it.declaringClass.name == FEATURE_OPTION_CLASS && it.name == "isExpRegion" },
+        ) { hookForceNativeClipboardOverlay(classLoader) }
+        SystemUiHookActivation.installReversible(
+            "systemui:notification-icons", setOf(LspConfig.KEY_NATIVE_NOTIFY_ICON),
+            LspConfig::isNativeNotifyIconEnabledXposed, legacyTarget = SystemUiNotificationIconHooker::legacyTarget,
+        ) { SystemUiNotificationIconHooker.hook(classLoader, packageName) }
         install("aod") { SystemUiAodHooker.hook(classLoader, packageName) }
         log("SystemUI hooked in $packageName")
     }
 
 /** Dynamic palette style override, preserving the selected seed colour. */
     private fun hookForceTonalSpotStyle(classLoader: ClassLoader?) {
-        val controllerClass = XposedHelpers.findClassIfExists(
+        val controllerClass = ModernReflect.findClassIfExists(
             THEME_OVERLAY_CONTROLLER_CLASS,
             classLoader,
         ) ?: run {
@@ -197,11 +221,11 @@ object SystemUiHooker {
             return
         }
         val tonalSpotValue = runCatching {
-            val styleClass = XposedHelpers.findClass(
+            val styleClass = ModernReflect.findClass(
                 FRAMEWORK_THEME_STYLE_CLASS,
                 classLoader,
             )
-            XposedHelpers.callStaticMethod(styleClass, "valueOf", "TONAL_SPOT") as Int
+            ModernReflect.callStaticMethod(styleClass, "valueOf", "TONAL_SPOT") as Int
         }.getOrElse {
             // ColorOS 17's framework ThemeStyle maps TONAL_SPOT to 1.
             1
@@ -213,63 +237,53 @@ object SystemUiHooker {
         }
         methods.forEach { method ->
             val key = "systemui:force-tonal-spot:${method.toGenericString()}"
-            if (!addHookKeyIfAbsent(key)) return@forEach
-            XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    param.result = tonalSpotValue
-                    if (tonalSpotStyleApplied.compareAndSet(false, true)) {
-                        log("SystemUI dynamic palette style forced to TONAL_SPOT ($tonalSpotValue)")
-                    }
+            ModernHookRegistry.installFastMigrating(key, method, 0, XposedInterface.Hooker {
+                if (tonalSpotStyleApplied.compareAndSet(false, true)) {
+                    log("SystemUI dynamic palette style forced to TONAL_SPOT ($tonalSpotValue)")
                 }
+                tonalSpotValue
             })
         }
         log("SystemUI Tonal Spot palette hooks: ${methods.size}")
     }
 
-/** Monet colour-spec override at the DynamicScheme constructor. */
-    private fun hookForceMonetColorSpec(classLoader: ClassLoader?, mode: Int) {
-        val specName = when (mode) {
-            LspConfig.SYSTEMUI_MONET_COLOR_SPEC_2025 -> "SPEC_2025"
-            LspConfig.SYSTEMUI_MONET_COLOR_SPEC_2021 -> "SPEC_2021"
-            else -> return
-        }
-        val dynamicSchemeClass = XposedHelpers.findClassIfExists(
+    /** Read the current choice on each host scheme creation, including 2021 to 2025 switches. */
+    private fun hookForceMonetColorSpec(classLoader: ClassLoader?) {
+        val dynamicSchemeClass = ModernReflect.findClassIfExists(
             MONET_DYNAMIC_SCHEME_CLASS,
             classLoader,
         ) ?: run {
             log("SystemUI Monet spec hook unavailable: DynamicScheme missing")
             return
         }
-        val specVersionClass = XposedHelpers.findClassIfExists(
+        val specVersionClass = ModernReflect.findClassIfExists(
             MONET_SPEC_VERSION_CLASS,
             classLoader,
         ) ?: run {
             log("SystemUI Monet spec hook unavailable: SpecVersion missing")
             return
         }
-        val forcedSpec = runCatching {
-            specVersionClass.getDeclaredField(specName).apply { isAccessible = true }.get(null)
-        }.getOrElse { error ->
-            log("SystemUI Monet spec hook unavailable: $specName missing: ${error.message}")
-            return
-        }
+        fun spec(name: String) = runCatching {
+            specVersionClass.getDeclaredField(name).apply { isAccessible = true }.get(null)
+        }.getOrNull()
+        val spec2021 = spec("SPEC_2021")
+        val spec2025 = spec("SPEC_2025")
         val constructors = dynamicSchemeClass.declaredConstructors.filter { constructor ->
             constructor.parameterCount == 12 &&
                 constructor.parameterTypes.getOrNull(5)?.name == MONET_SPEC_VERSION_CLASS
         }
         constructors.forEach { constructor ->
-            val key = "systemui:force-monet-spec:$specName:${constructor.toGenericString()}"
-            if (!addHookKeyIfAbsent(key)) return@forEach
-            XposedBridge.hookMethod(constructor, object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    param.args[5] = forcedSpec
-                    if (monetColorSpecApplied.compareAndSet(false, true)) {
-                        log("SystemUI Monet color specification forced to $specName")
-                    }
-                }
+            val key = "systemui:force-monet-spec:${constructor.toGenericString()}"
+            ModernHookRegistry.installFastMigrating(key, constructor, 0, XposedInterface.Hooker { chain ->
+                val forced = when (LspConfig.getSystemUiMonetColorSpecModeXposed()) {
+                    LspConfig.SYSTEMUI_MONET_COLOR_SPEC_2021 -> spec2021
+                    LspConfig.SYSTEMUI_MONET_COLOR_SPEC_2025 -> spec2025
+                    else -> null
+                } ?: return@Hooker chain.proceed()
+                if (monetColorSpecApplied.compareAndSet(false, true)) log("SystemUI Monet spec forced to $forced")
+                chain.proceed(chain.args.toTypedArray().also { it[5] = forced })
             })
         }
-        log("SystemUI Monet $specName constructor hooks: ${constructors.size}")
     }
 
     /** Equivalent to setting always_show_data_rat_icon_bool=false in SystemUI resources. */
@@ -339,10 +353,10 @@ object SystemUiHooker {
         val presentation = RoamingPresentation(saved)
         val hosts = listOfNotNull(
             TextView::class.java,
-            XposedHelpers.findClassIfExists(STACKED_MOBILE_ICON_VIEW_MODEL_CLASS, classLoader),
-            XposedHelpers.findClassIfExists(OS17_MOBILE_BINDING_CLASS, classLoader),
-            XposedHelpers.findClassIfExists(LEGACY_OS16_MOBILE_BINDING_CLASS, classLoader),
-            XposedHelpers.findClassIfExists(BIG_TYPE_MOBILE_BINDER_LEGACY_CLASS, classLoader),
+            ModernReflect.findClassIfExists(STACKED_MOBILE_ICON_VIEW_MODEL_CLASS, classLoader),
+            ModernReflect.findClassIfExists(OS17_MOBILE_BINDING_CLASS, classLoader),
+            ModernReflect.findClassIfExists(LEGACY_OS16_MOBILE_BINDING_CLASS, classLoader),
+            ModernReflect.findClassIfExists(BIG_TYPE_MOBILE_BINDER_LEGACY_CLASS, classLoader),
         )
         var installed = 0
         for (host in hosts) for (method in host.declaredMethods) {
@@ -381,9 +395,9 @@ object SystemUiHooker {
                     when (target) {
                         "os17" -> {
                             val binding = receiver ?: return@installFast result
-                            (runCatching { XposedHelpers.getObjectField(binding, "mobileRoamingText") }
+                            (runCatching { ModernReflect.getObjectField(binding, "mobileRoamingText") }
                                 .getOrNull() as? View)?.let(presentation::hide)
-                            (runCatching { XposedHelpers.callMethod(binding, "getRoamingSpace") }
+                            (runCatching { ModernReflect.callMethod(binding, "getRoamingSpace") }
                                 .getOrNull() as? View)?.let(presentation::hide)
                             logMobileRoamingIndicatorHidden("ColorOS 17 text binding")
                         }
@@ -507,10 +521,40 @@ object SystemUiHooker {
     }
 
     /** Hides ColorOS' mobile-data upload/download presentation without changing connectivity. */
+    private val mobileActivityBindings = Collections.synchronizedMap(WeakHashMap<Any, Int>())
+    private val mobileActivityAlpha = WeakHashMap<View, Float>()
+
+    private fun releaseActivityViews() {
+        mobileActivityAlpha.forEach { (view, alpha) -> if (view.alpha == 0f) view.alpha = alpha }
+        mobileActivityAlpha.clear()
+        val latest = synchronized(mobileActivityBindings) {
+            mobileActivityBindings.toMap().also { mobileActivityBindings.clear() }
+        }
+        latest.forEach { (binding, activity) ->
+            runCatching { ModernReflect.callMethod(binding, "updateDataActivity", activity) }
+                .onFailure { HookLog.w(TAG, "Cannot restore mobile activity", it) }
+        }
+        synchronized(guardedWifiActivityRoots) {
+            guardedWifiActivityRoots.toMap().forEach { (view, guard) ->
+                view.removeOnAttachStateChangeListener(guard.attachment)
+                view.removeOnLayoutChangeListener(guard.layout)
+                if (guard.observer.isAlive) guard.observer.removeOnPreDrawListener(guard.drawing)
+                if (view.viewTreeObserver !== guard.observer && view.viewTreeObserver.isAlive) {
+                    view.viewTreeObserver.removeOnPreDrawListener(guard.drawing)
+                }
+                guard.originalVisibility.forEach { (ref, visibility) ->
+                    val activity = ref.get()
+                    if (activity != null && activity.visibility == View.GONE) activity.visibility = visibility
+                }
+            }
+            guardedWifiActivityRoots.clear()
+        }
+    }
+
     private fun hookHideNetworkActivityIndicator(classLoader: ClassLoader?) {
         var hookCount = 0
 
-        XposedHelpers.findClassIfExists(OPLUS_MOBILE_BINDING_CLASS, classLoader)
+        ModernReflect.findClassIfExists(OPLUS_MOBILE_BINDING_CLASS, classLoader)
             ?.declaredMethods
             ?.filter { method ->
                 method.name == "updateDataActivity" &&
@@ -518,29 +562,26 @@ object SystemUiHooker {
             }
             ?.forEach { method ->
                 val key = "systemui:hide-network-activity:mobile-binding:${method.toGenericString()}"
-                if (!addHookKeyIfAbsent(key)) return@forEach
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        param.args[0] = 0
+                ModernHookRegistry.installFastMigrating(key, method, 0, XposedInterface.Hooker { chain ->
+                    val binding = chain.thisObject ?: return@Hooker chain.proceed()
+                    val activity = chain.getArg(0) as? Int ?: return@Hooker chain.proceed()
+                    mobileActivityBindings[binding] = activity
+                    val result = chain.proceed(arrayOf(0))
+                    (runCatching { ModernReflect.callMethod(binding, "getDataActivity") }
+                        .getOrNull() as? View)?.let { view ->
+                        mobileActivityAlpha.getOrPut(view) { view.alpha }
+                        view.visibility = View.GONE
+                        view.alpha = 0f
                     }
-
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val binding = param.thisObject ?: return
-                        (runCatching {
-                            XposedHelpers.callMethod(binding, "getDataActivity")
-                        }.getOrNull() as? View)?.let { activityView ->
-                            activityView.visibility = View.GONE
-                            activityView.alpha = 0f
-                        }
-                        logNetworkActivityIndicatorHidden("ColorOS mobile binding")
-                    }
+                    logNetworkActivityIndicatorHidden("ColorOS mobile binding")
+                    result
                 })
                 hookCount++
             }
 
         // ColorOS 17's stacked dual-SIM presentation is Compose-based and bypasses the regular
         // ImageView binder, so suppress both its visibility state and drawable resource.
-        XposedHelpers.findClassIfExists(OPLUS_STACKED_MOBILE_ICON_VIEW_MODEL_CLASS, classLoader)
+        ModernReflect.findClassIfExists(OPLUS_STACKED_MOBILE_ICON_VIEW_MODEL_CLASS, classLoader)
             ?.declaredMethods
             ?.filter { method ->
                 method.parameterTypes.isEmpty() &&
@@ -549,11 +590,12 @@ object SystemUiHooker {
             }
             ?.forEach { method ->
                 val key = "systemui:hide-network-activity:stacked:${method.toGenericString()}"
-                if (!addHookKeyIfAbsent(key)) return@forEach
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        param.result = if (method.returnType == java.lang.Boolean.TYPE) false else 0
-                        logNetworkActivityIndicatorHidden("ColorOS 17 stacked view model")
+                ModernHookRegistry.installFastMigrating(key, method, 0, XposedInterface.Hooker { chain ->
+                    logNetworkActivityIndicatorHidden("ColorOS 17 stacked view model")
+                    when (method.returnType) {
+                        java.lang.Boolean.TYPE -> false
+                        Integer.TYPE -> 0
+                        else -> chain.proceed()
                     }
                 })
                 hookCount++
@@ -562,7 +604,7 @@ object SystemUiHooker {
         // Identify Wi-Fi activity views by resource name, not one firmware's numeric IDs. Guard
         // only activity-only content because collectors can show the arrows again during traffic.
         arrayOf(WIFI_VIEW_BINDER_CLASS, OPLUS_WIFI_SIGNAL_EX_IMPL_CLASS).forEach { className ->
-            val binderClass = XposedHelpers.findClassIfExists(className, classLoader)
+            val binderClass = ModernReflect.findClassIfExists(className, classLoader)
                 ?: return@forEach
             binderClass.declaredMethods
                 .filter { method ->
@@ -571,14 +613,11 @@ object SystemUiHooker {
                 }
                 .forEach { method ->
                     val key = "systemui:hide-network-activity:wifi:${method.toGenericString()}"
-                    if (!addHookKeyIfAbsent(key)) return@forEach
-                    XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
-                            val root = param.args.firstOrNull() as? View ?: return
-                            if (guardWifiActivityViews(root)) {
-                                logNetworkActivityIndicatorHidden("Wi-Fi activity views")
-                            }
-                        }
+                    ModernHookRegistry.installFastMigrating(key, method, 0, XposedInterface.Hooker { chain ->
+                        val result = chain.proceed()
+                        val root = chain.args.firstOrNull() as? View ?: return@Hooker result
+                        if (guardWifiActivityViews(root)) logNetworkActivityIndicatorHidden("Wi-Fi activity views")
+                        result
                     })
                     hookCount++
                 }
@@ -610,10 +649,11 @@ object SystemUiHooker {
             },
         )
         if (activityViews.isEmpty()) return false
-        val originalVisibility = activityViews.map { it to it.visibility }
+        val originalVisibility = activityViews.map { WeakReference(it) to it.visibility }
 
         fun hideActivityViews() {
-            activityViews.forEach { view ->
+            originalVisibility.forEach { (ref, _) ->
+                val view = ref.get() ?: return@forEach
                 if (view.visibility != View.GONE) view.visibility = View.GONE
             }
         }
@@ -627,7 +667,24 @@ object SystemUiHooker {
             true
         }
         val observer = root.viewTreeObserver
-        guardedWifiActivityRoots[root] = WifiGuard(layout, drawing, observer, originalVisibility)
+        // A window observer can outlive a detached status bar. Remove its pre-draw
+        // callback immediately, while retaining support for the same view reattaching.
+        val attachment = object : View.OnAttachStateChangeListener {
+            override fun onViewDetachedFromWindow(v: View) {
+                val tree = v.viewTreeObserver
+                if (tree.isAlive) tree.removeOnPreDrawListener(drawing)
+            }
+            override fun onViewAttachedToWindow(v: View) {
+                if (HotReloadLifecycle.isRetiring) return
+                val tree = v.viewTreeObserver
+                if (!tree.isAlive) return
+                tree.removeOnPreDrawListener(drawing)
+                tree.addOnPreDrawListener(drawing)
+                hideActivityViews()
+            }
+        }
+        guardedWifiActivityRoots[root] = WifiGuard(layout, drawing, observer, originalVisibility, attachment)
+        root.addOnAttachStateChangeListener(attachment)
         root.addOnLayoutChangeListener(layout)
         observer.addOnPreDrawListener(drawing)
         return true
@@ -643,56 +700,42 @@ object SystemUiHooker {
     private fun hookNativePowerMenu(classLoader: ClassLoader?) {
         var hookCount = 0
 
-        XposedHelpers.findClassIfExists(GLOBAL_ACTIONS_DIALOG_LITE_CLASS, classLoader)?.let { dialogClass ->
+        ModernReflect.findClassIfExists(GLOBAL_ACTIONS_DIALOG_LITE_CLASS, classLoader)?.let { dialogClass ->
             val key = "systemui:native-power-menu:dialog-constructors"
-            if (addHookKeyIfAbsent(key)) {
-                XposedBridge.hookAllConstructors(dialogClass, object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        observedNativePowerMenuDialog = param.thisObject
-                    }
+            dialogClass.declaredConstructors.forEach { ctor ->
+                ModernHookRegistry.installFastMigrating("$key:$ctor", ctor, 0, XposedInterface.Hooker { chain ->
+                    val result = chain.proceed()
+                    observedNativePowerMenuDialog = chain.thisObject
+                    result
                 })
-                hookCount += dialogClass.declaredConstructors.size
+                hookCount++
             }
         }
 
         NATIVE_POWER_MENU_PROVIDER_HOLDER_CLASSES.forEach { className ->
-            val holderClass = XposedHelpers.findClassIfExists(className, classLoader)
-                ?: return@forEach
-            val key = "systemui:native-power-menu:provider:$className"
-            if (!addHookKeyIfAbsent(key)) return@forEach
-            XposedBridge.hookAllConstructors(holderClass, object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    val holder = param.thisObject ?: return
-                    runCatching {
-                        XposedHelpers.getObjectField(holder, "globalActionsDialogLiteProvider")
-                    }.getOrNull()?.let { provider ->
-                        nativePowerMenuProvider = provider
-                    }
-                }
-            })
-            hookCount += holderClass.declaredConstructors.size
+            val holderClass = ModernReflect.findClassIfExists(className, classLoader) ?: return@forEach
+            holderClass.declaredConstructors.forEach { ctor ->
+                ModernHookRegistry.installFastMigrating("systemui:power-provider:$ctor", ctor, 0,
+                    XposedInterface.Hooker { chain ->
+                        val result = chain.proceed()
+                        val holder = chain.thisObject ?: return@Hooker result
+                        runCatching { ModernReflect.getObjectField(holder, "globalActionsDialogLiteProvider") }
+                            .getOrNull()?.let { nativePowerMenuProvider = it }
+                        result
+                    })
+                hookCount++
+            }
         }
-
-        val implementationClass = XposedHelpers.findClassIfExists(
-            GLOBAL_ACTIONS_IMPL_CLASS,
-            classLoader,
-        ) ?: run {
-            log("SystemUI native power menu unavailable: GlobalActionsImpl missing")
-            return
-        }
+        val implementationClass = ModernReflect.findClassIfExists(GLOBAL_ACTIONS_IMPL_CLASS, classLoader) ?: return
         implementationClass.declaredMethods
             .filter { method ->
                 method.name == "showGlobalActions" || method.name == "showOrHideGlobalActions"
             }
             .forEach { method ->
                 val key = "systemui:native-power-menu:route:${method.toGenericString()}"
-                if (!addHookKeyIfAbsent(key)) return@forEach
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        val host = param.thisObject ?: return
-                        if (!showNativePowerMenu(host)) return
-                        param.result = null
-                    }
+                ModernHookRegistry.installFastMigrating(key, method, 0, XposedInterface.Hooker { chain ->
+                    val host = chain.thisObject ?: return@Hooker chain.proceed()
+                    if (method.returnType == Void.TYPE && showNativePowerMenu(host)) null else chain.proceed()
                 })
                 hookCount++
             }
@@ -701,12 +744,12 @@ object SystemUiHooker {
 
     private fun showNativePowerMenu(host: Any): Boolean {
         val context = runCatching {
-            XposedHelpers.getObjectField(host, "mContext") as? Context
+            ModernReflect.getObjectField(host, "mContext") as? Context
         }.getOrNull() ?: return false
         val dialog = obtainNativePowerMenuDialog() ?: return false
         return runCatching {
-            val displayId = (XposedHelpers.callMethod(context, "getDisplayId") as? Int) ?: 0
-            XposedHelpers.callMethod(dialog, "showOrHideDialog", null, displayId)
+            val displayId = (ModernReflect.callMethod(context, "getDisplayId") as? Int) ?: 0
+            ModernReflect.callMethod(dialog, "showOrHideDialog", null, displayId)
             if (nativePowerMenuShown.compareAndSet(false, true)) {
                 log("SystemUI power-key menu routed to GlobalActionsDialogLite")
             }
@@ -727,7 +770,7 @@ object SystemUiHooker {
             nativePowerMenuDialog?.let { return it }
             val dialog = nativePowerMenuProvider?.let { provider ->
                 runCatching {
-                    XposedHelpers.callMethod(provider, "get")
+                    ModernReflect.callMethod(provider, "get")
                 }.getOrElse { error ->
                     log("SystemUI native power menu provider failed: ${error.message}")
                     null
@@ -740,11 +783,10 @@ object SystemUiHooker {
         }
     }
 
-
     /** Enables SystemUI's global pinned/alerting/silent notification sections. */
     private fun hookInternationalNotificationStyle(classLoader: ClassLoader?) {
         var hookCount = 0
-        val featureOptionClass = XposedHelpers.findClassIfExists(
+        val featureOptionClass = ModernReflect.findClassIfExists(
             FEATURE_OPTION_CLASS,
             classLoader
         )
@@ -756,15 +798,12 @@ object SystemUiHooker {
             }
             ?.forEach { method ->
                 val key = "systemui:notification-style:exp-region:${method.toGenericString()}"
-                if (!addHookKeyIfAbsent(key)) return@forEach
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (!isInternationalNotificationStyleScopeActive()) return
-                        if (internationalNotificationStyleApplied.compareAndSet(false, true)) {
-                            log("SystemUI notification pipeline switched to global sections")
-                        }
-                        param.result = true
+                ModernHookRegistry.installFastMigrating(key, method, 0, XposedInterface.Hooker { chain ->
+                    if (!isInternationalNotificationStyleScopeActive()) return@Hooker chain.proceed()
+                    if (internationalNotificationStyleApplied.compareAndSet(false, true)) {
+                        log("SystemUI notification pipeline switched to global sections")
                     }
+                    true
                 })
                 hookCount++
             }
@@ -778,19 +817,17 @@ object SystemUiHooker {
             OPLUS_NODE_SPEC_BUILDER_EX_IMPL_CLASS to setOf("buildNodeSpec")
         )
         scopedTargets.forEach { (className, methodNames) ->
-            val targetClass = XposedHelpers.findClassIfExists(className, classLoader)
+            val targetClass = ModernReflect.findClassIfExists(className, classLoader)
                 ?: return@forEach
             targetClass.declaredMethods
                 .filter { method -> method.name in methodNames }
                 .forEach { method ->
                     val key = "systemui:notification-style:scope:${method.toGenericString()}"
-                    if (!addHookKeyIfAbsent(key)) return@forEach
-                    XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            enterInternationalNotificationStyleScope()
-                        }
-
-                        override fun afterHookedMethod(param: MethodHookParam) {
+                    ModernHookRegistry.installFastMigrating(key, method, 0, XposedInterface.Hooker { chain ->
+                        enterInternationalNotificationStyleScope()
+                        try {
+                            chain.proceed()
+                        } finally {
                             exitInternationalNotificationStyleScope()
                         }
                     })
@@ -800,7 +837,7 @@ object SystemUiHooker {
 
         // Older SystemUI builds consume this provider value directly. ColorOS 17 keeps the
         // query but discards its result, so the scoped pipeline hooks above are required.
-        val providerClass = XposedHelpers.findClassIfExists(
+        val providerClass = ModernReflect.findClassIfExists(
             APP_FEATURE_PROVIDER_CLASS,
             classLoader
         )
@@ -814,12 +851,8 @@ object SystemUiHooker {
             }
             ?.forEach { method ->
                 val key = "systemui:notification-style:legacy:${method.toGenericString()}"
-                if (!addHookKeyIfAbsent(key)) return@forEach
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (param.args.none { it == ORIGIN_NOTIFICATION_BEHAVIOR_FEATURE }) return
-                        param.result = true
-                    }
+                ModernHookRegistry.installFastMigrating(key, method, 0, XposedInterface.Hooker { chain ->
+                    if (chain.args.any { it == ORIGIN_NOTIFICATION_BEHAVIOR_FEATURE }) true else chain.proceed()
                 })
                 hookCount++
             }
@@ -846,7 +879,7 @@ object SystemUiHooker {
     }
 
     private fun hookForceNativeClipboardOverlay(classLoader: ClassLoader?) {
-        val featureOptionClass = XposedHelpers.findClassIfExists(
+        val featureOptionClass = ModernReflect.findClassIfExists(
             "com.oplusos.systemui.common.feature.FeatureOption",
             classLoader
         ) ?: return
@@ -856,17 +889,13 @@ object SystemUiHooker {
                 method.returnType == Boolean::class.javaPrimitiveType
         }
         methods.forEach { method ->
+            val previousSlot = if (com.mi.onextbox.lsp.compat.ModernHotReloadSession.current
+                ?.hasPreviousPositionalSlot(method, 1) == true) 1 else 0
             val key = "force_native_clipboard_overlay|${method.declaringClass.name}|${method.name}"
-            if (!addHookKeyIfAbsent(key)) return@forEach
-            XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    if (
-                        LspConfig.isSystemUiForceNativeClipboardOverlayEnabledXposed() &&
-                        isClipboardPrimaryClipChangedCall()
-                    ) {
-                        param.result = true
-                    }
-                }
+            ModernHookRegistry.installFastMigrating(key, method, previousSlot, XposedInterface.Hooker { chain ->
+                val result = chain.proceed()
+                if (LspConfig.isSystemUiForceNativeClipboardOverlayEnabledXposed() &&
+                    isClipboardPrimaryClipChangedCall()) true else result
             })
         }
         log("SystemUI force native clipboard overlay hook: ${methods.size}")
@@ -881,9 +910,5 @@ object SystemUiHooker {
 
     private fun log(message: String) {
         HookLog.i(TAG, message)
-    }
-
-    private fun addHookKeyIfAbsent(key: String): Boolean {
-        return installedHookKeys.add(key)
     }
 }

@@ -71,7 +71,19 @@ internal object SystemUiNotificationIconHooker {
         val target: Any?,
     )
 
+    fun legacyTarget(target: java.lang.reflect.Executable): Boolean {
+        val name = target.declaringClass.name
+        return (name in iconUtilClassNames && target.name.equals("useAppIconForSmallIcon", true)) ||
+            (name in notificationUtilsClassNames && (target.name.equals("isGrayscale", true) ||
+                target.name.equals("isGrayscaleOplus", true))) ||
+            (name in iconManagerClassNames && target.name.equals("getIconDescriptor", true))
+    }
+
     fun hook(classLoader: ClassLoader?, packageName: String): Int {
+        com.mi.onextbox.lsp.compat.HookActivationScope.current?.own {
+            grayscaleDrawableCache.clear()
+            systemGrayscaleResolvers = null
+        }
         var decisionMethods = 0
         iconUtilClassNames.forEach { className ->
             val hookClass = ModernReflect.findClassIfExists(className, classLoader)
@@ -189,7 +201,7 @@ internal object SystemUiNotificationIconHooker {
         method: Method,
         hooker: XposedInterface.Hooker,
     ) {
-        ModernHookRegistry.installFast("systemui:native-icon:$key", method, hooker)
+        ModernHookRegistry.installFastMigrating("systemui:native-icon:$key", method, 0, hooker)
     }
 
     private fun setIconField(target: Any, icon: Icon): Boolean {
