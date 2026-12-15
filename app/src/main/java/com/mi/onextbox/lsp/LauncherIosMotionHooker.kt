@@ -37,6 +37,19 @@ internal object LauncherIosMotionHooker {
 
     fun hook(classLoader: ClassLoader) {
         val scope = "$TAG@${System.identityHashCode(classLoader)}"
+        // Older builds can own only spring callbacks when the perspective renderer is unavailable.
+        val previousSprings by lazy {
+            runCatching { LauncherIosMotionTargets(classLoader).setupMethods }.getOrDefault(emptyList())
+        }
+        SystemUiHookActivation.installReversible(
+            "$scope:perspective", setOf(LauncherIosMotionSettings.ENABLED),
+            enabled = { LauncherIosMotionSettings.active() },
+            legacyTarget = { HotReloadLifecycle.hasRestoredState("$scope:bounce") &&
+                it is Method && it in previousSprings },
+        ) { installMotion(classLoader, scope) }
+    }
+
+    private fun installMotion(classLoader: ClassLoader, scope: String) {
         runCatching {
             val base = LauncherIosMotionTargets(classLoader)
             val bounce = installSprings(base, scope)
@@ -771,6 +784,7 @@ internal class LauncherIosPerspectiveRenderer(
     }
     fun dispose() = synchronized(lock) {
         disposed = true
+        cleanup.removeCallbacksAndMessages(null)
         clear((owners.detachAll() + alphas.map { it.surface }).distinct())
         bindings.clear(); sources.clear(); records.clear(); pendingBatches.clear(); motions.clear(); alphas.clear(); presentations.clear(); retirements.clear()
     }

@@ -14,7 +14,8 @@ class LauncherBlurContractTest {
         listOf("animationBlurrySwitch", "system_material_blur_enable", "low_power",
             "super_powersave_mode_state", "disable_window_blurs").forEach { assertTrue(hooks.contains(it)) }
         assertTrue(hooks.contains("LauncherFeature.ForceBlur"))
-        assertTrue(hooks.contains("if (!enabled()) return"))
+        assertTrue(hooks.contains("setOf(LauncherFeature.ForceBlur.key), enabled = ::enabled"))
+        assertTrue(hooks.indexOf("SystemUiHookActivation.installReversible") in 0 until hooks.indexOf("LauncherBlurTargets.withDex"))
         assertTrue(hooks.contains("scope.isActive()"))
         assertTrue(hooks.contains("if (enabled()) false else chain.proceed()"))
         assertFalse(hooks.contains("Settings.System.put"))

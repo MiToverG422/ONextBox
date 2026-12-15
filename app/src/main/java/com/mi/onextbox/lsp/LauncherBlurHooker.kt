@@ -19,9 +19,14 @@ internal object LauncherBlurHooker {
     private const val TAG = "LauncherBlur"
 
     fun hook(loader: ClassLoader, apkPath: String) {
-        // Native views cache capabilities in constructors; switching requires a
-        // launcher restart rather than rewriting already-live rendering state.
-        if (!enabled()) return
+        // Existing native views may still cache their constructor-time capabilities.
+        SystemUiHookActivation.installReversible(
+            "$TAG:blur", setOf(LauncherFeature.ForceBlur.key), enabled = ::enabled,
+            legacyTarget = { it.declaringClass.name == "com.android.launcher3.uioverrides.states.blurdrawable.BlurUtils" },
+        ) { installEffects(loader, apkPath) }
+    }
+
+    private fun installEffects(loader: ClassLoader, apkPath: String) {
         val prefix = "$TAG@${System.identityHashCode(loader)}:"
         val session = Session()
         runCatching {
