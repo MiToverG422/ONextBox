@@ -7,7 +7,14 @@ import com.mi.onextbox.lsp.compat.ModernHookRuntime
 
 internal object PictorialDownloadHooker {
     private val saving = ThreadLocal<Boolean?>()
-    fun hook(loader: ClassLoader) = runCatching {
+    fun hook(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible(
+            "PictorialDownload:frame", setOf("pictorial_remove_download_watermark"),
+            enabled = { KeyboardPictorialSettings.active("pictorial_remove_download_watermark") },
+        ) { install(loader) }
+    }
+
+    private fun install(loader: ClassLoader) = runCatching {
         val save = loader.loadClass("com.heytap.pictorial.ui.media.SavePictureManager").declaredMethods.single {
             it.name == "saveBitmap" && it.parameterCount == 6 && it.parameterTypes[3] == Bitmap::class.java
         }

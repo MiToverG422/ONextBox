@@ -1,9 +1,10 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.database.MatrixCursor
 import android.os.Build
-import com.mi.onextbox.lsp.compat.ModernMethodHook as XC_MethodHook
-import com.mi.onextbox.lsp.compat.ModernReflect as XposedHelpers
+import com.mi.onextbox.lsp.compat.ModernReflect
 
 /** Exposes the bundled OnePlus red-one card without changing the official red-one switch. */
 object WallpapersRedOneEntryHooker {
@@ -16,7 +17,18 @@ object WallpapersRedOneEntryHooker {
     )
 
     fun hook(classLoader: ClassLoader?) {
-        val viewModel = XposedHelpers.findClassIfExists(MORE_VIEW_MODEL, classLoader)
+        SystemUiHookActivation.installReversible(
+            "wallpapers:red-one", setOf(LspConfig.KEY_WALLPAPERS_RED_ONE_ENTRY),
+            enabled = LspConfig::isWallpapersRedOneEntryEnabledXposed,
+            legacyTarget = {
+                (it.declaringClass.name == MORE_VIEW_MODEL && it.name in setOf("n", "r") && it.parameterCount == 0) ||
+                    (it.declaringClass.name in SEARCH_PROVIDERS && it.name == "queryRawData" && it.parameterCount == 1)
+            },
+        ) { install(classLoader) }
+    }
+
+    private fun install(classLoader: ClassLoader?) {
+        val viewModel = ModernReflect.findClassIfExists(MORE_VIEW_MODEL, classLoader)
         if (viewModel == null) {
             HookLog.w(TAG, "More personalization view model unavailable")
             return
@@ -27,13 +39,13 @@ object WallpapersRedOneEntryHooker {
             val predicate = viewModel.declaredMethods.single {
                 it.name in setOf("n", "r") && it.parameterCount == 0 && it.returnType == Boolean::class.javaPrimitiveType
             }
-            XposedHelpers.findAndHookMethod(viewModel, predicate.name, object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernReflect.findAndHookMethod(viewModel, predicate.name, HookInterceptor(
+                before = fun(param: HookCall) {
                     if (LspConfig.isWallpapersRedOneEntryEnabledXposed()) {
                         param.result = true
                     }
-                }
-            })
+                },
+            ))
         }.onSuccess {
             HookLog.i(TAG, "Native red-one card gate hooked")
         }.onFailure {
@@ -41,26 +53,26 @@ object WallpapersRedOneEntryHooker {
         }
 
         SEARCH_PROVIDERS.forEach { className ->
-            val provider = XposedHelpers.findClassIfExists(className, classLoader)
+            val provider = ModernReflect.findClassIfExists(className, classLoader)
                 ?: return@forEach
             runCatching {
                 val addItem = provider.getDeclaredMethod(
                     "addRedOneClockItem",
                     MatrixCursor::class.java,
                 ).apply { isAccessible = true }
-                XposedHelpers.findAndHookMethod(
+                ModernReflect.findAndHookMethod(
                     provider,
                     "queryRawData",
                     Array<String>::class.java,
-                    object : XC_MethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
+                    HookInterceptor(
+                        after = fun(param: HookCall) {
                             if (!LspConfig.isWallpapersRedOneEntryEnabledXposed()) return
                             if (Build.BRAND.equals("oneplus", ignoreCase = true)) return
                             val cursor = param.result as? MatrixCursor ?: return
                             runCatching { addItem.invoke(param.thisObject, cursor) }
                                 .onFailure { HookLog.w(TAG, "Red-one search index failed", it) }
-                        }
-                    },
+                        },
+                    ),
                 )
             }.onFailure { HookLog.w(TAG, "Search provider hook unavailable: $className", it) }
         }
