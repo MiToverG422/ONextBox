@@ -1,8 +1,9 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HotReloadLifecycle
+import com.mi.onextbox.lsp.compat.ModernHookBridge
 import android.hardware.Sensor
 import android.hardware.SensorEvent
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
@@ -20,43 +21,54 @@ internal object WallpaperMotionHooker {
             val eventFields = SensorEvent::class.java.fields.filter {
                 !Modifier.isStatic(it.modifiers) && !Modifier.isFinal(it.modifiers) && it.name != "values"
             }
-            engine.getDeclaredMethod("nativeSendMessage", Long::class.javaPrimitiveType, message)
-            engine.getDeclaredMethod("nativeSensorEvent", Long::class.javaPrimitiveType, SensorEvent::class.java)
-            engine.getDeclaredMethod("nativeDestroyEngine", Long::class.javaPrimitiveType)
-            val handles = ConcurrentHashMap<Long, Int>()
-            ModernReflect.findAndHookMethod(engine, "nativeSendMessage", Long::class.javaPrimitiveType, message,
-                object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        if (param.throwable != null) return
-                        val key = name.invoke(param.args[1]) as? String ?: return
-                        if (key != "loadWallpaper3DData" && key != "loadWallpaper3DDataMeshDepth") return
-                        val handle = param.args[0] as Long
-                        if (handle != 0L && handles.putIfAbsent(handle, -1) == null)
-                            HookLog.i(TAG, "3D resource load reached native engine: $key")
-                    }
-                })
-            ModernReflect.findAndHookMethod(engine, "nativeSensorEvent", Long::class.javaPrimitiveType, SensorEvent::class.java,
-                object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        val handle = param.args[0] as Long
-                        if (!handles.containsKey(handle)) return
-                        val event = param.args[1] as? SensorEvent ?: return
-                        if (event.sensor?.type != Sensor.TYPE_GYROSCOPE) return
-                        val percent = WallpaperMotionSettings.percentXposed()
-                        if (handles.put(handle, percent) != percent)
-                            HookLog.i(TAG, "3D gyroscope input reached native engine; sensitivity=$percent%")
-                        if (percent == 100 || event.values.size < 3) return
-                        val copy = eventConstructor.newInstance(event.values.size)
-                        eventFields.forEach { it.set(copy, it.get(event)) }
-                        event.values.copyInto(copy.values)
-                        for (index in 0..2) copy.values[index] = WallpaperMotionSettings.scaleGyro(event.values[index], percent)
-                        param.args[1] = copy
-                    }
-                })
-            ModernReflect.findAndHookMethod(engine, "nativeDestroyEngine", Long::class.javaPrimitiveType,
-                object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) { handles.remove(param.args[0] as Long) }
-                })
+            val send = engine.getDeclaredMethod("nativeSendMessage", Long::class.javaPrimitiveType, message)
+            val input = engine.getDeclaredMethod("nativeSensorEvent", Long::class.javaPrimitiveType, SensorEvent::class.java)
+            val destroy = engine.getDeclaredMethod("nativeDestroyEngine", Long::class.javaPrimitiveType)
+            val stateKey = "$TAG:engines@" + System.identityHashCode(loader)
+            val handles = ConcurrentHashMap.newKeySet<Long>()
+            // A live engine need not reload its mesh after a module update or an off/on cycle.
+            // Keep just the two lifecycle callbacks. Never export native events or module code.
+            HotReloadLifecycle.register(stateKey, capture = { handles.toLongArray() }, restore = {
+                (it as? LongArray)?.forEach(handles::add)
+            })
+            ModernHookBridge.hookMethodFast(send) { chain ->
+                val result = chain.proceed()
+                val handle = chain.getArg(0) as? Long
+                val key = runCatching { name.invoke(chain.getArg(1)) }.getOrNull()
+                if (handle != null && handle != 0L &&
+                    (key == "loadWallpaper3DData" || key == "loadWallpaper3DDataMeshDepth")
+                ) handles.add(handle)
+                result
+            }
+            ModernHookBridge.hookMethodFast(destroy) { chain ->
+                (chain.getArg(0) as? Long)?.let(handles::remove)
+                chain.proceed()
+            }
+            SystemUiHookActivation.installReversible(
+                "$stateKey:sensor", setOf(WallpaperMotionSettings.ENABLED, WallpaperMotionSettings.AMOUNT),
+                enabled = { WallpaperMotionSettings.percentXposed() != 100 },
+                legacyTarget = { it == input },
+            ) {
+                ModernHookBridge.hookMethodFast(input) { chain ->
+                    val handle = chain.getArg(0) as? Long
+                    val event = chain.getArg(1) as? SensorEvent
+                    if (handle == null || !handles.contains(handle) || event == null ||
+                        event.sensor?.type != Sensor.TYPE_GYROSCOPE || event.values.size < 3
+                    ) return@hookMethodFast chain.proceed()
+                    val percent = WallpaperMotionSettings.percentXposed()
+                    if (percent == 100) return@hookMethodFast chain.proceed()
+                    val copy = runCatching {
+                        eventConstructor.newInstance(event.values.size).also { copy ->
+                            eventFields.forEach { it.set(copy, it.get(event)) }
+                            event.values.copyInto(copy.values)
+                            for (index in 0..2) {
+                                copy.values[index] = WallpaperMotionSettings.scaleGyro(event.values[index], percent)
+                            }
+                        }
+                    }.getOrNull() ?: return@hookMethodFast chain.proceed()
+                    chain.proceed(arrayOf(handle, copy))
+                }
+            }
             HookLog.i(TAG, "Native 3D input hooks installed; original angle limits preserved")
         }.onFailure { HookLog.w(TAG, "3D input hooks unavailable", it) }
     }
