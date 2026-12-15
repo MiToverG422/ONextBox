@@ -1,8 +1,9 @@
 package com.mi.onextbox.lsp
 
-/** Presentation-only identifiers verified in SecurePay 17.5.0. */
+/** Presentation-only identifiers verified in SecurePay 17.5.0 and 17.8.0. */
 internal object SecurePayReminderRules {
     const val CLOUD_OWNER = "com.oplus.securepay.scan.ui.ScanUIFluidCloud"
+    const val CLOUD_TAG = "ScanUIFluidCloud"
     const val RISK_CARD_LOG = "[showRiskCard]"
     const val LIVE_LOG_TAG = "ScanUILiveUpdateNotification"
     const val LIVE_REFRESH_LOG = "[refreshNotification] notification refreshed"

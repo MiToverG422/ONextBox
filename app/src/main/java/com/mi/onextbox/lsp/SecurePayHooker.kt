@@ -1,12 +1,13 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.app.Notification
 import android.app.NotificationManager
 import android.os.Build
 import android.os.Bundle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Method
@@ -16,32 +17,44 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object SecurePayHooker {
     private const val TAG = "ONextBox-SecurePay"
 
-    fun hook(loader: ClassLoader, apkPath: String, oxygen15: Boolean = false) {
-        runCatching { hookRiskCard(loader, apkPath, oxygen15) }
+    fun hook(loader: ClassLoader, apkPath: String) {
+        SystemUiHookActivation.installReversible(
+            "securepay:presentations", setOf(SecurePaySettings.HIDE_RISK_CLOUD), SecurePaySettings::enabledXposed,
+            legacyTarget = { it.declaringClass.name == SecurePayReminderRules.CLOUD_OWNER ||
+                (it.declaringClass == NotificationManager::class.java && it.name == "notify") },
+        ) { install(loader, apkPath) }
+    }
+
+    private fun install(loader: ClassLoader, apkPath: String) {
+        runCatching { hookRiskCard(loader, apkPath) }
             .onFailure { HookLog.w(TAG, "Risk-card adapter unavailable; stock behavior retained", it) }
-        if (oxygen15) return
         runCatching { hookLiveNotification() }
             .onFailure { HookLog.w(TAG, "Live-notification adapter unavailable; stock behavior retained", it) }
     }
 
-    private fun hookRiskCard(loader: ClassLoader, apkPath: String, oxygen15: Boolean) {
-        val ownerName = if (oxygen15) "s7.m" else SecurePayReminderRules.CLOUD_OWNER
-        val owner = ModernReflect.findClassIfExists(ownerName, loader)
-            ?: return
+    private fun hookRiskCard(loader: ClassLoader, apkPath: String) {
+        val ownerName = SecurePayReminderRules.CLOUD_OWNER
+        val namedOwner = ModernReflect.findClassIfExists(ownerName, loader)
         // Resolve by meaning, not the obfuscated "I" name. Do not intercept the shared risk
         // dispatcher: it also notifies the independent high-risk dialog and scan observers.
         ApkDexSession.withSession(apkPath) { open ->
             val dex = open()
             val target = dex.findMethod {
                 matcher {
-                    declaredClass = ownerName
-                    usingStrings(SecurePayReminderRules.RISK_CARD_LOG)
+                    if (namedOwner != null) {
+                        declaredClass = ownerName
+                        usingStrings(SecurePayReminderRules.RISK_CARD_LOG)
+                    } else {
+                        // 17.8.0 also obfuscates the owner. Require both native markers.
+                        usingStrings(SecurePayReminderRules.CLOUD_TAG, SecurePayReminderRules.RISK_CARD_LOG)
+                    }
                     paramTypes("java.util.List")
                     returnType = "void"
                 }
             }.single()
             val method = target.getMethodInstance(loader)
-            require(method.declaringClass == owner && !Modifier.isStatic(method.modifiers))
+            val owner = method.declaringClass
+            require((namedOwner == null || owner == namedOwner) && !Modifier.isStatic(method.modifiers))
             require(method.returnType == Void.TYPE && method.parameterTypes.contentEquals(arrayOf(List::class.java)))
             val callers = target.callers.filter { it.isMethod }.mapNotNull {
                 runCatching { it.getMethodInstance(loader) }.getOrNull()
@@ -60,7 +73,6 @@ internal object SecurePayHooker {
             deoptimize(owner.declaredMethods.toList() + callers)
             HookLog.i(TAG, "Payment-risk cloud hook installed: ${method.name}")
 
-            if (oxygen15) return@withSession
             // The backup live-notification UI is obfuscated too. Anchor its sender by the
             // native log strings and reuse this short-lived bridge instead of guessing "u.D".
             runCatching {
@@ -70,7 +82,7 @@ internal object SecurePayHooker {
                         paramTypes()
                         returnType = "void"
                     }
-                }.filter { it.className.startsWith("com.oplus.securepay.scan.ui.") }.single()
+                }.single()
                     .getMethodInstance(loader)
                 require(!Modifier.isStatic(refresh.modifiers))
                 deoptimize(refresh.declaringClass.declaredMethods.toList())
@@ -96,10 +108,10 @@ internal object SecurePayHooker {
         }
         methods.forEach { method ->
             val index = method.parameterTypes.indexOf(Notification::class.java)
-            ModernHookRegistry.installCompat("$TAG:live:${method.toGenericString()}", method,
-                object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        val original = param.args[index] as? Notification ?: return
+            ModernHookRegistry.installFast("$TAG:live:${method.toGenericString()}", method,
+                HookInterceptor(
+                    before = fun(param: HookCall) {
+                        val original = param[index] as? Notification ?: return
                         if (!SecurePayReminderRules.shouldStripLiveAlert(
                                 SecurePaySettings.enabledXposed(), original.channelId,
                             )) return
@@ -115,10 +127,10 @@ internal object SecurePayHooker {
                                 normal.flags, Notification.FLAG_PROMOTED_ONGOING,
                             )
                         }
-                        param.args[index] = normal
+                        param[index] = normal
                         if (reached.compareAndSet(false, true)) HookLog.i(TAG, "Payment-risk notification promotion removed")
-                    }
-                })
+                    },
+                ))
         }
         HookLog.i(TAG, "Payment-risk live-notification hooks installed: ${methods.size}")
     }

@@ -31,7 +31,7 @@ class SecurePayHookContractTest {
         assertTrue(hook.contains("original.clone()"))
         assertTrue(hook.contains("Bundle(original.extras ?: Bundle())"))
         assertTrue(hook.contains("putBoolean(SecurePayReminderRules.PROMOTION_EXTRA, false)"))
-        assertTrue(hook.contains("param.args[index] = normal"))
+        assertTrue(hook.contains("param[index] = normal"))
         assertTrue(hook.contains("Build.VERSION.SDK_INT >= 36"))
         assertFalse(hook.contains("param.result ="))
         assertFalse(hook.contains("cancel("))
