@@ -23,8 +23,8 @@ internal class GalleryAiRetouchTargets(private val dex: DexKitBridge) {
             }).single()
         }
         val config = dex.findMethod {
-            matcher { declaredClass = GalleryAiRetouchRules.STORAGE; usingStrings(GalleryAiRetouchRules.CONFIG_KEY) }
-        }.filter { it.isMethod }.mapNotNull { target ->
+            matcher { usingStrings(GalleryAiRetouchRules.CONFIG_KEY) }
+        }.filter { it.isMethod && it.className in GalleryAiRetouchRules.storageOwners }.mapNotNull { target ->
             runCatching { target.getMethodInstance(loader) }.getOrNull()
                 ?.takeIf(GalleryAiRetouchRules::configMethod)?.let { target to it }
         }.single()

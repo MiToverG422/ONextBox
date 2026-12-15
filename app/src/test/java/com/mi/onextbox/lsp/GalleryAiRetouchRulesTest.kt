@@ -54,6 +54,10 @@ class GalleryAiRetouchRulesTest {
         assertTrue(GalleryAiRetouchDex.containsTarget(bytes(GalleryAiRetouchRules.UNSUPPORTED_LOG)))
         val storage = "L" + GalleryAiRetouchRules.STORAGE.replace('.', '/') + ";"
         assertTrue(GalleryAiRetouchDex.containsTarget(bytes(storage, GalleryAiRetouchRules.CONFIG_KEY)))
+        val minified = "Lcom/oplus/aiunit/vision/u620;"
+        assertTrue(GalleryAiRetouchDex.containsTarget(bytes(minified, GalleryAiRetouchRules.CONFIG_KEY)))
+        assertFalse(GalleryAiRetouchDex.containsTarget(bytes(minified)))
+        assertFalse(GalleryAiRetouchDex.containsTarget(bytes("Lcom/oplus/aiunit/vision/u621;", GalleryAiRetouchRules.CONFIG_KEY)))
         assertFalse(GalleryAiRetouchDex.containsTarget(bytes(GalleryAiRetouchRules.CONFIG_KEY)))
         assertFalse(GalleryAiRetouchDex.containsTarget(bytes(storage)))
         assertFalse(GalleryAiRetouchDex.containsTarget(byteArrayOf()))

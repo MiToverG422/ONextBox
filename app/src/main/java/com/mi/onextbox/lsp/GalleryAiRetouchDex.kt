@@ -8,7 +8,9 @@ internal object GalleryAiRetouchDex {
     private val feature = GalleryAiRetouchRules.SYSTEM_FEATURE.toByteArray(Charsets.US_ASCII)
     private val log = GalleryAiRetouchRules.UNSUPPORTED_LOG.toByteArray(Charsets.US_ASCII)
     private val config = GalleryAiRetouchRules.CONFIG_KEY.toByteArray(Charsets.US_ASCII)
-    private val storage = ("L" + GalleryAiRetouchRules.STORAGE.replace('.', '/') + ";").toByteArray(Charsets.US_ASCII)
+    private val storage = GalleryAiRetouchRules.storageOwners.map {
+        ("L" + it.replace('.', '/') + ";").toByteArray(Charsets.US_ASCII)
+    }
 
     fun open(apkPath: String): DexKitBridge {
         val selected = arrayListOf<ByteArray>()
@@ -32,7 +34,7 @@ internal object GalleryAiRetouchDex {
     }
 
     internal fun containsTarget(bytes: ByteArray): Boolean =
-        contains(bytes, feature) || contains(bytes, log) || (contains(bytes, storage) && contains(bytes, config))
+        contains(bytes, feature) || contains(bytes, log) || (contains(bytes, config) && storage.any { contains(bytes, it) })
 
     private fun contains(bytes: ByteArray, needle: ByteArray): Boolean {
         for (start in 0..(bytes.size - needle.size)) {

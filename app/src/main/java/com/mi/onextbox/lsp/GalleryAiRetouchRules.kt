@@ -6,6 +6,8 @@ import java.lang.reflect.Modifier
 /** Behavioral reference: the user-supplied AiRetouchUnlock 1.0 APK. No APK code is bundled. */
 internal object GalleryAiRetouchRules {
     const val STORAGE = "com.oplus.gallery.framework.abilities.config.storage.OtherSystemStorage"
+    // Gallery 17.31.12 packages OtherSystemStorage under this R8 name.
+    val storageOwners = setOf(STORAGE, "com.oplus.aiunit.vision.u620")
     const val CONFIG_KEY = "feature_is_support_ai_retouch"
     const val SYSTEM_FEATURE = "os.graphic.gallery.photoeditor.ai_retoucher"
     const val UNSUPPORTED_LOG = "[isSupportAiRetouch] unsupported, osVersion:"
@@ -22,7 +24,7 @@ internal object GalleryAiRetouchRules {
         concrete(method) && method.parameterCount == 0 && booleanResult(method)
 
     fun configMethod(method: Method): Boolean = concrete(method) && !Modifier.isStatic(method.modifiers) &&
-        method.declaringClass.name == STORAGE && booleanResult(method) &&
+        method.declaringClass.name in storageOwners && booleanResult(method) &&
         method.parameterCount in 1..2 && !method.parameterTypes[0].isPrimitive &&
         (method.parameterCount == 1 || method.parameterTypes[1] == Boolean::class.javaPrimitiveType)
 
