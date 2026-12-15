@@ -20,6 +20,15 @@ internal object DisplayEnhancementThermalHooker {
     private const val STATE = "display-enhancement-thermal"
 
     fun hookSettings(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible("$TAG:settings", DisplayEnhancementThermalSettings.keys,
+            enabled = { DisplayEnhancementThermalSettings.keys.any(DisplayEnhancementThermalSettings::enabledXposed) },
+            legacyTarget = { it.declaringClass.classLoader === loader &&
+                it.declaringClass.name == "com.oplus.settings.utils.Iris5SwitchAndTemperatureControlObserver" &&
+                it.name in setOf("isPowerTemperatureControlVideosr", "isPowerTemperatureControlOsie") },
+        ) { installSettings(loader) }
+    }
+
+    private fun installSettings(loader: ClassLoader) {
         val prefix = "$TAG:settings:"
         runCatching {
             val owner = loader.loadClass("com.oplus.settings.utils.Iris5SwitchAndTemperatureControlObserver")
@@ -44,11 +53,19 @@ internal object DisplayEnhancementThermalHooker {
     }
 
     fun hookSystemServer(loader: ClassLoader) {
+        // Once used, retain the observer so the OEM handler can finish
+        // restoring the genuine decision when the feature is switched off.
+        SystemUiHookActivation.install(STATE, DisplayEnhancementThermalSettings.keys,
+            enabled = { DisplayEnhancementThermalSettings.keys.any(DisplayEnhancementThermalSettings::enabledXposed) },
+        ) { installServer(loader) }
+    }
+
+    private fun installServer(loader: ClassLoader) {
         val session = Session(loader)
         session.install()
         HotReloadLifecycle.register(STATE, capture = session::capture, detach = session::detach,
             restore = session::restore, resumeAfterRejection = session::schedule)
-        HotReloadLifecycle.afterCommit { session.restore(HotReloadLifecycle.restoredState(STATE)) }
+        if (!HotReloadLifecycle.hasRestoredState(STATE)) HotReloadLifecycle.afterCommit { session.restore(null) }
     }
 
     private class Native(
