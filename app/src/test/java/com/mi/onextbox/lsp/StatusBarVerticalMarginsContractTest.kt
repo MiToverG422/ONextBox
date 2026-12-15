@@ -47,37 +47,17 @@ class StatusBarVerticalMarginsContractTest {
         }
     }
 
-    @Test fun bothUiStylesShareJoinedAnimatedRowsAndIndividualResetSliders() {
-        val ui = source("main/java/com/mi/onextbox/ui/screens/UiCustomizationSettings.kt")
-            .substringAfter("internal fun StatusBarLayoutSettingsGroup").substringBefore("internal fun StatusBarIconOrderPage")
-        assertEquals(1, Regex("FeatureAnimatedGroup\\(").findAll(ui).count())
-        assertTrue(ui.contains("FeatureAnimatedGroup(animateChanges = true)"))
-        assertTrue(ui.contains("row(\"vertical-margins\")"))
-        assertTrue(ui.contains("R.string.statusbar_vertical_margins_title), summary = \"\""))
-        assertTrue(ui.contains("row(key, visible = value.verticalMarginsEnabled)"))
-        assertTrue(ui.contains("R.string.statusbar_margin_top else R.string.statusbar_margin_bottom"))
-        assertTrue(ui.contains("valueRange = -16f..40f, steps = 55"))
-        assertTrue(ui.contains("interactionEnabled = editor.savingKey != key"))
-        assertTrue(ui.contains("value.copy(top = 0) else value.copy(bottom = 0)"))
-        assertTrue(ui.contains("StatusBarLayoutSettings.VERTICAL_MARGINS_ENABLED, StatusBarLayoutSettings.TOP, StatusBarLayoutSettings.BOTTOM"))
-        assertTrue(ui.contains("StatusBarLayoutSettings.setVerticalMarginsEnabled(context, next)"))
-    }
-
-    @Test fun legacySearchAndInventoryBelongToColorOs16AndKeepItsQuickToggle() {
-        val index = source("main/java/com/mi/onextbox/ui/screens/ColorOs16FeaturePolicy.kt")
-        for (key in listOf("statusbar_vertical_margins_title", "statusbar_margin_top", "statusbar_margin_bottom")) {
-            assertTrue(index.contains("Entry(FeaturePageMode.SystemUiStatusBarLayout, R.string.$key)"))
+    @Test fun legacyInsetsAreNotAdvertisedByTheC17FeatureList() {
+        for (name in listOf("FeatureSearchIndex", "EnabledFeatureCatalog", "EnabledFeatureActions", "UiCustomizationSettings")) {
+            val source = source("main/java/com/mi/onextbox/ui/screens/$name.kt")
+            for (key in listOf("statusbar_vertical_margins_title", "statusbar_margin_top", "statusbar_margin_bottom")) {
+                assertFalse("$name/$key", source.contains("R.string.$key"))
+            }
         }
-        val catalog = source("main/java/com/mi/onextbox/ui/screens/EnabledFeatureCatalog.kt")
-        assertTrue(index.contains("Entry(R.string.statusbar_vertical_margins_title, FeaturePageMode.SystemUiStatusBarLayout)"))
-        assertTrue(catalog.contains("R.string.statusbar_vertical_margins_title ->"))
-        assertTrue(catalog.contains("\${it.top} dp / \${it.bottom} dp"))
-        assertTrue(source("main/java/com/mi/onextbox/ui/screens/EnabledFeatureActions.kt")
-            .contains("R.string.statusbar_vertical_margins_title to { context, enabled -> StatusBarLayoutSettings.setVerticalMarginsEnabled(context, enabled) }"))
     }
 
-    @Test fun allNineLocalesHaveCompleteDescriptionsWithoutTrailingPeriods() {
-        val keys = listOf("statusbar_vertical_margins_title", "statusbar_margin_top", "statusbar_margin_bottom")
+    @Test fun allNineLocalesHaveCurrentLayoutDescriptionsWithoutTrailingPeriods() {
+        val keys = listOf("statusbar_layout_group", "statusbar_category_layout_summary", "statusbar_arrangement_group")
         for (locale in listOf("values", "values-zh-rCN", "values-zh-rTW", "values-b+yue+Hant", "values-ja", "values-ja-rCN", "values-ko", "values-ru", "values-vi")) {
             val file = listOf(File("src/main/res/$locale/strings.xml"), File("app/src/main/res/$locale/strings.xml")).first { it.isFile }
             val nodes = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file).getElementsByTagName("string")

@@ -19,9 +19,8 @@ internal object StatusBarScrollToTopHooker {
         val doubleTapSlop: Float,
         val tracker: StatusBarDoubleTapTracker = StatusBarDoubleTapTracker(),
     )
-    private val states = Collections.synchronizedMap(WeakHashMap<Any, TouchState>())
 
-    fun hookSystemUi(loader: ClassLoader) = SystemUiHookActivation.install(
+    fun hookSystemUi(loader: ClassLoader) = SystemUiHookActivation.installReversible(
         "$TAG:SystemUI", setOf(StatusBarInteractionFeature.DoubleTapToTop.key), ::doubleTapEnabled,
         legacyTarget = { it.declaringClass.name == HELPER && it.name == "scrollToTop" && it.parameterCount == 1 },
     ) {
@@ -31,6 +30,7 @@ internal object StatusBarScrollToTopHooker {
     private fun doubleTapEnabled() = LspConfig.isStatusBarInteractionFeatureEnabledXposed(StatusBarInteractionFeature.DoubleTapToTop)
 
     private fun installSystemUi(loader: ClassLoader) {
+        val states = Collections.synchronizedMap(WeakHashMap<Any, TouchState>())
         val key = "$TAG:SystemUI@${System.identityHashCode(loader)}:"
         runCatching {
             val helper = ModernReflect.findClass(HELPER, loader)
@@ -40,7 +40,7 @@ internal object StatusBarScrollToTopHooker {
             val longPressTimeout = helper.getDeclaredField("mLongPressTimeOut").apply { isAccessible = true }
             require(touchSlop.type == Integer.TYPE && longPressTimeout.type == Integer.TYPE)
 
-            ModernHookRegistry.installFast("${key}parameters", parameters, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("${key}parameters", parameters, 0, XposedInterface.Hooker { chain ->
                 val result = chain.proceed()
                 val owner = chain.thisObject ?: return@Hooker result
                 val context = chain.getArg(0) as? Context ?: return@Hooker result
@@ -50,7 +50,7 @@ internal object StatusBarScrollToTopHooker {
                 }.onFailure { HookLog.w(TAG, "Unable to initialize double-tap parameters", it) }
                 result
             })
-            ModernHookRegistry.installFast("${key}click", click, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("${key}click", click, 0, XposedInterface.Hooker { chain ->
                 val owner = chain.thisObject ?: return@Hooker chain.proceed()
                 if (!doubleTapEnabled()) {
                     states[owner]?.tracker?.cancel()
