@@ -65,6 +65,14 @@ internal object SettingsAppInfoCardHooker {
     }
 
     fun hook(loader: ClassLoader, nativePreferenceRows: Boolean = false) {
+        SystemUiHookActivation.installReversible("settings:app-info", setOf(LspConfig.KEY_SETTINGS_APP_INFO_CARD),
+            enabled = { LspConfig.isSettingsAppInfoCardEnabledXposed() },
+            canDeactivate = { reader.activeCount == 0 && reader.queue.isEmpty() },
+        ) { install(loader, nativePreferenceRows) }
+    }
+
+    private fun install(loader: ClassLoader, nativePreferenceRows: Boolean) {
+        if (reader.isShutdown) reader = newReader()
         HotReloadLifecycle.register("settings:app-info", capture = {
             fragments.entries.map { (fragment, loader) ->
                 val screen = call(fragment, "getPreferenceScreen")
@@ -77,6 +85,7 @@ internal object SettingsAppInfoCardHooker {
             copyHandlers.keys.toList().forEach { it.setOnLongClickListener(null) }
             copyHandlers.clear()
             main.removeCallbacksAndMessages(null)
+            fragments.clear()
             reader.shutdownNow()
             check(reader.awaitTermination(250, TimeUnit.MILLISECONDS)) { "App information reader is busy" }
         }, restore = { state ->

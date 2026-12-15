@@ -19,15 +19,21 @@ internal object SettingsHomeCleanupHooker {
     private const val HOME = "com.oplus.settings.feature.homepage.OplusTopLevelSettings"
     private const val MESSAGES = "com.oplus.settings.feature.homepage.messageentry.MessageEntryController"
 
-    fun hook(loader: ClassLoader, oxygen15: Boolean = false) {
-        val session = Session(loader, oxygen15)
+    fun hook(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible(STATE, SettingsHomeCleanupSettings.keys,
+            enabled = { SettingsHomeCleanupSettings.keys.any(SettingsHomeCleanupSettings::enabledXposed) },
+        ) { install(loader) }
+    }
+
+    private fun install(loader: ClassLoader) {
+        val session = Session(loader)
         if (!session.install()) return
         HotReloadLifecycle.register(STATE, capture = session::capture, detach = session::detach,
             restore = session::restore, resumeAfterRejection = session::schedule)
-        HotReloadLifecycle.afterCommit { session.restore(HotReloadLifecycle.restoredState(STATE)) }
+        if (!HotReloadLifecycle.hasRestoredState(STATE)) HotReloadLifecycle.afterCommit { session.restore(null) }
     }
 
-    private class Session(private val loader: ClassLoader, private val oxygen15: Boolean) {
+    private class Session(private val loader: ClassLoader) {
         private val main = Handler(Looper.getMainLooper())
         private val homes = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
         private val controllers = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
@@ -162,9 +168,7 @@ internal object SettingsHomeCleanupHooker {
             }
             val hideGuide = key == SettingsHomeCleanupRules.ACCOUNT_GUIDE &&
                 SettingsHomeCleanupSettings.enabledXposed(SettingsHomeCleanupSettings.GUIDE)
-            val hideMember = oxygen15 && key == SettingsHomeCleanupRules.MEMBER &&
-                SettingsHomeCleanupSettings.enabledXposed(SettingsHomeCleanupSettings.DIRECT_ACCOUNT)
-            return SettingsHomeCleanupRules.shouldHideAccountRow(key, hideAccount, hideGuide, hideMember)
+            return SettingsHomeCleanupRules.shouldHideAccountRow(key, hideAccount, hideGuide)
         }
 
         private fun applyVisibility(preference: Any) {

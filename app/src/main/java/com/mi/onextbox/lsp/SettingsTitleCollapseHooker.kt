@@ -24,11 +24,17 @@ internal object SettingsTitleCollapseHooker {
     private const val MODE_STATE = "MODE_STATE_KEY"
 
     fun hook(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible(STATE, setOf(SettingsAppearanceSettings.TITLE_COLLAPSED, SettingsAppearanceSettings.TITLE_LOCK),
+            enabled = { LspConfig.isSettingsTitleCollapsedEnabledXposed() },
+        ) { install(loader) }
+    }
+
+    private fun install(loader: ClassLoader) {
         val session = Session(loader)
         if (!session.install()) return
         HotReloadLifecycle.register(STATE, capture = session::capture, detach = session::detach,
             restore = session::restore, resumeAfterRejection = session::schedule)
-        HotReloadLifecycle.afterCommit { session.restore(HotReloadLifecycle.restoredState(STATE)) }
+        if (!HotReloadLifecycle.hasRestoredState(STATE)) HotReloadLifecycle.afterCommit { session.restore(null) }
     }
 
     private class Session(private val loader: ClassLoader) {

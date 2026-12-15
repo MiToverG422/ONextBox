@@ -26,9 +26,18 @@ internal object SettingsHomeEntryHooker {
     private val fragments = WeakHashMap<Any, ClassLoader>()
 
     fun hook(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible(STATE_KEY, SettingsHomeEntrySettings.keys,
+            enabled = { SettingsHomeEntrySettings.optionsXposed().enabled },
+        ) { install(loader) }
+    }
+
+    private fun install(loader: ClassLoader) {
         HotReloadLifecycle.register(STATE_KEY,
             capture = { fragments.entries.map { (fragment, hostLoader) -> arrayOf(fragment, hostLoader) }.toTypedArray() },
-            detach = { fragments.keys.toList().forEach(::remove) },
+            detach = {
+                fragments.keys.toList().forEach(::remove)
+                fragments.clear()
+            },
             restore = { state ->
                 (state as? Array<*>)?.forEach { item ->
                     val pair = item as? Array<*> ?: return@forEach

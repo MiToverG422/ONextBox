@@ -7,8 +7,7 @@ internal object SettingsHomeCleanupSettings {
     const val ACCOUNT = "settings_home_hide_account"
     const val GUIDE = "settings_home_hide_account_safety_guide"
     const val UPDATE = "settings_home_hide_update_reminder"
-    const val DIRECT_ACCOUNT = "settings_oneplus_direct_account"
-    val keys = setOf(ACCOUNT, GUIDE, UPDATE, DIRECT_ACCOUNT)
+    val keys = setOf(ACCOUNT, GUIDE, UPDATE)
 
     fun enabled(context: Context, key: String): Boolean {
         require(key in keys)

@@ -16,15 +16,21 @@ internal object SettingsAccountCardSizeHooker {
     private const val CARD_LAYOUT = "com.coui.appcompat.cardlist.COUICardListSelectedItemLayout"
     private const val STATE = "settings:account-card-size"
 
-    fun hook(loader: ClassLoader, oxygen15: Boolean = false) {
-        val session = Session(loader, oxygen15)
+    fun hook(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible(STATE, setOf(SettingsAppearanceSettings.ACCOUNT_SIZE, SettingsAppearanceSettings.ACCOUNT_PERCENT),
+            enabled = { SettingsAppearanceSettings.stateXposed().accountSize },
+        ) { install(loader) }
+    }
+
+    private fun install(loader: ClassLoader) {
+        val session = Session(loader)
         if (!session.install()) return
         HotReloadLifecycle.register(STATE, capture = session::capture, detach = session::detach,
             restore = session::restore, resumeAfterRejection = session::schedule)
-        HotReloadLifecycle.afterCommit { session.restore(HotReloadLifecycle.restoredState(STATE)) }
+        if (!HotReloadLifecycle.hasRestoredState(STATE)) HotReloadLifecycle.afterCommit { session.restore(null) }
     }
 
-    private class Session(private val loader: ClassLoader, private val oxygen15: Boolean) {
+    private class Session(private val loader: ClassLoader) {
         private val main = Handler(Looper.getMainLooper())
         private val cards = Collections.synchronizedMap(WeakHashMap<View, SettingsAccountCardGeometry>())
         private var detached = false
@@ -39,10 +45,10 @@ internal object SettingsAccountCardSizeHooker {
         fun install(): Boolean = runCatching {
             val preference = loader.loadClass("com.oplus.settings.feature.homepage.user.UserCenterPreference")
             val holder = loader.loadClass("androidx.preference.PreferenceViewHolder")
-            val member = if (oxygen15) ModernReflect.findClassIfExists("com.oplus.settings.feature.homepage.MemberPreference", loader) else null
-            for (type in listOfNotNull(preference, member)) {
-                val bind = type.declaredMethods.firstOrNull { it.name == "onBindViewHolder" && it.parameterTypes.contentEquals(arrayOf(holder)) } ?: continue
-                ModernHookRegistry.installFast(prefix + "bind:" + type.name, bind, XposedInterface.Hooker { chain ->
+            preference.declaredMethods.firstOrNull {
+                it.name == "onBindViewHolder" && it.parameterTypes.contentEquals(arrayOf(holder))
+            }?.let { bind ->
+                ModernHookRegistry.installFast(prefix + "bind:" + preference.name, bind, XposedInterface.Hooker { chain ->
                     val root = chain.getArg(0)?.let { ModernReflect.getObjectField(it, "itemView") } as? View
                     val card = root?.let(::findCard)
                     if (active && card != null) cards.remove(card)?.restore()
@@ -90,15 +96,11 @@ internal object SettingsAccountCardSizeHooker {
             val id = root.resources.getIdentifier("user_center_preference", "id", "com.android.settings")
             return (if (id != 0) root.findViewById<View>(id) else null)
                 ?: root.takeIf { it.javaClass.name == CARD_LAYOUT }
-                ?: if (oxygen15) root.namedView("iv_avatar_bg")?.let { avatar ->
-                    generateSequence(avatar.parent as? View) { it.parent as? View }
-                        .firstOrNull { it.javaClass.name == CARD_LAYOUT && it.namedView("tv_content") != null }
-                } else null
+                ?: null
         }
 
         private fun isHomeAccount(preference: Any): Boolean {
             val key = ModernReflect.callMethod(preference, "getKey") as? String
-            if (oxygen15 && (key == "member_sign" || key == "usercenter_preference")) return true
             if (key !in SettingsHomeCleanupRules.accountKeys) return false
             var parent = ModernReflect.callMethod(preference, "getParent")
             repeat(8) {

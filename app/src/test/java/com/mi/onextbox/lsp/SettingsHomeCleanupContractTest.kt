@@ -27,7 +27,7 @@ class SettingsHomeCleanupContractTest {
         listOf("capture = session::capture, detach = session::detach", "resumeAfterRejection = session::schedule",
             "arrayOf(preference, state.nativeVisible)", "writeVisibility(preference, visible)",
             "preferenceRefresh.detach()", "main.removeCallbacksAndMessages(null)",
-            "HotReloadLifecycle.restoredState(STATE)", "HotReloadLifecycle.afterCommit", "writingVisibility.get() === owner")
+            "HotReloadLifecycle.hasRestoredState(STATE)", "HotReloadLifecycle.afterCommit", "writingVisibility.get() === owner")
             .forEach { assertTrue(it, hook.contains(it)) }
         assertFalse(hook.contains("setOnPreferenceClickListener"))
         assertFalse(hook.contains("postDelayed"))
