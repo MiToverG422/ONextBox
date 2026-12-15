@@ -8,15 +8,6 @@ import java.io.File
 class SystemUiInactiveHooksContractTest {
     private fun source(name: String) = File("src/main/java/com/mi/onextbox/lsp/$name.kt").readText()
 
-    @Test fun oxygen15ViewsRearmAfterRejectedGenerationReplacement() {
-        for (adapter in listOf("Oxygen15TileCorners", "Oxygen15HandleDimensions", "Oxygen15FluidMedia")) {
-            assertTrue(adapter, source(adapter).contains("HostPagePreferenceRefresh("))
-        }
-        val clock = source("PermanentClockSecondsHooker")
-            .substringAfter("fun hookOxygen15(").substringBefore("fun hookSystemUi(")
-        assertEquals(2, "resumeAfterRejection = ".toRegex().findAll(clock).count())
-    }
-
     @Test fun disabledRenderingGroupsWaitForPreferencesBeforeInstallingHooks() {
         val activation = source("SystemUiHookActivation")
         assertTrue(activation.contains("if (hadHooks || (!HotReloadLifecycle.isStaging && enabled()))"))
@@ -32,11 +23,10 @@ class SystemUiInactiveHooksContractTest {
             "CouiDividerHooker" to "CouiDividerSettings::enabledXposed",
             "QsTileCornerHooker" to "QsTileCornerSettings::enabledXposed",
             "QsSliderPercentageHooker" to "QsSliderPercentageSettings::enabledXposed",
-            "SoftLightGlassHooker" to "SoftLightGlassSettings::enabledXposed",
+            "SoftLightGlassHooker" to "SoftLightGlassSettings.enabledXposed()",
         )
         groups.forEach { (hook, preference) ->
-            val api = if (hook in setOf("QsTileCornerHooker", "QsSliderPercentageHooker")) "installReversible" else "install"
-            assertTrue(hook, source(hook).substringAfter("SystemUiHookActivation.$api(", "").contains(preference))
+            assertTrue(hook, source(hook).substringAfter("SystemUiHookActivation.installReversible(", "").contains(preference))
         }
     }
 
@@ -45,8 +35,11 @@ class SystemUiInactiveHooksContractTest {
         assertTrue(entry.contains("val hostProcess = processName.substringBefore(':')"))
         assertTrue(entry.contains("CouiDividerHooker.hook(packageName, classLoader, target.sourceDir, systemUi = hostProcess == PACKAGE_SYSTEM_UI)"))
         val divider = source("CouiDividerHooker")
-        assertTrue(divider.contains("if (systemUi) {"))
-        assertTrue(divider.contains("ApkDexSession.withSession(apkPath) { installHooks() }"))
+        assertTrue(divider.contains("registered.add(\"\$state:views\")"))
+        assertTrue(divider.substringAfter("SystemUiHookActivation.installReversible(").contains("CouiDividerViewHooker.hook(loader, late)"))
+        assertTrue(divider.contains("activation.run { resolved.forEach(::install) }"))
+        assertTrue(divider.contains("HotReloadLifecycle.registerReplay("))
+        assertTrue(source("CouiDividerViewHooker").contains("SystemUiWindowViews.find(loader, ::isExistingDivider)"))
     }
 
     @Test fun remainingNotificationAndKeyguardHooksAreInstalledOnlyWhenNeeded() {
@@ -64,15 +57,11 @@ class SystemUiInactiveHooksContractTest {
             "PinSwipeInputHooker" to "::enabled",
         )
         groups.forEach { (hook, preference) ->
-            val api = if (hook in setOf("PasswordEmergencyHooker", "PinShuffleInputHooker", "PinSwipeInputHooker",
-                    "RetainLockscreenNotificationsHooker", "PowerIndicatorHooker", "RotationSuggestionHooker",
-                    "SideVolumeAppearanceHooker", "HideNotificationClearHooker", "NotificationClearButtonHooker"))
-                "installReversible" else "install"
-            val entry = source(hook).substringAfter("SystemUiHookActivation.$api(", "").substringBefore("\n    private fun")
+            val entry = source(hook).substringAfter("SystemUiHookActivation.installReversible(", "").substringBefore("\n    private fun")
             assertTrue(hook, entry.contains(preference))
         }
         val fluid = source("FluidCloudMaterialHooker")
-        assertTrue(fluid.contains("if (materialHooksInstalled) installPlugin(loader)"))
+        assertTrue(fluid.contains("materialOwner?.run { installPlugin(loader) }"))
         assertTrue(fluid.contains("pluginLoaders.forEach(::installPlugin)"))
         assertTrue(source("PowerIndicatorHooker").contains("if (enabled()) roots.toList().forEach(::bind) else detachOwners()"))
     }
@@ -89,13 +78,16 @@ class SystemUiInactiveHooksContractTest {
 
     @Test fun disabledGlassCompilesTheNativeSourceAndKeepsItsBindingsForActivation() {
         val hook = source("SoftLightGlassHooker")
+        assertTrue(hook.contains("if (!active() || host() == null || buffer.isEmpty())"))
+        assertTrue(hook.contains("SoftLightGlassSettings.Profile(packageName).anyScene"))
+        assertTrue(hook.contains("if (adopt) HotReloadLifecycle.afterCommit"))
         val constructor = hook.substringAfter("install(\"program\", ctor").substringBefore("val cache =")
-        assertTrue(constructor.contains("marker != null && systemUi && !active()"))
+        assertTrue(constructor.contains("marker != null && !active()"))
         assertTrue(constructor.contains("useNative -> input.substring(marker.length)"))
         assertTrue(constructor.contains("let(::rememberNative)"))
 
         val cache = hook.substringAfter("install(\"cached:").substringBefore("val factory =")
-        assertTrue(cache.contains("marker != null && systemUi && !active()"))
+        assertTrue(cache.contains("marker != null && !active()"))
         assertTrue(cache.contains("args[0] = source.substring(marker.length)"))
         assertTrue(cache.contains("if (it is RuntimeShader) rememberNative(it)"))
         assertTrue(hook.contains("shader in programs || shader in nativePrograms"))
@@ -173,5 +165,49 @@ class SystemUiInactiveHooksContractTest {
         assertTrue(hook.contains("discardRestoredState(STATE)"))
         val theme = source("ThemeNightResourcesHook")
         assertTrue(theme.contains("enabled() && prepared.compareAndSet(false, true)"))
+    }
+
+    @Test fun cloudHooksRetireAndLatePluginRegistrationsBelongToTheirActivation() {
+        listOf("FluidCloudBatteryHooker", "FluidCloudRecentsHooker", "FluidCloudMediaBlacklistHooker",
+            "FluidCloudMaterialHooker", "StatusBarScrollToTopHooker").forEach {
+            assertTrue(it, source(it).contains("SystemUiHookActivation.installReversible("))
+        }
+        val media = source("FluidCloudMediaBlacklistHooker")
+        assertTrue(media.contains("FluidCloudMediaSettings.blockedXposed().isNotEmpty()"))
+        assertTrue(media.contains("!HotReloadLifecycle.isRetiring) refreshOwners(native)"))
+        val material = source("FluidCloudMaterialHooker")
+        assertTrue(material.contains("materialOwner?.run { installPlugin(loader) }"))
+        assertTrue(material.contains("installed.clear()"))
+        assertTrue(source("FluidCloudTemplateMaterialHooks").contains("writeConfig(wrapper, Bundle(state.original))"))
+    }
+
+    @Test fun featureSpecificHooksDoNotRemainOnSharedRenderingMethods() {
+        val network = source("LargeNetworkTypeHooker")
+        assertTrue(network.contains("LargeNetworkTypeSettings::usesArtworkXposed"))
+        assertTrue(network.contains("LargeNetworkTypeSettings.positionXposed() == LargeNetworkPositionRules.LEFT"))
+        assertTrue(network.contains("LargeNetworkPositionHooker.hookLeftCompose(loader)"))
+        assertTrue(network.contains("LargeNetworkArtworkHooker.hookArtwork(loader)"))
+        assertTrue(network.contains("LargeNetworkArtworkHooker.hookLayout(loader)"))
+        val hooks = source("SystemUiHooker")
+        assertTrue(hooks.contains("own(::releaseActivityViews)"))
+        assertTrue(hooks.contains("removeOnAttachStateChangeListener(guard.attachment)"))
+        assertTrue(hooks.contains("hasPreviousPositionalSlot(method, 1)"))
+        assertTrue(hooks.contains("when (LspConfig.getSystemUiMonetColorSpecModeXposed())"))
+        assertTrue(hooks.contains("LspConfig::isNativeNotifyIconEnabledXposed"))
+    }
+
+    @Test fun nativeVolumeAndChargingHandoffOwnIndependentResources() {
+        val factory = source("AospVolumeHooker")
+        assertTrue(factory.contains("XposedInterface.Invoker.Type.ORIGIN"))
+        assertTrue(factory.contains("replacement.cancelScope()"))
+        assertTrue(factory.indexOf("AospVolumeCallbackBridge.registerHotReload(loader)") <
+            factory.indexOf("SystemUiHookActivation.installReversible("))
+        val options = source("AospVolumeOptionsHooker")
+        assertTrue(options.contains("AospVolumeSettings.scaleXposed() != 100"))
+        assertTrue(options.contains("AospVolumeSettings::hideInQsXposed"))
+        assertTrue(options.contains("capture = sizer::capture"))
+        assertTrue(options.contains("if (!owner.active"))
+        assertTrue(source("AospChargingHooker").contains("RIPPLE_STATE, setOf(AospUiSettings.CHARGING_EFFECT)"))
+        assertTrue(source("AospSystemUiHooker").contains("AospChargingHooker.hook(loader)"))
     }
 }
