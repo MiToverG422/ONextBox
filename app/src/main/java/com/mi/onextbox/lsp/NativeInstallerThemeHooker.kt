@@ -39,7 +39,7 @@ internal object NativeInstallerThemeHooker {
                 it.parameterTypes.firstOrNull() == Int::class.javaPrimitiveType
         }.forEach { method ->
             runCatching {
-                ModernHookRegistry.installFast("$TAG:resources:${method.toGenericString()}", method) { chain ->
+                ModernHookRegistry.installFastMigrating("$TAG:resources:${method.toGenericString()}", method, 0) { chain ->
                     val target = runCatching {
                         if (method.name.startsWith("getValue") && chain.args.last() == false) 0
                         else replacement(chain.thisObject as Resources, chain.args.first() as Int)
@@ -58,7 +58,7 @@ internal object NativeInstallerThemeHooker {
                 it.parameterTypes.firstOrNull() == Int::class.javaPrimitiveType
         }.forEach { method ->
             runCatching {
-                ModernHookRegistry.installFast("$TAG:typed:${method.toGenericString()}", method) { chain ->
+                ModernHookRegistry.installFastMigrating("$TAG:typed:${method.toGenericString()}", method, 0) { chain ->
                     val original = chain.proceed()
                     runCatching {
                         val array = chain.thisObject as TypedArray
@@ -79,7 +79,7 @@ internal object NativeInstallerThemeHooker {
         hookStyledArrays()
         runCatching {
             val method = Resources.Theme::class.java.getDeclaredMethod("resolveAttribute", Int::class.javaPrimitiveType, TypedValue::class.java, Boolean::class.javaPrimitiveType)
-            ModernHookRegistry.installFast("$TAG:theme-value", method) { chain ->
+            ModernHookRegistry.installFastMigrating("$TAG:theme-value", method, 0) { chain ->
                 val result = chain.proceed()
                 if (result == true && chain.args[2] == true) runCatching {
                     val resources = (chain.thisObject as Resources.Theme).resources
@@ -110,7 +110,7 @@ internal object NativeInstallerThemeHooker {
                 it.returnType == TypedArray::class.java && it.name in setOf("obtainAttributes", "obtainStyledAttributes", "resolveAttributes")
             }.forEach { method ->
                 runCatching {
-                    ModernHookRegistry.installFast("$TAG:styles:${method.toGenericString()}", method) { chain ->
+                    ModernHookRegistry.installFastMigrating("$TAG:styles:${method.toGenericString()}", method, 0) { chain ->
                         val result = chain.proceed()
                         if (result is TypedArray) runCatching { patchStyledColors(result) }
                             .onFailure { if (matchedPaths.add("styled-failure")) HookLog.w(TAG, "Styled color correction failed", it) }

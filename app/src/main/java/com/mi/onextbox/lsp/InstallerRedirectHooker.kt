@@ -5,15 +5,28 @@ import android.content.Context
 import android.content.Intent
 import android.provider.OpenableColumns
 import com.mi.onextbox.lsp.LspConfig.InstallerFeature as Feature
-import com.mi.onextbox.lsp.compat.ModernHookBridge
+import com.mi.onextbox.lsp.compat.ModernHookRegistry
+import com.mi.onextbox.lsp.compat.ModernHotReloadSession
 import java.lang.reflect.Field
-import java.lang.reflect.Method
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal object InstallerRedirectHooker {
     private const val TAG = "ONextBox-Installer"
-    private val installed = ConcurrentHashMap.newKeySet<ClassLoader>()
-    private val appHooks = ConcurrentHashMap.newKeySet<Method>()
+    private val appObserved = AtomicBoolean()
+
+    private fun watch(name: String, option: Feature = Feature.Enabled, legacy: (java.lang.reflect.Executable) -> Boolean,
+                      install: () -> Unit) {
+        val enabled = {
+            LspConfig.isInstallerFeatureEnabledXposed(Feature.Enabled) &&
+                (option == Feature.Enabled || LspConfig.isInstallerFeatureEnabledXposed(option))
+        }
+        val session = ModernHotReloadSession.current
+        if (session != null && !enabled()) {
+            session.previousTargets.filter(legacy).forEach(session::retireLegacyFirstSlot)
+        }
+        SystemUiHookActivation.installReversible(name, setOf(Feature.Enabled.key, option.key), enabled,
+            legacyTarget = { enabled() && legacy(it) }) { install() }
+    }
 
     private fun field(type: Class<*>, name: String): Field {
         var current: Class<*>? = type
@@ -29,11 +42,20 @@ internal object InstallerRedirectHooker {
     }
 
     fun hook(loader: ClassLoader) {
-        if (!installed.add(loader)) return
+        watch("installer:system-routing", legacy = {
+            it.declaringClass.name == "com.android.server.wm.ActivityStarter" && it.name == "execute"
+        }) { installSystemRouting(loader) }
+        val policy = "com.android.server.pm.OplusDefaultAppPolicyManager"
+        watch("installer:default-policy", Feature.RemoveDefaultAppPolicy, {
+            it.declaringClass.name == policy && it.name == "isDefaultAppEnabled"
+        }) { hookOplusSwitch(loader, policy, "isDefaultAppEnabled", Feature.RemoveDefaultAppPolicy) }
+    }
+
+    private fun installSystemRouting(loader: ClassLoader) {
         runCatching {
             val starter = loader.loadClass("com.android.server.wm.ActivityStarter")
             val requestField = field(starter, "mRequest")
-            ModernHookBridge.hookMethodFast(starter.getDeclaredMethod("execute")) { chain ->
+            ModernHookRegistry.installFastMigrating("installer:activity-starter", starter.getDeclaredMethod("execute"), 0) { chain ->
                 runCatching {
                     val request = requestField.get(chain.thisObject) ?: return@runCatching
                     val intentField = field(request.javaClass, "intent")
@@ -54,8 +76,6 @@ internal object InstallerRedirectHooker {
             }
             HookLog.i(TAG, "Installer routing installed (phone 1.6.2 behavior)")
         }.onFailure { HookLog.w(TAG, "Installer routing unavailable", it) }
-        hookOplusSwitch(loader, "com.android.server.pm.OplusDefaultAppPolicyManager",
-            "isDefaultAppEnabled", Feature.RemoveDefaultAppPolicy)
     }
 
     private fun hookOplusSwitch(
@@ -68,7 +88,7 @@ internal object InstallerRedirectHooker {
         if (methods.isEmpty()) HookLog.w(TAG, "Unavailable Oplus method: $methodName")
         methods.forEach { method ->
             runCatching {
-                ModernHookBridge.hookMethodFast(method) { chain ->
+                ModernHookRegistry.installFastMigrating("installer:policy:$method", method, 0) { chain ->
                     if (LspConfig.isInstallerFeatureEnabledXposed(Feature.Enabled) &&
                         LspConfig.isInstallerFeatureEnabledXposed(feature)) false else chain.proceed()
                 }
@@ -77,13 +97,21 @@ internal object InstallerRedirectHooker {
     }
 
     fun hookApp() {
+        // Several scoped packages may share a process. Observe its instrumentation just once.
+        if (!appObserved.compareAndSet(false, true)) return
+        watch("systemui:installer-routing", legacy = {
+            it.declaringClass == Instrumentation::class.java && it.name == "execStartActivity" &&
+                Intent::class.java in it.parameterTypes
+        }) { installAppRouting() }
+    }
+
+    private fun installAppRouting() {
         Instrumentation::class.java.declaredMethods.filter {
             it.name == "execStartActivity" && Intent::class.java in it.parameterTypes
         }.forEach { method ->
-            if (!appHooks.add(method)) return@forEach
             val index = method.parameterTypes.indexOf(Intent::class.java)
             runCatching {
-                ModernHookBridge.hookMethodFast(method) { chain ->
+                ModernHookRegistry.installFastMigrating("installer:exec:$method", method, 0) { chain ->
                     val candidate = runCatching {
                         val original = chain.args[index] as? Intent ?: return@runCatching null
                         redirect(original, context = chain.args.firstOrNull() as? Context)
@@ -95,7 +123,6 @@ internal object InstallerRedirectHooker {
                     }
                 }
             }.onFailure {
-                appHooks.remove(method)
                 HookLog.w(TAG, "App installer routing unavailable", it)
             }
         }

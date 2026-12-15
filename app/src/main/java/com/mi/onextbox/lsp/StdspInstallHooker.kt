@@ -10,12 +10,21 @@ import io.github.libxposed.api.XposedInterface
 
 internal object StdspInstallHooker {
     fun hook(loader: ClassLoader) {
+        val key = InstallerCleanupSettings.STDSP_ALLOW_INSTALL
+        SystemUiHookActivation.installReversible("stdsp:install", setOf(key),
+            enabled = { InstallerCleanupSettings.active(key) },
+            legacyTarget = { it.name == "handleNeedsVerification" &&
+                it.declaringClass.name == "com.oplus.cloud.cloudscan.stdspcore.PackageVerifyReceiver" },
+        ) { install(loader) }
+    }
+
+    private fun install(loader: ClassLoader) {
         runCatching {
             val target = HostClassLookup.load("com.oplus.cloud.cloudscan.stdspcore.PackageVerifyReceiver", false, loader)
                 .getDeclaredMethod("handleNeedsVerification", Context::class.java, Intent::class.java, Long::class.javaPrimitiveType)
             val verify = PackageManager::class.java.getMethod("verifyPendingInstall", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
             check(target.returnType == Void.TYPE)
-            ModernHookRegistry.installFast("StdspInstall:${System.identityHashCode(loader)}", target, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFastMigrating("StdspInstall:${System.identityHashCode(loader)}", target, 0, XposedInterface.Hooker { chain ->
                 val context = chain.args[0] as? Context
                 val intent = chain.args[1] as? Intent
                 val handled = runCatching {
