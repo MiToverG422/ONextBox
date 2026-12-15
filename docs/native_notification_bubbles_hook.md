@@ -24,7 +24,7 @@
 | framework | `NotificationChannel#canBubble()` | after | 开关开启 | `result = true` | 绕过通知渠道气泡限制 |
 | framework | `NotificationChannel#getAllowBubbles()` | after | 开关开启且结果为 `0` | `result = 1` | 防止渠道返回“禁止气泡” |
 | Settings | `SettingsActivityPlugin$ConfigureNotificationSettings#onCreate(...)` | before | 开关开启 | `param.result = null` | 阻止 Oplus Settings 跳转到自家通知中心，尝试保留 AOSP 原生通知设置页 |
-| App 配置 | `LspConfig` | 读写配置 | 用户打开开关 | 写入 `Settings.Global`、system property、flag 文件 | 让 system_server、Settings、SystemUI 都能读到开关状态 |
+| App 配置 | `LspConfig` | 读写配置 | 用户打开开关 | 通过 LSPosed API 102 同步偏好设置 | 让 system_server、Settings、SystemUI 都能读到开关状态 |
 
 ## 关键实现文件
 
@@ -38,30 +38,7 @@
 
 ## 开关同步位置
 
-开关名：
-
-```text
-oost_native_notification_bubbles
-```
-
-同步写入：
-
-```text
-Settings.Global: oost_native_notification_bubbles
-system property: persist.sys.oost.native_notification_bubbles
-system property: oost.native_notification_bubbles
-flag file: /data/local/oost_native_notification_bubbles.flag
-legacy flag: /data/local/tmp/oost_native_notification_bubbles.flag
-```
-
-Xposed 端读取顺序大致为：
-
-1. `persist.sys.oost.native_notification_bubbles`
-2. `oost.native_notification_bubbles`
-3. `Settings.Global oost_native_notification_bubbles`
-4. `/data/local/oost_native_notification_bubbles.flag`
-5. `/data/local/tmp/oost_native_notification_bubbles.flag`
-6. App 私有 `SharedPreferences`
+应用将 `lsp_features` 中的 `native_notification_bubbles` 存入设备保护存储，`ModernXposedPreferenceSync` 通过 LSPosed 同步变动。Hook 优先读取 `HookConfigSnapshot`，快照尚未就绪时读取 LSPosed 远程偏好。默认关闭。旧系统属性、全局设置和标志文件均不再参与这个开关的判断。
 
 ## 当前限制
 
@@ -109,16 +86,9 @@ BubbleMetadata=null
 
 ```bat
 adb shell settings get secure notification_bubbles
-adb shell settings get global oost_native_notification_bubbles
 ```
 
-确认模块同步值：
-
-```bat
-adb shell getprop persist.sys.oost.native_notification_bubbles
-adb shell getprop oost.native_notification_bubbles
-adb shell su -c "cat /data/local/oost_native_notification_bubbles.flag"
-```
+在 ONextBox 中确认原生通知气泡开关状态，再检查 LSPosed 作用域和下方日志。旧版系统属性即使仍有值，也不能用来判断开关状态。
 
 确认通知渠道：
 
