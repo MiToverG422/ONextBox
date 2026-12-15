@@ -26,8 +26,15 @@ internal object LauncherIndicatorTap {
     fun save(context: Context, target: Int) =
         ModernXposedPreferenceSync.setIntAndSync(context, KEY, target.takeIf { it in values } ?: BREENO)
 
-    /** Installed unconditionally; the target is read per tap so switching needs no restart. */
     fun install(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible(
+            "indicatorTap:start", setOf(KEY),
+            enabled = { HookConfigSnapshot.int(KEY, BREENO) == GOOGLE_SEARCH },
+            legacyTarget = { it.declaringClass.name == ENTRY && it.name == "startIndicatorApp" },
+        ) { installTarget(loader) }
+    }
+
+    private fun installTarget(loader: ClassLoader) {
         val entry = loader.loadClass(ENTRY)
         val start = entry.getDeclaredMethod("startIndicatorApp", Intent::class.java)
         val launcherField = entry.getDeclaredField("mLauncher").apply { isAccessible = true }

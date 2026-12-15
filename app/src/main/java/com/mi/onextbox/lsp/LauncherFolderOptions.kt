@@ -7,20 +7,56 @@ import android.graphics.drawable.GradientDrawable
 import android.view.MotionEvent
 import android.view.View
 import com.mi.onextbox.lsp.LspConfig.LauncherFeature
+import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.HookConfigSnapshot
+import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 
 internal object LauncherFolderOptions {
     private const val TAG = "LauncherFolderOptions"
 
-    fun hook(loader: ClassLoader, enabledOnly: Boolean = false) {
-        if (!enabledOnly || enabled(LauncherFeature.FolderReturnHome)) runCatching { hookReturn(loader) }.onFailure { HookLog.w(TAG, "Folder return unavailable", it) }
-        if (!enabledOnly || enabled(LauncherFeature.HideFolderIndicator)) runCatching { hookExpandedIndicator(loader) }
-            .onFailure { HookLog.w(TAG, "Expanded folder indicator unavailable", it) }
-        if (!enabledOnly || enabled(LauncherFeature.HideFolderIndicator) || enabled(LauncherFeature.HideFolderBackground)) runCatching { hookAppearance(loader) }.onFailure { HookLog.w(TAG, "Folder appearance unavailable", it) }
+    fun hook(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible(
+            "$TAG:return", setOf(LauncherFeature.FolderReturnHome.key),
+            enabled = { enabled(LauncherFeature.FolderReturnHome) },
+            legacyTarget = { it.name == "startActivitySafely" && it.declaringClass.name == "com.android.launcher.Launcher" },
+        ) { hookReturn(loader) }
+        SystemUiHookActivation.installReversible(
+            "$TAG:background", setOf(LauncherFeature.HideFolderBackground.key),
+            enabled = { enabled(LauncherFeature.HideFolderBackground) },
+            legacyTarget = { (it.name == "drawBackground" && it.declaringClass.name == "com.android.launcher3.folder.OplusPreviewBackground") ||
+                (it.name == "dispatchDraw" && it.declaringClass.name == "com.android.launcher3.folder.Folder") },
+        ) { late -> hookBackground(loader, late) }
+
+        // Resolve the actual indicator only if enabled or handing over a v5 renderer.
+        val expanded by lazy {
+            runCatching { loader.loadClass("com.android.launcher3.folder.OplusFolder").getDeclaredField("mIndicator").type }.getOrNull()
+        }
+        val compact by lazy {
+            runCatching { loader.loadClass("com.android.launcher3.folder.FlexibleFolderIcon").getDeclaredMethod("getIndicator").returnType }.getOrNull()
+        }
+        SystemUiHookActivation.installReversible(
+            "$TAG:expanded", setOf(LauncherFeature.HideFolderIndicator.key),
+            enabled = { enabled(LauncherFeature.HideFolderIndicator) },
+            legacyTarget = { it.name == "dispatchDraw" && it.declaringClass == expanded },
+        ) { late -> hookExpandedIndicator(loader, late) }
+        SystemUiHookActivation.installReversible(
+            "$TAG:compact", setOf(LauncherFeature.HideFolderIndicator.key),
+            enabled = { enabled(LauncherFeature.HideFolderIndicator) },
+            legacyTarget = { it.name == "onDraw" && it.declaringClass == compact },
+        ) { late -> hookCompactIndicator(loader, late) }
     }
 
-    internal fun hookReturn(loader: ClassLoader) {
+    private fun redrawOnChange(loader: ClassLoader, late: Boolean, vararg types: Class<*>) {
+        fun redraw() {
+            SystemUiWindowViews.find(loader) { view -> types.any { it.isInstance(view) } }
+                .forEach(View::postInvalidateOnAnimation)
+        }
+        if (late) HotReloadLifecycle.afterCommit { redraw() }
+        HookActivationScope.current?.own { if (!HotReloadLifecycle.isRetiring) redraw() }
+    }
+
+    private fun hookReturn(loader: ClassLoader) {
         val launcher = loader.loadClass("com.android.launcher.Launcher")
         val folder = loader.loadClass("com.android.launcher3.folder.Folder")
         val item = loader.loadClass("com.android.launcher3.model.data.ItemInfo")
@@ -51,7 +87,7 @@ internal object LauncherFolderOptions {
         }
     }
 
-    internal fun hookExpandedIndicator(loader: ClassLoader) {
+    private fun hookExpandedIndicator(loader: ClassLoader, late: Boolean) {
         val folder = loader.loadClass("com.android.launcher3.folder.OplusFolder")
         val indicator = folder.getDeclaredField("mIndicator").apply { isAccessible = true }
         val isFolderIndicator = { view: View ->
@@ -65,27 +101,16 @@ internal object LauncherFolderOptions {
             // Its renderer is also used by the workspace, so check the actual owning folder.
             if (isFolderIndicator(view)) null else chain.proceed()
         }
-        val touch = if (SystemAdaptationDetector.current() == SystemAdaptationVersion.OxygenOs15) "onTouchEvent" else "dispatchTouchEvent"
-        hookIndicatorTouch(indicator.type, touch, isFolderIndicator)
+        hookIndicatorTouch(indicator.type, "dispatchTouchEvent", isFolderIndicator)
+        redrawOnChange(loader, late, indicator.type)
     }
 
-    internal fun hookAppearance(loader: ClassLoader) {
-        val preview = loader.loadClass("com.android.launcher3.folder.OplusPreviewBackground")
-        val background = preview.getDeclaredField("mBgView").apply { isAccessible = true }
+    private fun hookCompactIndicator(loader: ClassLoader, late: Boolean) {
         val marker = loader.loadClass("com.android.launcher3.folder.FlexibleFolderIcon")
         val indicator = marker.getDeclaredMethod("getIndicator")
         val group = loader.loadClass("com.android.launcher3.stack.view.IMultipleSizeGroupView")
         val extraIndicator = group.getMethod("getExtraIndicator")
         val visibleChild = group.getMethod("getCurrentVisibleView", Boolean::class.javaPrimitiveType)
-        val icon = loader.loadClass("com.android.launcher3.folder.FolderIcon")
-        val getPreview = icon.getDeclaredMethod("getPreviewBackground")
-        val expanded = loader.loadClass("com.android.launcher3.folder.OplusFolder")
-        val expandedLayers = listOf("mContentBackground", "mContentAnimationBackground").map {
-            expanded.getDeclaredField(it).apply { isAccessible = true }
-        }
-        val folder = loader.loadClass("com.android.launcher3.folder.Folder")
-        val folderBackground = folder.getDeclaredField("mBackground").apply { isAccessible = true }
-        val emptyBackground = GradientDrawable()
         val isFolderIndicator = { view: View ->
             view.hasAncestor { parent ->
                 (marker.isInstance(parent) && indicator.invoke(parent) === view) ||
@@ -99,11 +124,28 @@ internal object LauncherFolderOptions {
             if (isFolderIndicator(view)) null else chain.proceed()
         }
         hookIndicatorTouch(indicator.returnType, "onTouchEvent", isFolderIndicator)
+        redrawOnChange(loader, late, indicator.returnType)
+    }
+
+    private fun hookBackground(loader: ClassLoader, late: Boolean) {
+        val preview = loader.loadClass("com.android.launcher3.folder.OplusPreviewBackground")
+        val background = preview.getDeclaredField("mBgView").apply { isAccessible = true }
+        val marker = loader.loadClass("com.android.launcher3.folder.FlexibleFolderIcon")
+        val icon = loader.loadClass("com.android.launcher3.folder.FolderIcon")
+        val getPreview = icon.getDeclaredMethod("getPreviewBackground")
+        val expanded = loader.loadClass("com.android.launcher3.folder.OplusFolder")
+        val expandedLayers = listOf("mContentBackground", "mContentAnimationBackground").map {
+            expanded.getDeclaredField(it).apply { isAccessible = true }
+        }
+        val folder = loader.loadClass("com.android.launcher3.folder.Folder")
+        val folderBackground = folder.getDeclaredField("mBackground").apply { isAccessible = true }
+        val emptyBackground = GradientDrawable()
         preview.declaredMethods.filter { it.name == "drawBackground" && it.returnType == Void.TYPE }.forEach { draw ->
             ModernHookRegistry.installFast("$TAG:${draw.toGenericString()}", draw) { chain ->
                 if (enabled(LauncherFeature.HideFolderBackground)) null else chain.proceed()
             }
         }
+        redrawOnChange(loader, late, folder, icon, marker)
         for (type in listOf(folder, icon, marker)) {
             ModernHookRegistry.installFast("$TAG:draw:${type.name}", type.getDeclaredMethod("dispatchDraw", Canvas::class.java)) { chain ->
                 if (!enabled(LauncherFeature.HideFolderBackground)) return@installFast chain.proceed()
@@ -137,7 +179,12 @@ internal object LauncherFolderOptions {
     private fun hookIndicatorTouch(
         type: Class<*>, methodName: String, isFolderIndicator: (View) -> Boolean,
     ) {
-        runCatching {
+        SystemUiHookActivation.installReversible(
+            "$TAG:touch:" + type.name,
+            setOf(LauncherFeature.HideFolderIndicator.key, LauncherFeature.BlockFolderIndicatorTouch.key),
+            enabled = { enabled(LauncherFeature.HideFolderIndicator) && enabled(LauncherFeature.BlockFolderIndicatorTouch) },
+            legacyTarget = { it.declaringClass == type && it.name == methodName },
+        ) {
             val method = type.getDeclaredMethod(methodName, MotionEvent::class.java)
             ModernHookRegistry.installFast("$TAG:touch:${type.name}", method) { chain ->
                 val event = chain.getArg(0) as? MotionEvent
@@ -148,7 +195,7 @@ internal object LauncherFolderOptions {
                 // Decline a new gesture so the parent can route it to another target.
                 if (isFolderIndicator(view)) false else chain.proceed()
             }
-        }.onFailure { HookLog.w(TAG, "Folder indicator touch hook unavailable for ${type.name}", it) }
+        }
     }
 
     private inline fun View.hasAncestor(matches: (View) -> Boolean): Boolean {

@@ -1,9 +1,12 @@
 package com.mi.onextbox.lsp
 
 import android.graphics.Point
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import com.mi.onextbox.lsp.LspConfig.LauncherFeature
 import com.mi.onextbox.lsp.compat.HookConfigSnapshot
+import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
 import java.lang.reflect.AccessibleObject
@@ -39,10 +42,43 @@ internal object LauncherFreeFolder {
     /** Span chosen with the free folder, per FolderInfo (stock resets it to 1×1/2×2 when the frame closes). */
     private val desiredSpan = WeakHashMap<Any, IntArray>()
 
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+    private val previews = mutableMapOf<View, Runnable>()
+
     fun hook(loader: ClassLoader) {
-        runCatching { hookResize(loader) }.onFailure { HookLog.w(TAG, "Free folder resize unavailable", it) }
-        runCatching { hookPreviewGrid(loader) }.onFailure { HookLog.w(TAG, "Free folder preview grid unavailable", it) }
+        SystemUiHookActivation.installReversible(
+            TAG, setOf(LauncherFeature.FreeFolder.key), ::enabled,
+            legacyTarget = { (it.name == "visualizeResizeForDelta" && it.declaringClass.name == "com.android.launcher.layout.ItemResizeFrame") ||
+                (it.name == "getPreviewColumn" && it.declaringClass.name == "com.android.launcher3.model.data.FolderInfo") },
+            canDeactivate = ::idle,
+        ) {
+            // A sizing gesture must finish on the same generation. Do not lose the
+            // deferred preview rebuild or allow an old callback to update a new folder.
+            HotReloadLifecycle.register(TAG,
+                canReload = ::idle, waitForGesture = true,
+                capture = { synchronized(desiredSpan) { LinkedHashMap(desiredSpan) } },
+                restore = { saved ->
+                    synchronized(desiredSpan) {
+                        (saved as? Map<*, *>)?.forEach { (owner, span) ->
+                            if (owner != null && span is IntArray && span.size == 2) desiredSpan[owner] = span.copyOf()
+                        }
+                    }
+                },
+                detach = {
+                    dragStart.clear()
+                    applied.clear()
+                    changed.clear()
+                    previews.values.forEach(main::removeCallbacks)
+                    previews.clear()
+                    synchronized(desiredSpan) { desiredSpan.clear() }
+                },
+            )
+            hookResize(loader)
+            hookPreviewGrid(loader)
+        }
     }
+
+    private fun idle() = dragStart.keys.none { (it as? View)?.isAttachedToWindow == true } && previews.isEmpty()
 
     private fun enabled() = HookConfigSnapshot.boolean(LauncherFeature.FreeFolder.key, false)
         ?: LspConfig.isLauncherFeatureEnabledXposed(LauncherFeature.FreeFolder)
@@ -83,8 +119,8 @@ internal object LauncherFreeFolder {
 
         val visualize = frame.getDeclaredMethod("visualizeResizeForDelta", INT, INT)
         ModernHookRegistry.installFast("$TAG:visualize", visualize) { chain ->
-            if (!enabled()) return@installFast chain.proceed()
             val host = chain.thisObject ?: return@installFast chain.proceed()
+            if (!enabled() && host !in dragStart) return@installFast chain.proceed()
             val item = itemView.invoke(host)
             if (!folderIcon.isInstance(item)) return@installFast chain.proceed()
             val mgr = managerField.get(host) ?: return@installFast chain.proceed()
@@ -173,12 +209,16 @@ internal object LauncherFreeFolder {
 
     /** Run the stock size-change handler once the resize animation has settled (touching it mid-animation hides icons). */
     private fun rebuildPreviewLater(icon: View) {
-        icon.postDelayed({
+        previews.remove(icon)?.let(main::removeCallbacks)
+        val task = Runnable {
+            previews.remove(icon)
+            if (HotReloadLifecycle.isRetiring || !icon.isAttachedToWindow) return@Runnable
             runCatching {
                 call(icon, "onItemSizeChanged")
                 icon.invalidate()
             }.onFailure { HookLog.w(TAG, "Folder preview rebuild failed", it) }
-        }, 600)
+        }
+        if (icon.isAttachedToWindow && main.postDelayed(task, 600)) previews[icon] = task
     }
 
     private fun nearest(wantX: Int, wantY: Int, maxX: Int, maxY: Int): IntArray? =
