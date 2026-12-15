@@ -9,6 +9,7 @@ import android.graphics.drawable.TransitionDrawable
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
+import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.AdaptationHookGate
 import com.mi.onextbox.lsp.compat.HookConfigSnapshot
@@ -33,6 +34,8 @@ internal object KeyboardAppearanceHooker {
     private val keyControls = arrayOf("monet", "key_corner", "key_alpha", "key_no_outline", "key_no_shadow")
     private val edgeControls = arrayOf("monet", "key_corner", "key_no_outline", "key_no_shadow")
     private val textControls = arrayOf("key_font_scale", "hide_t9_marks", "hide_qwerty_marks", "center_marks")
+    private val blurControls = arrayOf("blur_radius", "blur_corner")
+    private val toolbarDrawControls = toolbarControls + arrayOf("toolbar_icon_alpha", "monet")
     private val functionKeys = setOf("BACK", "SHIFT", "SPACE", "SYMBOL", "LEFTSYMBOL", "CLEAR")
     private data class Frame(val marks: Set<String>, val left: Float, val right: Float, val type: String)
     private val application by lazy { HostClassLookup.load("android.app.ActivityThread").getDeclaredMethod("currentApplication") }
@@ -47,26 +50,39 @@ internal object KeyboardAppearanceHooker {
     }
 
     fun hook(loader: ClassLoader, apkPath: String) {
-        // The first layer is also the native fallback while the hook gate is handing over.
-        val drawLayer = TransitionDrawable::class.java.getDeclaredMethod("draw", Canvas::class.java)
-        ModernHookRegistry.installFast("$TAG:style-layer", drawLayer) { chain ->
-            val wrapper = chain.thisObject as TransitionDrawable
-            if (!layers.owns(wrapper)) return@installFast chain.proceed()
-            val renderer = synchronized(renderers) {
-                renderers[wrapper] ?: layers.style(wrapper)?.let { key ->
-                    StyledDrawable(wrapper.getDrawable(0), key.substring(1), key.startsWith('i')).also { renderers[wrapper] = it }
-                }
-            } ?: return@installFast chain.proceed()
-            renderer.bounds = wrapper.bounds
-            renderer.state = wrapper.state
-            renderer.alpha = wrapper.getDrawable(1).alpha
-            renderer.colorFilter = wrapper.getDrawable(0).colorFilter
-            renderer.draw(chain.getArg(0) as Canvas)
-            null
+        fun install(key: String, controls: Array<String>, block: (Boolean) -> Unit) {
+            val keys = controls.mapTo(mutableSetOf()) { "keyboard_$it" }
+            SystemUiHookActivation.installReversible("$TAG:activation:$key", keys,
+                enabled = { controls.any(::enabled) },
+                legacyTarget = { it.declaringClass == TransitionDrawable::class.java && it.name == "draw" },
+            ) { late ->
+                ApkDexSession.withSession(apkPath) { block(late) }
+            }
         }
-        fun install(key: String, block: () -> Unit) = runCatching(block)
-            .onFailure { HookLog.w(TAG, "$key unavailable", it) }
-        install("theme") {
+        install("layers", toolbarDrawControls + keyControls) {
+            checkNotNull(HookActivationScope.current).own {
+                synchronized(drawables) { drawables.clear() }
+                synchronized(renderers) { renderers.clear() }
+            }
+            // The first layer is also the native fallback while the hook gate is handing over.
+            val drawLayer = TransitionDrawable::class.java.getDeclaredMethod("draw", Canvas::class.java)
+            ModernHookRegistry.installFast("$TAG:style-layer", drawLayer) { chain ->
+                val wrapper = chain.thisObject as TransitionDrawable
+                if (!layers.owns(wrapper)) return@installFast chain.proceed()
+                val renderer = synchronized(renderers) {
+                    renderers[wrapper] ?: layers.style(wrapper)?.let { key ->
+                        StyledDrawable(wrapper.getDrawable(0), key.substring(1), key.startsWith('i')).also { renderers[wrapper] = it }
+                    }
+                } ?: return@installFast chain.proceed()
+                renderer.bounds = wrapper.bounds
+                renderer.state = wrapper.state
+                renderer.alpha = wrapper.getDrawable(1).alpha
+                renderer.colorFilter = wrapper.getDrawable(0).colorFilter
+                renderer.draw(chain.getArg(0) as Canvas)
+                null
+            }
+        }
+        install("theme", arrayOf("monet", "blur_opacity")) {
             // Theme consumers can inline the extension facade, so use its backing theme engine.
             val themes = listOf("com.oplus.keyboard.base.theme.a", "com.oplus.keyboard.base.theme.work.e",
                 "com.oplus.keyboard.base.theme.work.pack.d", "com.oplus.keyboard.base.theme.work.marker.b").mapNotNull { runCatching { loader.loadClass(it) }.getOrNull() }
@@ -118,9 +134,7 @@ internal object KeyboardAppearanceHooker {
                     dex.findMethod { matcher { declaredClass = themeName } }
                 }.filter { "java.lang.String" in it.paramTypeNames && it.returnTypeName in setOf("java.lang.Integer", "int", "android.graphics.drawable.Drawable", "android.content.res.ColorStateList") }
                 val direct = roots.flatMap { it.callers }.distinctBy { it.descriptor }
-                val second = direct.flatMap { it.callers }.distinctBy { it.descriptor }
-                val third = second.flatMap { it.callers }.distinctBy { it.descriptor }
-                (roots + direct + second + third).distinctBy { it.descriptor }
+                direct.distinctBy { it.descriptor }
                     .filter { it.className.startsWith("com.oplus.keyboard.") && !it.isStaticInitializer }
                     .mapNotNull { method -> runCatching {
                         if (method.isConstructor) method.getConstructorInstance(loader) else method.getMethodInstance(loader)
@@ -130,10 +144,19 @@ internal object KeyboardAppearanceHooker {
             HotReloadLifecycle.register(cacheKey, capture = { consumers.toTypedArray() })
             HookLog.i(TAG, "Theme render paths prepared: ${themes.size} theme backends, ${consumers.size} consumers")
         }
-        install("blur") {
+        install("blur", blurControls) { late ->
             val blur = loader.loadClass("com.oplus.keyboard.input.view.blur.b")
             val view = blur.getDeclaredField("a").apply { isAccessible = true }
             val manager = blur.getDeclaredField("b").apply { isAccessible = true }
+            val apply = blur.getDeclaredMethod("b").apply { isAccessible = true }
+            fun refreshBlur() {
+                synchronized(blurOwners) { blurOwners.keys.toList() }.forEach { owner ->
+                    runCatching { apply.invoke(owner) }
+                }
+            }
+            checkNotNull(HookActivationScope.current).own {
+                if (!HotReloadLifecycle.isRetiring) refreshBlur()
+            }
             blur.declaredMethods.filter { it.name == "b" && it.parameterCount == 0 || it.name == "a" && it.parameterTypes.contentEquals(arrayOf(View::class.java)) }.forEach { method ->
             ModernHookRegistry.installFast("$TAG:blur:$method", method) { chain ->
                 val result = chain.proceed()
@@ -155,14 +178,32 @@ internal object KeyboardAppearanceHooker {
                 result
             }
             }
+            if (late) HotReloadLifecycle.afterCommit {
+                // Discover existing IME-owned blur controllers only once when enabled.
+                SystemUiWindowViews.find(loader) { it.javaClass.name.startsWith("com.oplus.keyboard.") }
+                    .forEach { target ->
+                        target.javaClass.declaredFields.filter { it.type == blur }.forEach { field ->
+                            val owner = runCatching { field.apply { isAccessible = true }.get(target) }.getOrNull()
+                            if (owner != null) synchronized(blurOwners) { blurOwners[owner] = true }
+                        }
+                    }
+                refreshBlur()
+            }
         }
-        install("toolbar") {
+        install("toolbar", toolbarDrawControls) { late ->
             val item = loader.loadClass("com.oplus.keyboard.input.view.head.ToolItemView")
             val icon = item.getDeclaredField("a").apply { isAccessible = true }
             val background = item.getDeclaredField("c").apply { isAccessible = true }
             val interactiveBackground = item.getDeclaredField("l").apply { isAccessible = true }
             val persistentBackground = item.getDeclaredField("m").apply { isAccessible = true }
             val backgroundSize = item.getDeclaredField("d").apply { isAccessible = true }
+            fun refreshToolbar() {
+                SystemUiWindowViews.find(loader, item::isInstance).forEach(View::invalidate)
+            }
+            if (late) HotReloadLifecycle.afterCommit(::refreshToolbar)
+            checkNotNull(HookActivationScope.current).own {
+                if (!HotReloadLifecycle.isRetiring) refreshToolbar()
+            }
             val monetBackground = StyledDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT), "bgHeaderItem", false)
             ModernHookRegistry.installFast("$TAG:toolbar", item.getDeclaredMethod("onDraw", Canvas::class.java)) { chain ->
                 val owner = chain.thisObject as View
@@ -203,7 +244,7 @@ internal object KeyboardAppearanceHooker {
                 }
             }
         }
-        install("keys") {
+        install("keys", keyControls + textControls) {
             val background = KeyboardRenderTargets.background(loader, apkPath)
             val renderer = background.declaringClass
             val keyType = background.parameterTypes[0]
@@ -218,7 +259,7 @@ internal object KeyboardAppearanceHooker {
                 type.enumConstants.orEmpty().associate { value.invoke(it) as Int to (it as Enum<*>).name }
             }
             val keyboardType by lazy { renderer.declaredFields.single { it.type.name == "com.oplus.keyboard.base.enums.KeyboardType" }.apply { isAccessible = true } }
-            install("material-key-geometry") {
+            install("material-key-geometry", edgeControls) {
                 check(listOf(left, right, top, bottom, code).all { it.type == Int::class.javaPrimitiveType })
                 check(eligible.type == Boolean::class.javaPrimitiveType)
                 val effects = KeyboardRenderTargets.effects(loader, apkPath, renderer)
@@ -275,7 +316,7 @@ internal object KeyboardAppearanceHooker {
                     if (enabled("key_no_shadow") || enabled("monet")) null else chain.proceed()
                 }
             }
-            install("key-text") {
+            install("key-text", textControls) {
                 check(mark.type == String::class.java && left.type == Int::class.javaPrimitiveType && right.type == Int::class.javaPrimitiveType)
                 keyboardType
                 labelMaps
@@ -288,25 +329,6 @@ internal object KeyboardAppearanceHooker {
                     frames.set(Frame(marks, left.getInt(key).toFloat(), right.getInt(key).toFloat(), keyboardType.get(chain.thisObject)?.toString().orEmpty()))
                     try { chain.proceed() } finally { frames.set(old) }
                 } }
-            }
-            install("key-background") {
-                check(code.type == Int::class.javaPrimitiveType)
-                ModernHookRegistry.installFast("$TAG:key-background", background) { chain ->
-                    val original = chain.proceed() as? Drawable ?: return@installFast null
-                    if (keyControls.none(::enabled)) original
-                    else {
-                        val name = codes[code.getInt(chain.args[0])].orEmpty()
-                        val kind = when {
-                            name.contains("ENTER") -> "keyEnter"
-                            name in functionKeys -> "keyFunction"
-                            else -> "key"
-                        }
-                        hit("key-background")
-                        styled(original, kind + if (chain.args[1] == true) "Pressed" else "", false)
-                    }
-                }
-            }
-            install("key-text-paint") {
                 val text = Canvas::class.java.getDeclaredMethod("drawText", String::class.java, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType, Paint::class.java)
                 ModernHookRegistry.installFast("$TAG:key-text", text) { chain ->
                     val frame = frames.get() ?: return@installFast chain.proceed()
@@ -332,8 +354,36 @@ internal object KeyboardAppearanceHooker {
                     } finally { paint.textSize = size }
                 }
             }
-            install("key-refresh") {
+            install("key-background", keyControls) {
+                check(code.type == Int::class.javaPrimitiveType)
+                ModernHookRegistry.installFast("$TAG:key-background", background) { chain ->
+                    val original = chain.proceed() as? Drawable ?: return@installFast null
+                    if (keyControls.none(::enabled)) original
+                    else {
+                        val name = codes[code.getInt(chain.args[0])].orEmpty()
+                        val kind = when {
+                            name.contains("ENTER") -> "keyEnter"
+                            name in functionKeys -> "keyFunction"
+                            else -> "key"
+                        }
+                        hit("key-background")
+                        styled(original, kind + if (chain.args[1] == true) "Pressed" else "", false)
+                    }
+                }
+            }
+            install("key-refresh", keyControls + textControls) { late ->
                 val refresh = renderer.getDeclaredMethod("setDrawRefresh", Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+                fun refreshKeys() {
+                    SystemUiWindowViews.find(loader, renderer::isInstance).forEach { view ->
+                        runCatching { refresh.invoke(view, true) }
+                        view.invalidate()
+                    }
+                }
+                if (late) HotReloadLifecycle.afterCommit(::refreshKeys)
+                checkNotNull(HookActivationScope.current).own {
+                    synchronized(renderedViews) { renderedViews.clear() }
+                    if (!HotReloadLifecycle.isRetiring) refreshKeys()
+                }
                 ModernHookRegistry.installFast("$TAG:cached-keys", renderer.getDeclaredMethod("onDraw", Canvas::class.java)) { chain ->
                     val owner = chain.thisObject as View
                     val token = HookConfigSnapshot.identity
@@ -343,10 +393,12 @@ internal object KeyboardAppearanceHooker {
                     chain.proceed()
                 }
             }
-            renderer.declaredMethods.forEach { runCatching { com.mi.onextbox.lsp.compat.ModernHookRuntime.requireModule().deoptimize(it) } }
+            renderer.declaredMethods.filter {
+                Canvas::class.java in it.parameterTypes
+            }.forEach { runCatching { com.mi.onextbox.lsp.compat.ModernHookRuntime.requireModule().deoptimize(it) } }
             HookLog.i(TAG, "Key appearance installed: ${draws.size} native draw entries")
         }
-        install("input-refresh") {
+        install("input-refresh", keyControls + textControls + blurControls) {
             val service = loader.loadClass("com.oplus.keyboard.service.ImeService")
             val start = runCatching { service.getDeclaredMethod("onStartInputView", EditorInfo::class.java, Boolean::class.javaPrimitiveType) }
                 .getOrElse { android.inputmethodservice.InputMethodService::class.java.getDeclaredMethod("onStartInputView", EditorInfo::class.java, Boolean::class.javaPrimitiveType) }

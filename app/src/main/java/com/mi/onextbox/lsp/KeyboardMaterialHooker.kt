@@ -14,6 +14,13 @@ internal object KeyboardMaterialHooker {
 
     fun hook(loader: ClassLoader, apkPath: String) {
         val stateKey = "$TAG:targets-v2@${System.identityHashCode(loader)}"
+        SystemUiHookActivation.installReversible(
+            stateKey, setOf(KeyboardFeatureSettings.Option.Material.key),
+            enabled = LspConfig::isKeyboardMaterialUnlockedXposed,
+        ) { install(stateKey, loader, apkPath) }
+    }
+
+    private fun install(stateKey: String, loader: ClassLoader, apkPath: String) {
         val saved = DexTargetCache.restoredState(stateKey) as? Array<*>
         if (!LspConfig.isKeyboardMaterialUnlockedXposed() && saved == null) return
         val hookKey = "$TAG@${System.identityHashCode(loader)}:material-allowlist"
