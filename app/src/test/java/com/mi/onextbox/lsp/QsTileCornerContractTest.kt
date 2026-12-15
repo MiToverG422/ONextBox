@@ -14,7 +14,7 @@ class QsTileCornerContractTest {
             .substringAfter("type.declaredMethods.filter { it.name == \"dispatchDraw\" }")
             .substringBefore("type.declaredMethods.filter { it.name in setOf")
         assertTrue(draw.contains("ModernHookRegistry.installFast"))
-        assertFalse(draw.contains("installCompat"))
+        assertFalse(draw.contains("HookInterceptor"))
         assertTrue(draw.contains("observers::watch"))
         assertTrue(draw.contains("chain.proceed()"))
     }

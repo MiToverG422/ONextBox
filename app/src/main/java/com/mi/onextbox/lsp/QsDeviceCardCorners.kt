@@ -1,11 +1,12 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.ViewOutlineProvider
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.QsCornerReflect as Reflect
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -40,20 +41,20 @@ internal object QsDeviceCardCorners {
         (classNames + "${PREFIX}d").forEach { name ->
             val type = Reflect.findClassIfExists(name, loader) ?: return@forEach
             if (name != "${PREFIX}d") type.declaredConstructors.forEach { constructor ->
-                ModernHookRegistry.installCompat("$TAG:observe:${constructor.toGenericString()}", constructor, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFast("$TAG:observe:${constructor.toGenericString()}", constructor, HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable == null) (param.thisObject as? View)?.let(observers::watch)
-                    }
-                })
+                    },
+                ))
             }
             type.declaredMethods.filter { it.name in setOf("g", "h", "onAttachedToWindow", "setBlurDrawable", "setCornerRadiusToDrawable") }
                 .forEach { method ->
-                    ModernHookRegistry.installCompat("$TAG:${method.toGenericString()}", method, object : ModernMethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
+                    ModernHookRegistry.installFast("$TAG:${method.toGenericString()}", method, HookInterceptor(
+                        after = fun(param: HookCall) {
                             if (param.throwable == null && nativeShape.get() != true)
                                 (param.thisObject as? View)?.let(observers::invalidate)
-                        }
-                    })
+                        },
+                    ))
                 }
         }
     }

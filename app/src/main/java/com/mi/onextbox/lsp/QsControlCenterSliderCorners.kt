@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
@@ -7,7 +9,6 @@ import android.view.View
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.QsCornerReflect as Reflect
 import io.github.libxposed.api.XposedInterface
 import java.util.WeakHashMap
@@ -31,32 +32,32 @@ internal object QsControlCenterSliderCorners {
         QsControlCenterCornerTargets.sliders.forEach { name ->
             val type = Reflect.findClassIfExists(name, loader) ?: return@forEach
             type.declaredConstructors.forEach { constructor ->
-                ModernHookRegistry.installCompat("$TAG:observe:${constructor.toGenericString()}", constructor, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFast("$TAG:observe:${constructor.toGenericString()}", constructor, HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable == null) (param.thisObject as? View)?.let(observers::watch)
-                    }
-                })
+                    },
+                ))
             }
             // getRadius drives native layout padding. Only the visual transition
             // getter may be overridden, after constructors have cached native values.
             type.declaredMethods.filter { it.name == "getViewRadius" && it.parameterCount == 0 }.forEach { method ->
-                ModernHookRegistry.installCompat("$TAG:$name:${method.name}", method, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFast("$TAG:$name:${method.name}", method, HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable != null || HotReloadLifecycle.isRetiring || nativeRadius.get() == true) return
                         val view = param.thisObject as? View ?: return
                         customRadius(view)?.let { param.result = it }
-                    }
-                })
+                    },
+                ))
                 runCatching { ModernHookRuntime.requireModule().deoptimize(method) }
                     .onFailure { diagnose("Slider radius deoptimization", it) }
             }
             type.declaredMethods.filter { it.name in setOf("onAttachedToWindow", "onSizeChanged", "updateCornerRadius", "setCornerRadius") }.forEach { method ->
-                ModernHookRegistry.installCompat("$TAG:$name:${method.name}", method, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFast("$TAG:$name:${method.name}", method, HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable == null && nativeRadius.get() != true)
                             (param.thisObject as? View)?.let(observers::invalidate)
-                    }
-                })
+                    },
+                ))
                 runCatching { ModernHookRuntime.requireModule().deoptimize(method) }
                     .onFailure { diagnose("Slider refresh deoptimization", it) }
             }
@@ -65,13 +66,13 @@ internal object QsControlCenterSliderCorners {
         hookMaterialUpdates(loader)
         val base = Reflect.findClassIfExists(QsControlCenterCornerTargets.BASE_SLIDER, loader)
         base?.declaredMethods?.filter { it.name == "setCornerRadius" && it.parameterCount == 1 }?.forEach { method ->
-            ModernHookRegistry.installCompat("$TAG:after-native-radius", method, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast("$TAG:after-native-radius", method, HookInterceptor(
+                after = fun(param: HookCall) {
                     if (param.throwable != null || HotReloadLifecycle.isRetiring || nativeRadius.get() == true) return
                     val view = param.thisObject as? View ?: return
                     observers.invalidate(view)
-                }
-            })
+                },
+            ))
             runCatching { ModernHookRuntime.requireModule().deoptimize(method) }
                 .onFailure { diagnose("Native radius setter deoptimization", it) }
         }
@@ -113,16 +114,16 @@ internal object QsControlCenterSliderCorners {
             ?.forEach { method ->
                 val key = if (method.name == "updateColor") "$TAG:material-color-update:${method.toGenericString()}"
                     else "$TAG:material-native-update"
-                ModernHookRegistry.installCompat(key, method, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFast(key, method, HookInterceptor(
+                    after = fun(param: HookCall) {
                         // A native animation/theme update may overwrite the custom material.
                         // updateColor mutates the same drawables, hiding the reset from identity checks.
                         // Our own update must not invalidate its newly recorded cache entry.
                         if (materialUpdating.get() != true) (param.thisObject as? View)?.let {
                             synchronized(materialStates) { materialStates.remove(it) }
                         }
-                    }
-                })
+                    },
+                ))
                 runCatching { ModernHookRuntime.requireModule().deoptimize(method) }
                     .onFailure { diagnose("Material setter deoptimization", it) }
             }
@@ -189,12 +190,12 @@ internal object QsControlCenterSliderCorners {
                 (it.name == "createSeekBarBlurDrawable" && it.parameterCount == 8)
         }.forEach { method ->
             val factory = method.name == "createSeekBarBlurDrawable"
-            ModernHookRegistry.installCompat("$TAG:material-input:${method.name}", method, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast("$TAG:material-input:${method.name}", method, HookInterceptor(
+                before = fun(param: HookCall) {
                     if (HotReloadLifecycle.isRetiring || materialUpdating.get() == true || nativeRadius.get() == true) return
                     runCatching {
-                        val seek = if (factory) param.args[0] as? View else {
-                            val proxy = Reflect.callMethod(param.args[3], "getViewBlurProxy")
+                        val seek = if (factory) param[0] as? View else {
+                            val proxy = Reflect.callMethod(param[3], "getViewBlurProxy")
                             Reflect.callMethod(proxy, "getView") as? View
                         } ?: return@runCatching
                         // Our paint scope has already supplied the deformed visual radius.
@@ -204,12 +205,12 @@ internal object QsControlCenterSliderCorners {
                             (Reflect.getObjectField(seek, QsSliderCornerPaintScope.PROGRESS) as Number).toFloat(),
                             (Reflect.getObjectField(seek, "mProgressRadius") as Number).toFloat())
                         val radiusIndex = if (factory) 2 else 1
-                        param.args[radiusIndex] = painted
-                        param.args[radiusIndex + 1] = QsCornerSmoothness.weight((param.args[radiusIndex + 1] as Number).toFloat())
-                        if (factory) param.args[4] = false
+                        param[radiusIndex] = painted
+                        param[radiusIndex + 1] = QsCornerSmoothness.weight((param[radiusIndex + 1] as Number).toFloat())
+                        if (factory) param[4] = false
                     }.onFailure { diagnose("Slider material input", it) }
-                }
-            })
+                },
+            ))
             runCatching { ModernHookRuntime.requireModule().deoptimize(method) }
                 .onFailure { diagnose("Slider material input deoptimization", it) }
         }
@@ -225,13 +226,11 @@ internal object QsControlCenterSliderCorners {
     private fun hookDetailTransitions(loader: ClassLoader) {
         val type = Reflect.findClassIfExists(QsControlCenterCornerTargets.DETAIL_ANIMATION, loader) ?: return
         type.declaredMethods.filter { it.name == "beginTransition" && it.parameterCount in setOf(3, 5) }.forEach { method ->
-            ModernHookRegistry.installCompat("$TAG:detail-transition:${method.parameterCount}", method, object : ModernMethodHook() {
-                private val pending = WeakHashMap<MethodHookParam, Pair<View, QsSliderDetailCornerTransition?>>()
-
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast("$TAG:detail-transition:${method.parameterCount}", method, HookInterceptor(
+                before = fun(param: HookCall) {
                     if (HotReloadLifecycle.isRetiring) return
                     runCatching {
-                        val views = param.args[0] ?: return@runCatching
+                        val views = param[0] ?: return@runCatching
                         val detail = Reflect.callMethod(views, "getDetailSlider") as? View ?: return@runCatching
                         val from = Reflect.callMethod(views, "getFromSlider") as? View ?: return@runCatching
                         if (detail.javaClass.name != QsControlCenterCornerTargets.DETAIL_SLIDER ||
@@ -241,7 +240,7 @@ internal object QsControlCenterSliderCorners {
                         // Newer panels animate real bounds. Their radius follows the current
                         // short side each frame; applying the old scale interpolation would snap.
                         if (method.parameterCount == 5) {
-                            synchronized(pending) { pending[param] = detail to null }
+                            param.attachment = detail to null
                             return@runCatching
                         }
                         val percent = QsTileCornerSettings.radiusXposed(QsTileCornerSettings.Size.OneXTwo)
@@ -260,19 +259,19 @@ internal object QsControlCenterSliderCorners {
                         val endRadius = if (launching) detailRadius else fromRadius / endScale.average
                         val transition = QsSliderDetailCornerTransition.create(percent, detail.width, detail.height,
                             detailRadius, startScale, endScale, startRadius, endRadius) ?: return@runCatching
-                        synchronized(pending) { pending[param] = detail to transition }
+                        param.attachment = detail to transition
                     }.onFailure { diagnose("Slider detail transition", it) }
-                }
-
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    val (detail, transition) = synchronized(pending) { pending.remove(param) } ?: return
+                },
+                after = fun(param: HookCall) {
+                    @Suppress("UNCHECKED_CAST")
+                    val (detail, transition) = param.attachment as? Pair<View, QsSliderDetailCornerTransition?> ?: return
                     if (param.throwable != null || HotReloadLifecycle.isRetiring) return
                     // beginTransition cancels the old spring first. Publish only after
                     // its cancellation/end callbacks have cleared the previous state.
                     if (transition == null) updateSafely(detail, force = true)
                     else synchronized(detailTransitions) { detailTransitions[detail] = transition }
-                }
-            })
+                },
+            ))
             runCatching { ModernHookRuntime.requireModule().deoptimize(method) }
                 .onFailure { diagnose("Detail transition deoptimization", it) }
         }
@@ -283,24 +282,24 @@ internal object QsControlCenterSliderCorners {
     private fun hookDetailTransitionEnd(loader: ClassLoader, suffix: String, viewsField: String) {
         val type = Reflect.findClassIfExists(QsControlCenterCornerTargets.DETAIL_ANIMATION + suffix, loader) ?: return
         type.declaredMethods.filter { it.name == "onAnimationEnd" && it.parameterCount in setOf(1, 4) }.forEach { method ->
-            ModernHookRegistry.installCompat("$TAG:detail-end:$suffix:${method.parameterCount}", method, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast("$TAG:detail-end:$suffix:${method.parameterCount}", method, HookInterceptor(
+                before = fun(param: HookCall) {
                     runCatching {
                         val views = Reflect.getObjectField(param.thisObject!!, viewsField) ?: return@runCatching
                         val detail = Reflect.callMethod(views, "getDetailSlider") as? View ?: return@runCatching
                         synchronized(detailTransitions) { detailTransitions.remove(detail) }
                         detail.invalidate()
                     }.onFailure { diagnose("Slider detail transition cleanup", it) }
-                }
-                override fun afterHookedMethod(param: MethodHookParam) {
+                },
+                after = fun(param: HookCall) {
                     if (param.throwable != null || HotReloadLifecycle.isRetiring) return
                     runCatching {
                         val views = Reflect.getObjectField(param.thisObject!!, viewsField) ?: return@runCatching
                         val detail = Reflect.callMethod(views, "getDetailSlider") as? View ?: return@runCatching
                         updateSafely(detail, force = true)
                     }.onFailure { diagnose("Slider detail final corners", it) }
-                }
-            })
+                },
+            ))
             runCatching { ModernHookRuntime.requireModule().deoptimize(method) }
                 .onFailure { diagnose("Detail transition end deoptimization", it) }
         }

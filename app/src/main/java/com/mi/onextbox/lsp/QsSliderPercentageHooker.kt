@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
@@ -10,7 +12,6 @@ import com.mi.onextbox.diagnostics.RuntimeDiagnostics
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.QsCornerReflect as Reflect
 import java.util.WeakHashMap
 
@@ -64,12 +65,12 @@ internal object QsSliderPercentageHooker {
             views.forEach(View::invalidate)
         })
         type.declaredConstructors.forEach { constructor ->
-            ModernHookRegistry.installCompat("$TAG:observe:${constructor.toGenericString()}", constructor,
-                object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
+            ModernHookRegistry.installFast("$TAG:observe:${constructor.toGenericString()}", constructor,
+                HookInterceptor(
+                    after = fun(param: HookCall) {
                         if (param.throwable == null) (param.thisObject as? View)?.let(observers::watch)
-                    }
-                })
+                    },
+                ))
         }
         type.declaredMethods.filter { it.name == "onDraw" && it.parameterTypes.contentEquals(arrayOf(Canvas::class.java)) }
             .forEach { method ->
@@ -96,12 +97,12 @@ internal object QsSliderPercentageHooker {
         val name = "com.oplus.systemui.qs.slider.OplusQsDetailVolumeRootViewController\$\$ExternalSyntheticLambda0"
         val type = Reflect.findClassIfExists(name, loader) ?: return
         type.declaredMethods.filter { it.name == "invoke" && it.parameterCount == 1 }.forEach { method ->
-            ModernHookRegistry.installCompat("$TAG:volume-title:${method.toGenericString()}", method,
-                object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (QsSliderPercentageSettings.enabledXposed()) param.args[0] = 0
-                    }
-                })
+            ModernHookRegistry.installFast("$TAG:volume-title:${method.toGenericString()}", method,
+                HookInterceptor(
+                    before = fun(param: HookCall) {
+                        if (QsSliderPercentageSettings.enabledXposed()) param[0] = 0
+                    },
+                ))
             runCatching { ModernHookRuntime.requireModule().deoptimize(method) }.onFailure(::diagnose)
         }
     }
@@ -118,22 +119,22 @@ internal object QsSliderPercentageHooker {
         ).forEach { (name, methods) ->
             val type = Reflect.findClassIfExists(name, loader) ?: return@forEach
             type.declaredMethods.filter { it.name in methods }.forEach { method ->
-                ModernHookRegistry.installCompat("$TAG:frame:$name:${method.toGenericString()}", method,
-                    object : ModernMethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
+                ModernHookRegistry.installFast("$TAG:frame:$name:${method.toGenericString()}", method,
+                    HookInterceptor(
+                        after = fun(param: HookCall) {
                             if (param.throwable != null || !QsSliderPercentageSettings.enabledXposed()) return
                             runCatching {
                                 val detail = when (param.method.name) {
-                                    "setDetailSliderScale" -> param.args.firstOrNull() as? View
-                                    "beginTransition" -> param.args.firstOrNull()?.let {
+                                    "setDetailSliderScale" -> param.argOrNull(0) as? View
+                                    "beginTransition" -> param.argOrNull(0)?.let {
                                         Reflect.callMethod(it, "getDetailSlider") as? View
                                     }
                                     else -> Reflect.getObjectField(param.thisObject!!, "\$detailSlider") as? View
                                 }
                                 (detail?.let { Reflect.callMethod(it, "getSlider") } as? View)?.invalidate()
                             }.onFailure(::diagnose)
-                        }
-                    })
+                        },
+                    ))
                 runCatching { ModernHookRuntime.requireModule().deoptimize(method) }.onFailure(::diagnose)
             }
         }

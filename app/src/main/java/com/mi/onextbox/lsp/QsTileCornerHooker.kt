@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.ViewGroup
@@ -8,7 +10,6 @@ import com.mi.onextbox.diagnostics.RuntimeDiagnostics
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.QsCornerReflect as Reflect
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -80,11 +81,11 @@ internal object QsTileCornerHooker {
             val type = Reflect.findClassIfExists(name, loader) ?: return@forEach
             type.declaredConstructors.forEach { constructor ->
                 runCatching {
-                    ModernHookRegistry.installCompat("$TAG:observe:${constructor.toGenericString()}", constructor, object : ModernMethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
+                    ModernHookRegistry.installFast("$TAG:observe:${constructor.toGenericString()}", constructor, HookInterceptor(
+                        after = fun(param: HookCall) {
                             if (param.throwable == null) (param.thisObject as? View)?.let(observers::watch)
-                        }
-                    })
+                        },
+                    ))
                 }.onFailure { diagnose("Observe ${type.simpleName}", it) }
             }
             type.declaredMethods.filter { it.name == "dispatchDraw" }.forEach { method ->
@@ -102,18 +103,18 @@ internal object QsTileCornerHooker {
             }
             type.declaredMethods.filter { it.name in setOf("onAttachedToWindow", "onOutlineUpdate", "onDrawableUpdate") }.forEach { method ->
                 runCatching {
-                    ModernHookRegistry.installCompat("$TAG:${type.name}:${method.name}", method, object : ModernMethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
+                    ModernHookRegistry.installFast("$TAG:${type.name}:${method.name}", method, HookInterceptor(
+                        before = fun(param: HookCall) {
                             (param.thisObject as? View)?.let(observers::watch)
                             // Drawing only discovers missed/inlined constructors. The observer
                             // performs expensive work when configuration or geometry changes.
-                        }
-                        override fun afterHookedMethod(param: MethodHookParam) {
+                        },
+                        after = fun(param: HookCall) {
                             if (param.throwable == null && method.name != "dispatchDraw") {
                                 (param.thisObject as? View)?.let(observers::invalidate)
                             }
-                        }
-                    })
+                        },
+                    ))
                     ModernHookRuntime.requireModule().deoptimize(method)
                     installed++
                 }.onFailure { diagnose("Hook ${type.simpleName}.${method.name}", it) }
@@ -123,8 +124,8 @@ internal object QsTileCornerHooker {
                 type.declaredMethods.filter { it.name in radiusMethods && it.parameterCount == 0 }.forEach { method ->
                     val captureOnly = method.name == "getCornerRadius" || method.name == "getCornerWeight"
                     runCatching {
-                        ModernHookRegistry.installCompat("$TAG:${type.name}:${method.name}", method, object : ModernMethodHook() {
-                            override fun afterHookedMethod(param: MethodHookParam) {
+                        ModernHookRegistry.installFast("$TAG:${type.name}:${method.name}", method, HookInterceptor(
+                            after = fun(param: HookCall) {
                                 if (param.throwable != null || HotReloadLifecycle.isRetiring || !QsTileCornerSettings.enabledXposed()) return
                                 val view = param.thisObject as? View ?: return
                                 runCatching {
@@ -144,8 +145,8 @@ internal object QsTileCornerHooker {
                                     QsTileCornerRules.pixels(percent, bg.width, bg.height)
                                         ?.let { param.result = it }
                                 }.onFailure { diagnose("Tile animation radius", it) }
-                            }
-                        })
+                            },
+                        ))
                         ModernHookRuntime.requireModule().deoptimize(method)
                     }.onFailure { diagnose("Hook ${type.simpleName}.${method.name}", it) }
                 }
@@ -189,8 +190,8 @@ internal object QsTileCornerHooker {
         Reflect.findClassIfExists(MEDIA_DRAWABLE, loader)?.declaredMethods
             ?.filter { it.name == "draw" }?.forEach { method ->
                 runCatching {
-                    ModernHookRegistry.installCompat("$TAG:media-draw", method, object : ModernMethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
+                    ModernHookRegistry.installFast("$TAG:media-draw", method, HookInterceptor(
+                        before = fun(param: HookCall) {
                             if (HotReloadLifecycle.isRetiring) return
                             if (!QsTileCornerSettings.enabledXposed() && synchronized(owned) { owned.isEmpty() }) return
                             val drawable = param.thisObject as? Drawable ?: return
@@ -199,8 +200,8 @@ internal object QsTileCornerHooker {
                                 // Only the animated light border needs draw-time synchronization.
                                 syncMediaLight(drawable, state.custom)
                             }.onFailure { diagnose("Media background corners", it) }
-                        }
-                    })
+                        },
+                    ))
                     ModernHookRuntime.requireModule().deoptimize(method)
                 }.onFailure { diagnose("Media drawing", it) }
             }

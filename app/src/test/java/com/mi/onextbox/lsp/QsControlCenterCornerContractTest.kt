@@ -86,8 +86,8 @@ class QsControlCenterCornerContractTest {
         val transition = slider.substringAfter("private fun hookDetailTransitions")
             .substringBefore("private fun detailScale")
         assertFalse(transition.contains("param.result ="))
-        assertFalse(transition.contains("param.args[1] ="))
-        assertFalse(transition.contains("param.args[2] ="))
+        assertFalse(transition.contains("param[1] ="))
+        assertFalse(transition.contains("param[2] ="))
         assertFalse(transition.contains("setObjectField"))
     }
     @Test fun scenarioTilesAreAdaptedWithoutChangingDetailPopupTilesOrTheirInnerIcons() {
