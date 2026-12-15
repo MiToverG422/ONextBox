@@ -45,28 +45,6 @@ internal object ModernHookRegistry {
         return record(key, installed, owner)
     }
 
-    fun installCompat(
-        key: String,
-        executable: Executable,
-        callback: ModernMethodHook,
-    ): XposedInterface.HookHandle = installCompat(key, executable, callback, legacySlot = null)
-
-    fun installCompatMigrating(
-        key: String,
-        executable: Executable,
-        legacySlot: Int,
-        callback: ModernMethodHook,
-    ): XposedInterface.HookHandle = installCompat(key, executable, callback, legacySlot)
-
-    private fun installCompat(
-        key: String, executable: Executable, callback: ModernMethodHook, legacySlot: Int?,
-    ): XposedInterface.HookHandle {
-        handles[key]?.let { return it }
-        val owner = ownerFor(legacySlot)
-        val installed = ModernHookBridge.hookMethod(executable, callback, owner?.let { FEATURE_ID_PREFIX + key }, legacySlot)
-        return record(key, installed, owner)
-    }
-
     private fun ownerFor(legacySlot: Int?): HookActivationScope? =
         HookActivationScope.current.also { owner ->
             check(legacySlot == null || (legacySlot >= 0 && owner != null)) {
