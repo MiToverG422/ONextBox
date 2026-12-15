@@ -92,7 +92,7 @@ internal object GameAssistantCurrentHooker {
                 adapter("Root safety state") { rootSafety(dex, loader) }
                 adapter("Sidebar application limit") { sidebar(dex, loader) }
                 adapter("Sidebar bookmark limit") { bookmarks(dex, loader) }
-                adapter("Music whitelist") { music(dex, loader) }
+                adapter("Music whitelist") { music(dex, loader, apkPath) }
                 adapter("Developer entry callers") {
                     val target = dex.findMethod { matcher {
                         declaredClass = "business.gamespace.service.impl.setting.SettingAssistantImpl"
@@ -206,8 +206,15 @@ internal object GameAssistantCurrentHooker {
         deoptCallers(add, loader)
     }
 
-    private fun music(dex: DexKitBridge, loader: ClassLoader) {
-        val resolver = dex.findMethod { matcher { usingStrings("whitelistedPackages loaded size="); paramTypes() } }.single()
+    private fun music(dex: DexKitBridge, loader: ClassLoader, apkPath: String) {
+        val resolvers = dex.findMethod { matcher { usingStrings("whitelistedPackages loaded size="); paramTypes() } }
+        if (resolvers.isEmpty()) {
+            SystemUiHookActivation.installReversible("$TAG:music-card", setOf(GameAssistantSettings.MUSIC),
+                enabled = { on(GameAssistantSettings.MUSIC) },
+            ) { ApkDexSession.withSession(apkPath) { open -> musicCard(open(), loader) } }
+            return
+        }
+        val resolver = resolvers.single()
         val cache = resolver.usingFields.map { it.field }.distinctBy { it.descriptor }
             .filter { it.typeName == "java.util.Set" && it.className != resolver.className }
             .map { it.getFieldInstance(loader) }.single { Modifier.isStatic(it.modifiers) }
@@ -258,6 +265,39 @@ internal object GameAssistantCurrentHooker {
         deoptCallers(resolver, loader)
         deoptCallers(names, loader)
         deoptCallers(controllers, loader)
+    }
+
+    /** Games 11.2.2 reads a shared audio config from both the card list and the controller dispatcher. */
+    private fun musicCard(dex: DexKitBridge, loader: ClassLoader) {
+        val sessions = dex.findMethod { matcher {
+            usingStrings("buildMediaAppModelList start", "media_controller_config_black")
+            name = "invokeSuspend"; returnType = "java.lang.Object"; paramTypes("java.lang.Object")
+        } }.single()
+        val dispatch = dex.findMethod { matcher {
+            usingStrings("actualDispatchController. controller = ", "MediaControllerManager")
+            returnType = "void"; paramCount = 1
+        } }.single()
+        val readers = listOf(sessions, dispatch)
+        require(readers.all { it.className.startsWith("com.oplus.games.musicplayer.main.") })
+        val shared = readers.map { reader ->
+            reader.usingFields.map { it.field }.associateBy { it.descriptor }
+        }
+        val fields = shared.first().filterKeys { it in shared.last() }.values.map { it.getFieldInstance(loader) }
+        val packages = fields.single { it.type == Set::class.java && !Modifier.isStatic(it.modifiers) }
+        val lazyConfig = fields.single { field ->
+            Modifier.isStatic(field.modifiers) && field.type.isInterface &&
+                field.type.methods.any { it.name == "getValue" && it.parameterCount == 0 && it.returnType == Any::class.java }
+        }.apply { isAccessible = true }
+        val getValue = lazyConfig.type.getMethod("getValue").apply { isAccessible = true }
+        val selection = GameAssistantMusicSelection(packages)
+        readers.forEach { reader ->
+            install(reader.getMethodInstance(loader)) { chain ->
+                if (!on(GameAssistantSettings.MUSIC)) return@install chain.proceed()
+                val config = runCatching { getValue.invoke(lazyConfig.get(null)) }.getOrNull()
+                selection.duringCardRead(config) { chain.proceed() }
+            }
+            deoptCallers(reader, loader)
+        }
     }
 
     private fun membership(loader: ClassLoader, stock: Any, type: Class<*>): Any =

@@ -1,10 +1,11 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.os.Bundle
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import io.github.libxposed.api.XposedInterface
 import org.luckypray.dexkit.DexKitBridge
@@ -19,17 +20,17 @@ internal object GameAssistantHooker {
     private const val TAG = "ONextBox-GameAssistant"
     private val musicPlayersOnly = ThreadLocal<Boolean>()
 
-    fun hook(loader: ClassLoader, apkPath: String, colorOs16: Boolean = false) {
-        if (!colorOs16 && ModernReflect.findClassIfExists("business.gamedock.sort.AppDataProviderCommon", loader) == null) {
+    fun hook(loader: ClassLoader, apkPath: String) {
+        if (ModernReflect.findClassIfExists("business.gamedock.sort.AppDataProviderCommon", loader) == null) {
             GameAssistantCurrentHooker.hook(loader, apkPath)
             return
         }
         fun adapter(name: String, action: () -> Unit) = runCatching(action)
             .onFailure { HookLog.w(TAG, "$name unavailable; stock behavior retained", it) }
-        adapter("Sidebar") { sidebar(loader, colorOs16) }
+        adapter("Sidebar") { sidebar(loader) }
         adapter("Root safety state") { rootSafety(loader) }
-        if (!colorOs16) adapter("Skins") { skins(loader) }
-        if (!colorOs16) adapter("Developer options") { GameAssistantDeveloperController.hook(loader) }
+        adapter("Skins") { skins(loader) }
+        adapter("Developer options") { GameAssistantDeveloperController.hook(loader) }
         adapter("Semantic adapters") {
             ApkDexSession.withSession(apkPath) { open ->
                 val dex = open()
@@ -41,9 +42,9 @@ internal object GameAssistantHooker {
                     } }.single()
                     val method = data.getMethodInstance(loader)
                     val types = method.parameterTypes.map { it.name }
-                    require(types == List(4) { if (colorOs16) "vy0.a" else "kotlin.jvm.functions.Function0" } +
+                    require(types == List(4) { "kotlin.jvm.functions.Function0" } +
                         List(6) { "java.lang.String" } + listOf("java.lang.Boolean",
-                            if (colorOs16) "vy0.l" else "kotlin.jvm.functions.Function1"))
+                            "kotlin.jvm.functions.Function1"))
                     fast(method) { chain ->
                         if (!on(GameAssistantSettings.PROMOTIONS)) chain.proceed() else {
                             // Match the native no-show path: report false, never confirm, and
@@ -67,10 +68,10 @@ internal object GameAssistantHooker {
                     val method = dex.findMethod { matcher {
                         declaredClass = "business.notification.WelfareNotificationHelper"
                         usingStrings("checkAndSendWelfareNotification installGameList isNotEmpty")
-                        paramTypes(if (colorOs16) "kotlin.coroutines.c" else "kotlin.coroutines.Continuation")
+                        paramTypes("kotlin.coroutines.Continuation")
                         returnType = "java.lang.Object"
                     } }.single().getMethodInstance(loader)
-                    val unit = (if (colorOs16) listOf("kotlin.u") else listOf("kotlin.q", "kotlin.Unit")).firstNotNullOfOrNull { name ->
+                    val unit = (listOf("kotlin.q", "kotlin.Unit")).firstNotNullOfOrNull { name ->
                         ModernReflect.findClassIfExists(name, loader)?.let { type ->
                             type.declaredFields.firstOrNull { Modifier.isStatic(it.modifiers) && it.type == type }
                                 ?.apply { isAccessible = true }?.get(null)
@@ -87,7 +88,7 @@ internal object GameAssistantHooker {
                     } }.single().getMethodInstance(loader)
                     replace(method, GameAssistantSettings.REALME_STARTUP_ANIMATION) { null }
                 }
-                if (!colorOs16) adapter("Music whitelist") { musicWhitelist(loader, dex) }
+                adapter("Music whitelist") { musicWhitelist(loader, dex) }
                 adapter("Local Root probes") {
                     val owner = dex.findMethod { matcher {
                         usingStrings("/system/app/Superuser.apk")
@@ -105,12 +106,10 @@ internal object GameAssistantHooker {
                         .forEach { probe -> deoptimize(probe.callers.mapNotNull { runCatching { it.getMethodInstance(loader) }.getOrNull() }) }
                 }
                 adapter("Skin and safety callers") {
-                    (if (colorOs16) listOf(
-                        Triple("com.oplus.cosa.COSASDKManager", "getSupportCoolEx", "android.os.Bundle"),
-                    ) else listOf(
+                    listOf(
                         Triple("com.coloros.gamespaceui.helper.d", "g", "java.lang.String"),
                         Triple("com.oplus.cosa.COSASDKManager", "getSupportCoolEx", "android.os.Bundle"),
-                    )).forEach { (owner, name, result) ->
+                    ).forEach { (owner, name, result) ->
                         val target = dex.findMethod { matcher { declaredClass = owner; this.name = name; returnType = result; paramTypes() } }.single()
                         deoptimize(target.callers.mapNotNull { runCatching { it.getMethodInstance(loader) }.getOrNull() })
                     }
@@ -135,21 +134,19 @@ internal object GameAssistantHooker {
             .onFailure { error -> HookLog.w(TAG, "Caller deoptimization unavailable: ${it.name}", error) } }
     }
 
-    private fun sidebar(loader: ClassLoader, colorOs16: Boolean) {
+    private fun sidebar(loader: ClassLoader) {
         val provider = ModernReflect.findClass("business.gamedock.sort.AppDataProviderCommon", loader)
         // Both helpers cache the max into final static fields during <clinit>. Update the
         // audited cache at the guard, including restoring its stock value when disabled.
         maxCache(loader, "business.module.customdefine.apps.DesignatedAppsHelper",
-            if (colorOs16) "h" else "v", if (colorOs16)
-                arrayOf(ModernReflect.findClass("business.gamedock.tiles.m1", loader))
-            else arrayOf(Boolean::class.javaPrimitiveType!!), 20)
+            "v", arrayOf(Boolean::class.javaPrimitiveType!!), 20)
         val bookmark = ModernReflect.findClassIfExists("business.mainpanel.bookmarks.adapter.DesignatedBookMarksHelper", loader)
         if (bookmark != null) {
             val bean = ModernReflect.findClass("business.mainpanel.bookmarks.data.CustomServiceBean", loader)
             maxCache(loader, bookmark.name, "i", arrayOf(bean), 8)
         }
         replace(provider.getDeclaredMethod("j"), GameAssistantSettings.UNLIMITED) { Int.MAX_VALUE }
-        ModernReflect.findClassIfExists(if (colorOs16) "b3.a" else "p2.a", loader)?.let { type ->
+        ModernReflect.findClassIfExists("p2.a", loader)?.let { type ->
             val getter = type.getDeclaredMethod("a")
             require(getter.returnType == Int::class.javaPrimitiveType)
             replace(getter, GameAssistantSettings.UNLIMITED) { Int.MAX_VALUE }
@@ -163,8 +160,8 @@ internal object GameAssistantHooker {
         val lock = Any()
         var cache: Field? = null
         val failed = AtomicBoolean()
-        ModernHookRegistry.installCompat("$TAG:limit:${owner.name}", method, object : ModernMethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
+        ModernHookRegistry.installFast("$TAG:limit:${owner.name}", method, HookInterceptor(
+            before = fun(param: HookCall) {
                 // Do not initialize AppDataProvider before Environment._isExport is ready.
                 // A real helper instance reaching this guard proves its <clinit> completed.
                 runCatching {
@@ -184,8 +181,8 @@ internal object GameAssistantHooker {
                     val limit = GameAssistantRules.maxItems(on(GameAssistantSettings.UNLIMITED), stock)
                     if (field.getInt(null) != limit) field.setInt(null, limit)
                 }.onFailure { if (failed.compareAndSet(false, true)) HookLog.w(TAG, "Sidebar cache unchanged: ${owner.name}", it) }
-            }
-        })
+            },
+        ))
         deoptimize(owner.declaredMethods.toList())
         HookLog.i(TAG, "Lazy sidebar max adapter installed: ${owner.name}")
     }
@@ -197,25 +194,25 @@ internal object GameAssistantHooker {
         val cosa = ModernReflect.findClass("com.oplus.cosa.COSASDKManager", loader)
         val method = cosa.getDeclaredMethod("getSupportCoolEx")
         require(method.returnType == Bundle::class.java)
-        ModernHookRegistry.installCompat("$TAG:cool-ex", method, object : ModernMethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
+        ModernHookRegistry.installFast("$TAG:cool-ex", method, HookInterceptor(
+            after = fun(param: HookCall) {
                 if (!on(GameAssistantSettings.BLOCK_ROOT)) return
                 val original = param.result as? Bundle ?: return
                 if (original.getInt("isSafe") != 1) return
                 param.result = Bundle(original).apply { putInt("isSafe", 0) }
-            }
-        })
+            },
+        ))
         deoptimize(listOf(method))
         listOf("business.module.gamefilter.GameFilterFeature", "business.module.gamefilter.global.GameGlobalFilterFeature").forEach { name ->
             val owner = ModernReflect.findClassIfExists(name, loader) ?: return@forEach
             owner.declaredMethods.filter {
                 it.name == "safetyStatusChange" && it.parameterTypes.contentEquals(arrayOf(String::class.java, Int::class.javaPrimitiveType))
             }.forEach { callback ->
-                ModernHookRegistry.installCompat("$TAG:safety:${callback.toGenericString()}", callback, object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        param.args[1] = GameAssistantRules.safetyStatus(on(GameAssistantSettings.BLOCK_ROOT), param.args[1] as Int)
-                    }
-                })
+                ModernHookRegistry.installFast("$TAG:safety:${callback.toGenericString()}", callback, HookInterceptor(
+                    before = fun(param: HookCall) {
+                        param[1] = GameAssistantRules.safetyStatus(on(GameAssistantSettings.BLOCK_ROOT), param[1] as Int)
+                    },
+                ))
             }
             deoptimize(owner.declaredMethods.toList())
         }

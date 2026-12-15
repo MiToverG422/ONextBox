@@ -84,7 +84,7 @@ class GameAssistantHookContractTest {
     @Test fun sidebarCacheIsReadOnlyAfterTheNativeHelperHasInitialized() {
         val cache = source("main/java/com/mi/onextbox/lsp/GameAssistantHooker.kt").substringAfter("private fun maxCache(")
             .substringBefore("private fun rootSafety(")
-        assertFalse(cache.substringBefore("override fun beforeHookedMethod").contains("getInt(null)"))
+        assertFalse(cache.substringBefore("before = fun(param: HookCall)").contains("getInt(null)"))
         assertTrue(cache.contains("runCatching"))
         assertTrue(cache.contains("if (field.getInt(null) != limit) field.setInt(null, limit)"))
         assertTrue(cache.contains("resolved.setInt(null, stock)"))

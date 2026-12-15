@@ -1,5 +1,7 @@
 package com.mi.onextbox.lsp
 
+import com.mi.onextbox.lsp.compat.HookInterceptor
+import com.mi.onextbox.lsp.compat.HookCall
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
@@ -18,7 +20,6 @@ import android.widget.Toast
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
-import com.mi.onextbox.lsp.compat.ModernMethodHook
 import com.mi.onextbox.lsp.compat.ModernReflect
 import io.github.libxposed.api.XposedInterface
 import org.xmlpull.v1.XmlPullParser
@@ -39,20 +40,20 @@ internal object GameAssistantDeveloperController {
             detach = { dismissDialogs(); activity.clear() },
             restore = { state -> activity = WeakReference(state as? Activity) },
         )
-        ModernHookRegistry.installCompat("$TAG:resume", Activity::class.java.getDeclaredMethod("onPostResume"),
-            object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+        ModernHookRegistry.installFast("$TAG:resume", Activity::class.java.getDeclaredMethod("onPostResume"),
+            HookInterceptor(
+                after = fun(param: HookCall) {
                     val host = param.thisObject as? Activity ?: return
                     if (host.packageName == GameAssistantSettings.PACKAGE_NAME) activity = WeakReference(host)
-                }
-            })
-        ModernHookRegistry.installCompat("$TAG:destroy", Activity::class.java.getDeclaredMethod("onDestroy"),
-            object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
+                },
+            ))
+        ModernHookRegistry.installFast("$TAG:destroy", Activity::class.java.getDeclaredMethod("onDestroy"),
+            HookInterceptor(
+                before = fun(param: HookCall) {
                     if (param.thisObject !== activity.get()) return
                     dismissDialogs(); activity.clear()
-                }
-            })
+                },
+            ))
         val owner = ModernReflect.findClass("business.gamespace.service.impl.setting.SettingAssistantImpl", loader)
         val entry = owner.getDeclaredMethod("jumpDeveloperMode")
         ModernHookRegistry.installFast("$TAG:entry", entry, XposedInterface.Hooker { chain ->
@@ -215,6 +216,7 @@ internal object GameAssistantDeveloperController {
         // SharedDataHelp can delegate to ISharedPreferences. Use its native factory so
         // choices go to the same backing store consumed by SharedPreferencesProxy.
         val factory = ModernReflect.findClassIfExists("e9.a", loader)
+            ?: ModernReflect.findClassIfExists("com.oplus.mmkvlibrary.mmkv.MMKVSharedPreferences", loader)
             ?: return host.getSharedPreferences(GameAssistantRules.ENV_PREFERENCES, Context.MODE_PRIVATE)
         val getter = factory.declaredMethods.single {
             it.returnType == SharedPreferences::class.java &&
