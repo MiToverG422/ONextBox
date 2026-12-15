@@ -25,6 +25,51 @@ class SystemUiControlCenterTargetsTest {
         assertFalse(menu.owns(SystemUiControlCenterHooks.CONTROLLER, "showOther"))
     }
 
+    private class SplitPanel {
+        val settingsButton = Any()
+        val settingsButtonIcon = Any()
+        val settingsButtonRemote = Any()
+        val editBtn = Any()
+        val multiUserBtn = Any()
+    }
+
+    private class CombinedPanel {
+        val mMore = Any()
+        val mSettingsButton = Any()
+        val mMultiUserSwitch = Any()
+    }
+
+    @Test fun splitPanelUsesTheSeparateSettingsTargetAndSuffixedEditAction() {
+        val controller = SystemUiControlCenterHooks.CONTROLLER
+        assertTrue(menu.owns(controller, "showEdit\$1"))
+        assertTrue(SystemUiControlCenterHooks.editAction("showEdit\$1"))
+        assertFalse(menu.owns(controller, "showEdit\$default"))
+        assertTrue(entrance.owns(SystemUiControlCenterHooks.ENTRANCE, "refreshItemViewBackground\$1"))
+        val buttons = entrance.bindings(SplitPanel::class.java).mapKeys { it.key.name }
+        assertEquals(setOf("settingsButton", "settingsButtonIcon", "settingsButtonRemote"),
+            buttons.filterValues { it == SystemUiControlCenterHooks.Button.Settings }.keys)
+        assertEquals(SystemUiControlCenterHooks.Button.Edit, buttons["editBtn"])
+        assertFalse("multiUserBtn" in buttons)
+    }
+
+    @Test fun combinedFooterUsesItsOwnButtonsAndSkipsPerFrameExpansion() {
+        val footer = SystemUiControlCenterHooks.Group.Footer
+        val owner = SystemUiControlCenterHooks.FOOTER
+        listOf("onFinishInflate", "updateUi", "updateResources\$11").forEach { method ->
+            assertTrue(footer.owns(owner, method))
+            assertFalse(entrance.owns(owner, method))
+        }
+        assertFalse(footer.owns(owner, "setExpansion"))
+        assertFalse(footer.owns(owner, "updateExpand"))
+        assertFalse(footer.owns("android.view.View", "onFinishInflate"))
+        assertEquals(setOf("systemui_hide_qs_more", "systemui_hide_qs_settings"), footer.keys)
+        assertEquals(
+            mapOf("mSettingsButton" to SystemUiControlCenterHooks.Button.Settings,
+                "mMore" to SystemUiControlCenterHooks.Button.More),
+            footer.bindings(CombinedPanel::class.java).mapKeys { it.key.name },
+        )
+    }
+
     @Test fun similarlyNamedMethodsOutsideTheNativeOwnersAreNotAdopted() {
         listOf(menu, entrance, carrier).forEach {
             assertFalse(it.owns("android.view.View", "onAttachedToWindow"))
