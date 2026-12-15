@@ -12,6 +12,15 @@ internal object BatteryWhitelistSystemHooker {
     )
 
     fun hook(loader: ClassLoader) {
+        val feature = LspConfig.BatteryFeature.BlockWhitelistRestore
+        SystemUiHookActivation.installReversible("$TAG:guard", setOf(feature.key),
+            { LspConfig.isBatteryFeatureEnabledXposed(feature) },
+            legacyTarget = { it.declaringClass.name == "com.android.server.DeviceIdleController" &&
+                it.name in setOf("addPowerSaveWhitelistAppsInternal", "removePowerSaveWhitelistAppInternal") },
+        ) { install(loader) }
+    }
+
+    private fun install(loader: ClassLoader) {
         val prefix = "$TAG@${System.identityHashCode(loader)}:"
         runCatching {
             val controller = ModernReflect.findClass("com.android.server.DeviceIdleController", loader)
@@ -39,7 +48,9 @@ internal object BatteryWhitelistSystemHooker {
                         }
                     })
                 }
-                helper.declaredMethods.forEach { runCatching { ModernHookRuntime.requireModule().deoptimize(it) } }
+                helper.declaredMethods.filter { it.name in automaticMethods }.forEach {
+                    runCatching { ModernHookRuntime.requireModule().deoptimize(it) }
+                }
             }
             controller.declaredClasses.filter { it.simpleName.contains("Wrapper") }.forEach { wrapper ->
                 wrapper.declaredMethods.filter { it.name == add.name || it.name == remove.name }.forEach {

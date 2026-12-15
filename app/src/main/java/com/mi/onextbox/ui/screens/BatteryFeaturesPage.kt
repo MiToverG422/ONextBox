@@ -24,8 +24,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun BatteryFeaturesPage(informationOnly: Boolean = false) {
-    if (!informationOnly) SystemExtrasGroups("com.oplus.battery")
+internal fun BatteryFeaturesPage() {
+    SystemExtrasGroups("com.oplus.battery")
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -46,7 +46,7 @@ internal fun BatteryFeaturesPage(informationOnly: Boolean = false) {
     }
     val groups = buildList {
         add(R.string.battery_information_group to BatteryFeature.information)
-        if (!informationOnly) add(R.string.battery_optimization_group to listOf(
+        add(R.string.battery_optimization_group to listOf(
             BatteryFeature.RemoveRestrictPlugin, BatteryFeature.RestoreDefaultWhitelist, BatteryFeature.BlockWhitelistRestore,
         ))
     }

@@ -51,9 +51,18 @@ internal object BatteryCycleCountHooker {
     }
 
     fun hook(loader: ClassLoader) {
+        SystemUiHookActivation.installReversible("battery:cycle-cards", informationFeatures.map { it.key }.toSet(),
+            enabled = { enabled() },
+            canDeactivate = { reader.activeCount == 0 && reader.queue.isEmpty() },
+        ) { install(loader) }
+    }
+
+    private fun install(loader: ClassLoader) {
+        if (reader.isShutdown) reader = newReader()
         HotReloadLifecycle.register("battery:cycle-cards", capture = { roots.keys.toTypedArray() },
             canReload = { reader.activeCount == 0 && reader.queue.isEmpty() }, detach = {
             roots.keys.toList().forEach { root -> card(root)?.let { restore(root, it) } }
+            roots.clear()
             reader.shutdownNow()
             check(reader.awaitTermination(250, TimeUnit.MILLISECONDS)) { "Battery cycle reader is busy" }
             main.removeCallbacksAndMessages(null)

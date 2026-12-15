@@ -13,6 +13,13 @@ internal object BatteryWhitelistRestoreHooker {
     fun hook(loader: ClassLoader, resolve: () -> Array<Method>) {
         val key = "$TAG@${System.identityHashCode(loader)}"
         val stateKey = "$key:targets"
+        val feature = BatteryFeature.BlockWhitelistRestore
+        SystemUiHookActivation.installReversible(stateKey, setOf(feature.key),
+            enabled = { LspConfig.isBatteryFeatureEnabledXposed(feature) },
+        ) { install(key, stateKey, resolve) }
+    }
+
+    private fun install(key: String, stateKey: String, resolve: () -> Array<Method>) {
         runCatching {
             val saved = (HotReloadLifecycle.restoredState(stateKey) as? Array<*>)?.filterIsInstance<Method>()
             val targets = saved?.takeIf { it.isNotEmpty() } ?: resolve().toList()

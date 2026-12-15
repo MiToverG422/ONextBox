@@ -17,9 +17,14 @@ internal object BatteryOptimizationHooker {
     private const val TAG = "ONextBox-Battery"
 
     fun hookBattery(loader: ClassLoader, apkPath: String) {
-        ApkDexSession.withSession(apkPath) { open ->
-            hookRestrictPlugin(loader, open)
-            BatteryWhitelistRestoreHooker.hook(loader) { BatteryWhitelistRestoreTargets.resolve(open(), loader) }
+        // Late activations need a fresh session, never a retained DexKit handle.
+        val key = "$TAG:App${System.identityHashCode(loader)}:"
+        val feature = BatteryFeature.RemoveRestrictPlugin
+        SystemUiHookActivation.installReversible(key + "resolved-targets", setOf(feature.key),
+            enabled = { LspConfig.isBatteryFeatureEnabledXposed(feature) },
+        ) { ApkDexSession.withSession(apkPath) { open -> hookRestrictPlugin(loader, open) } }
+        BatteryWhitelistRestoreHooker.hook(loader) {
+            ApkDexSession.withSession(apkPath) { open -> BatteryWhitelistRestoreTargets.resolve(open(), loader) }
         }
     }
 
@@ -92,6 +97,15 @@ internal object BatteryOptimizationHooker {
 
     fun hookSystemServer(loader: ClassLoader) {
         BatteryWhitelistSystemHooker.hook(loader)
+        val feature = BatteryFeature.RestoreDefaultWhitelist
+        SystemUiHookActivation.installReversible("$TAG:default-whitelist", setOf(feature.key),
+            { LspConfig.isBatteryFeatureEnabledXposed(feature) },
+            legacyTarget = { it.declaringClass.name == "com.android.server.OplusDeviceIdleHelper" &&
+                it.name in setOf("getNewWhiteList", "getNewWhiteListLocked") },
+        ) { installDefaultWhitelist(loader) }
+    }
+
+    private fun installDefaultWhitelist(loader: ClassLoader) {
         val key = "$TAG:System@${System.identityHashCode(loader)}:whitelist"
         runCatching {
             val helper = ModernReflect.findClass("com.android.server.OplusDeviceIdleHelper", loader)
