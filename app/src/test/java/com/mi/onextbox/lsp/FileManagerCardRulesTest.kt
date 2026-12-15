@@ -11,6 +11,17 @@ class FileManagerCardRulesTest {
         "android.view.ViewGroup", "androidx.fragment.app.FragmentActivity", "boolean", "bz.l",
     )
 
+    @Test fun inlinePickerRequiresTheContainerActivityAndCallbackContract() {
+        val args = listOf("android.view.ViewGroup", "androidx.fragment.app.FragmentActivity", "m33")
+        fun matches(types: List<String>, static: Boolean = true, callback: Boolean = true) =
+            FileManagerCardRules.inlineBinder(static, types, callback, "java.lang.Object")
+        assertTrue(matches(args))
+        assertFalse(matches(args.reversed()))
+        assertFalse(matches(args.dropLast(1)))
+        assertFalse(matches(args, static = false))
+        assertFalse(matches(args, callback = false))
+    }
+
     @Test
     fun hideRequiresTheVerifiedPackageAndEnabledSetting() {
         assertEquals("com.coloros.filemanager", FileManagerCardRules.PACKAGE_NAME)
