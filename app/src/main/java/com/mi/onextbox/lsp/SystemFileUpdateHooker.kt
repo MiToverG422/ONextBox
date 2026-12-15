@@ -15,6 +15,13 @@ internal object SystemFileUpdateHooker {
 
     fun hook(loader: ClassLoader, apkPath: String) {
         val prefix = "$TAG@${System.identityHashCode(loader)}"
+        val features = listOf(SoftwareUpdateFeature.BlockSystemFiles)
+        SystemUiHookActivation.installReversible("$prefix:targets", features.mapTo(linkedSetOf()) { it.key },
+            enabled = { features.any(SoftwareUpdateSettings::enabledXposed) },
+        ) { installHooks(loader, apkPath, prefix) }
+    }
+
+    private fun installHooks(loader: ClassLoader, apkPath: String, prefix: String) {
         @Suppress("UNCHECKED_CAST")
         val saved = DexTargetCache.restoredState("$prefix:targets") as? Map<String, Array<Method>>
         val targets = if (saved?.containsKey(SCHEMA) == true) saved else {
@@ -37,7 +44,7 @@ internal object SystemFileUpdateHooker {
             if (saved != null) check(refreshed.isSuccess) { "OPEX target cache upgrade failed, restart the scope" }
             saved.orEmpty() + refreshed.getOrDefault(emptyMap())
         }
-        HotReloadLifecycle.register("$prefix:targets", capture = { targets })
+        HotReloadLifecycle.register("$prefix:targets", capture = { LinkedHashMap(targets) })
         fun enabled() = SoftwareUpdateSettings.enabledXposed(SoftwareUpdateFeature.BlockSystemFiles)
 
         runCatching {

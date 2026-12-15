@@ -23,6 +23,13 @@ internal object SoftwareUpdateHooker {
 
     fun hook(loader: ClassLoader, apkPath: String) {
         val prefix = "$TAG@${System.identityHashCode(loader)}"
+        val features = SoftwareUpdateFeature.entries
+        SystemUiHookActivation.installReversible("$prefix:targets", features.mapTo(linkedSetOf()) { it.key },
+            enabled = { features.any(SoftwareUpdateSettings::enabledXposed) },
+        ) { installHooks(loader, apkPath, prefix) }
+    }
+
+    private fun installHooks(loader: ClassLoader, apkPath: String, prefix: String) {
         @Suppress("UNCHECKED_CAST")
         val saved = DexTargetCache.restoredState("$prefix:targets") as? Map<String, Array<Method>>
         val targets = if (saved?.containsKey(SoftwareUpdateTargets.CACHE_SCHEMA) == true) saved else {
@@ -34,14 +41,20 @@ internal object SoftwareUpdateHooker {
             if (saved != null) check(refreshed.isSuccess) { "Updater target cache upgrade failed, restart the scope" }
             saved.orEmpty() + refreshed.getOrDefault(emptyMap())
         }
-        HotReloadLifecycle.register("$prefix:targets", capture = { targets })
+        HotReloadLifecycle.register("$prefix:targets", capture = { LinkedHashMap(targets) })
 
         fun enabled(feature: SoftwareUpdateFeature) = SoftwareUpdateSettings.enabledXposed(feature)
-        fun install(name: String, target: Method, action: (XposedInterface.Chain) -> Any?) {
+        fun bind(name: String, target: Method, action: (XposedInterface.Chain) -> Any?) {
             ModernHookRegistry.installFast("$prefix:$name", target, XposedInterface.Hooker { action(it) })
             targets["callers:$name"].orEmpty().forEach {
                 runCatching { ModernHookRuntime.requireModule().deoptimize(it) }
             }
+        }
+        fun install(name: String, target: Method, action: (XposedInterface.Chain) -> Any?) {
+            val features = SoftwareUpdateRoutes.forTarget(name)
+            SystemUiHookActivation.installReversible("$prefix:route:$name", features.mapTo(linkedSetOf()) { it.key },
+                enabled = { features.any(::enabled) }, legacyTarget = { it == target },
+            ) { bind(name, target, action) }
         }
         fun resolved(name: String, action: (XposedInterface.Chain) -> Any?) {
             runCatching { install(name, targets.getValue(name).single(), action) }
@@ -151,11 +164,18 @@ internal object SoftwareUpdateHooker {
             }
         }.onFailure { HookLog.w(TAG, "Automatic download job gate unavailable", it) }
 
-        installMenu(loader, prefix, targets["downloadAttestation"]?.singleOrNull(), ::install)
+        val menu = SoftwareUpdateRoutes.menu
+        SystemUiHookActivation.installReversible("$prefix:menu", menu.mapTo(linkedSetOf()) { it.key },
+            enabled = { menu.any(::enabled) },
+        ) {
+            installMenu(loader, prefix, targets["downloadAttestation"]?.singleOrNull()) { name, target, action ->
+                if (name == "developerMenuRead") install(name, target, action) else bind(name, target, action)
+            }
+        }
     }
 
     internal fun installMenu(loader: ClassLoader, prefix: String, attestation: Method?,
-        install: (String, Method, (XposedInterface.Chain) -> Any?) -> Unit, cachedLinksOnly: Boolean = false) {
+        cachedLinksOnly: Boolean = false, install: (String, Method, (XposedInterface.Chain) -> Any?) -> Unit) {
         fun enabled(feature: SoftwareUpdateFeature) = SoftwareUpdateSettings.enabledXposed(feature)
         runCatching {
             val entry = loader.loadClass("com.oplus.otaui.activity.EntryActivity")

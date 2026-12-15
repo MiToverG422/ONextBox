@@ -6,11 +6,30 @@ import org.junit.Test
 
 class SoftwareUpdateHookContractTest {
     @Test fun allFeaturesHaveIndependentOffByDefaultPreferences() {
-        assertEquals(11, SoftwareUpdateFeature.entries.size)
+        assertEquals(10, SoftwareUpdateFeature.entries.size)
+        assertTrue(SoftwareUpdateFeature.entries.none { it.key == "ota_vpn_system_files" })
         assertEquals(SoftwareUpdateFeature.entries.size, SoftwareUpdateFeature.entries.map { it.key }.distinct().size)
         val settings = source("lsp/SoftwareUpdateSettings.kt")
         assertTrue(settings.contains("getBoolean(feature.key, false)"))
         assertTrue(settings.contains("HookConfigSnapshot.boolean(feature.key, false)"))
+    }
+
+    @Test fun callbackRoutesKeepSharedConsumersAndIsolateGlobalMenuReads() {
+        val names = setOf("root", "bootloaderReport", "bootloaderGuard", "localPicker", "localPreflight", "report",
+            "downloadGate", "nightGate", "versionQuery", "versionResult", "mergedOpex", "opexRequest", "worker",
+            "downloadRecommendation", "nightRecommendation", "updatePopup", "service", "downloadJob", "developerMenuRead")
+        val routes = names.associateWith(SoftwareUpdateRoutes::forTarget)
+        fun targets(feature: SoftwareUpdateFeature) = routes.filterValues { feature in it }.keys
+        assertEquals(SoftwareUpdateFeature.entries.toSet(), routes.values.flatten().toSet() + SoftwareUpdateRoutes.menu)
+        assertEquals(setOf(SoftwareUpdateFeature.ShowLocalInstall, SoftwareUpdateFeature.PackageDetails),
+            SoftwareUpdateRoutes.menu)
+        assertTrue(targets(SoftwareUpdateFeature.PackageDetails).isEmpty())
+        assertEquals(setOf("developerMenuRead"), targets(SoftwareUpdateFeature.ShowLocalInstall))
+        assertEquals(setOf("report", "mergedOpex", "opexRequest"), targets(SoftwareUpdateFeature.BlockSystemFiles))
+        assertEquals(setOf("worker", "versionQuery", "versionResult"), targets(SoftwareUpdateFeature.BlockSystemUpdate))
+        assertEquals(setOf("worker", "nightGate", "service"), targets(SoftwareUpdateFeature.DisableNightInstall))
+        assertEquals(setOf("worker", "downloadGate", "downloadJob", "service"), targets(SoftwareUpdateFeature.DisableAutoDownload))
+        assertTrue(runCatching { SoftwareUpdateRoutes.forTarget("unknown") }.isFailure)
     }
 
     @Test fun updaterMainAndUiProcessesReloadAutomaticallyWhenHealthy() {
@@ -88,7 +107,7 @@ class SoftwareUpdateHookContractTest {
         assertTrue(controller.contains("main.removeCallbacksAndMessages(null)"))
         assertTrue(controller.contains("bind(activity, menu)"))
         assertTrue(controller.contains("HotReloadLifecycle.withHook"))
-        assertTrue(source("lsp/SoftwareUpdateHooker.kt").contains("capture = { targets }"))
+        assertTrue(source("lsp/SoftwareUpdateHooker.kt").contains("capture = { LinkedHashMap(targets) }"))
     }
 
     @Test fun packageDetailsOnlyReadTheLocalCacheAndNeverTriggerAnUpdate() {

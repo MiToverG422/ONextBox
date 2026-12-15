@@ -9,7 +9,6 @@ internal enum class SoftwareUpdateFeature(val key: String) {
     ShowLocalInstall("ota_show_local_install"),
     BlockSystemUpdate("ota_block_system_update"),
     BlockSystemFiles("ota_block_system_files"),
-    VpnSystemFiles("ota_vpn_system_files"),
     DisableAutoDownload("ota_disable_auto_download"),
     DisableNightInstall("ota_disable_night_install"),
     HideRecommendations("ota_hide_recommendations"),
@@ -18,10 +17,6 @@ internal enum class SoftwareUpdateFeature(val key: String) {
 }
 
 internal object SoftwareUpdateSettings {
-    val oxygen15Features = setOf(SoftwareUpdateFeature.ShowLocalInstall, SoftwareUpdateFeature.BlockSystemUpdate,
-        SoftwareUpdateFeature.BlockSystemFiles, SoftwareUpdateFeature.VpnSystemFiles, SoftwareUpdateFeature.DisableAutoDownload, SoftwareUpdateFeature.DisableNightInstall,
-        SoftwareUpdateFeature.HideRecommendations, SoftwareUpdateFeature.HideUpdatePopup, SoftwareUpdateFeature.PackageDetails)
-    const val DOWNLOAD_PROVIDER = "com.android.providers.downloads"
     const val PACKAGE_NAME = "com.oplus.ota"
     const val SYSTEM_FILES_PACKAGE_NAME = "com.oplus.sau"
 
@@ -32,7 +27,6 @@ internal object SoftwareUpdateSettings {
         HookConfigSnapshot.boolean(feature.key, false) == true
 
     fun setEnabled(context: Context, feature: SoftwareUpdateFeature, enabled: Boolean) {
-        if (enabled && feature == SoftwareUpdateFeature.VpnSystemFiles) LspFrameworkService.requestScopes(setOf(DOWNLOAD_PROVIDER))
         ModernXposedPreferenceSync.initialize(context)
         check(LspPreferenceStore.prefs(context).edit().putBoolean(feature.key, enabled).commit())
     }

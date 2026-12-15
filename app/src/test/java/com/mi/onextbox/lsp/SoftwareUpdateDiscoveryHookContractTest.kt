@@ -40,7 +40,7 @@ class SoftwareUpdateDiscoveryHookContractTest {
         for (forbidden in listOf("stopSelf", "cancel", "setComponentEnabledSetting", "delete(", "Settings.Secure.put", "SAUAppService")) {
             assertFalse(forbidden, hook.contains(forbidden))
         }
-        assertTrue(hook.contains("HotReloadLifecycle.register(\"\$prefix:targets\", capture = { targets })"))
+        assertTrue(hook.contains("HotReloadLifecycle.register(\"\$prefix:targets\", capture = { LinkedHashMap(targets) })"))
         assertTrue(hook.contains("ModernHookRegistry.installFast"))
         assertTrue(hook.contains("deoptimize(it)"))
         assertTrue(source("SoftwareUpdateTargets.kt").contains("schema:update-discovery-v4"))

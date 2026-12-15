@@ -41,6 +41,12 @@ internal class SoftwareUpdateMenuController(resourceKey: String, private val att
                 main.removeCallbacksAndMessages(null)
                 menus.values.forEach { it.removeItem(DETAILS_ID) }
                 dialogs.keys.toList().forEach(::dismiss)
+                tasks.keys.forEach { it.cancel() }
+                if (!HotReloadLifecycle.isRetiring) {
+                    localEntryStates.entries.toList().forEach { (activity, visible) ->
+                        if (visible && !activity.isFinishing && !activity.isDestroyed) activity.invalidateOptionsMenu()
+                    }
+                }
                 menus.clear()
                 localEntryStates.clear()
             },
@@ -56,6 +62,13 @@ internal class SoftwareUpdateMenuController(resourceKey: String, private val att
                 }
             },
         )
+    }
+
+    init {
+        HostPagePreferenceRefresh(resourceKey, SoftwareUpdateRoutes.menu.map { it.key }.toSet(),
+            afterHookChangesOnly = true) {
+            menus.keys.toList().forEach(::refresh)
+        }.install()
     }
 
     fun bind(activity: Activity, menu: Menu) {
