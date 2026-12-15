@@ -28,6 +28,15 @@ val assembleC16StackedSignal by tasks.registering(JavaExec::class) {
 }
 tasks.named("preBuild").configure { dependsOn(assembleC16StackedSignal) }
 
+val cleanupAssets = layout.buildDirectory.dir("generated/legacyCleanup/assets")
+val prepareLegacyCleanup by tasks.registering(Sync::class) {
+    val script = rootProject.layout.projectDirectory.file("scripts/cleanup-onextbox-props.sh")
+    inputs.file(script)
+    from(script)
+    into(cleanupAssets)
+}
+tasks.named("preBuild").configure { dependsOn(prepareLegacyCleanup) }
+
 val couiLicenseAssets = layout.buildDirectory.dir("generated/couiLicenses/assets")
 val prepareCouiLicenses by tasks.registering(Sync::class) {
     from(rootProject.file("third_party/coui")) {
@@ -121,6 +130,7 @@ val hasExternalReleaseSigning =
 
 android {
     sourceSets.getByName("main").assets.srcDir(c16Assets.get().asFile)
+    sourceSets.getByName("main").assets.srcDir(cleanupAssets.get().asFile)
     sourceSets.getByName("main").assets.srcDir(couiLicenseAssets.get().asFile)
     sourceSets.getByName("main").assets.srcDir(browserLicenseAssets.get().asFile)
     sourceSets.getByName("main").assets.srcDir(twemojiLicenseAssets.get().asFile)
