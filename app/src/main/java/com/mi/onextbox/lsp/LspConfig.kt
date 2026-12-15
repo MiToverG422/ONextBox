@@ -130,7 +130,7 @@ object LspConfig {
         SETTINGS_ROUND_NOTIFICATION_CLEAR_BUTTON, KEY_ROUND_NOTIFICATION_CLEAR_BUTTON, false,
     )
 
-    private const val KEY_FLUID_CLOUD_BATTERY = "systemui_fluid_cloud_battery"
+    internal const val KEY_FLUID_CLOUD_BATTERY = "systemui_fluid_cloud_battery"
     private const val PROP_FLUID_CLOUD_BATTERY = "oost.$KEY_FLUID_CLOUD_BATTERY"
     private const val PERSIST_PROP_FLUID_CLOUD_BATTERY = "persist.sys.$PROP_FLUID_CLOUD_BATTERY"
     private const val SETTINGS_FLUID_CLOUD_BATTERY = "oost_$KEY_FLUID_CLOUD_BATTERY"
@@ -532,7 +532,7 @@ object LspConfig {
         return ImmersiveNavigationRules.normalizeOpacity(value)
     }
 
-    private const val KEY_FILE_MANAGER_HIDE_SECURE_ACCESS_TIP = "file_manager_hide_secure_access_tip"
+    internal const val KEY_FILE_MANAGER_HIDE_SECURE_ACCESS_TIP = "file_manager_hide_secure_access_tip"
     private const val PROP_FILE_MANAGER_HIDE_SECURE_ACCESS_TIP =
         "oost.$KEY_FILE_MANAGER_HIDE_SECURE_ACCESS_TIP"
     private const val PERSIST_PROP_FILE_MANAGER_HIDE_SECURE_ACCESS_TIP =
@@ -870,7 +870,7 @@ object LspConfig {
         }.onFailure { HookLog.w("ONextBox-Installer", "System installer discovery failed", it) }
     }
 
-    private const val KEY_NATIVE_NOTIFY_ICON = "native_notify_icon_enabled"
+    internal const val KEY_NATIVE_NOTIFY_ICON = "native_notify_icon_enabled"
     internal const val KEY_EXTREME_REFRESH_165 = "extreme_refresh_165_enabled"
     private const val KEY_RECENT_TASK_RADIUS = "recent_task_radius_enabled"
     private const val KEY_AOD_ENHANCE = "aod_enhance_enabled"
@@ -893,18 +893,18 @@ object LspConfig {
         "systemui_international_network_display"
     internal const val KEY_SYSTEMUI_HIDE_MOBILE_ROAMING_INDICATOR =
         "systemui_hide_mobile_roaming_indicator"
-    private const val KEY_SYSTEMUI_HIDE_NETWORK_ACTIVITY_INDICATOR =
+    internal const val KEY_SYSTEMUI_HIDE_NETWORK_ACTIVITY_INDICATOR =
         "systemui_hide_network_activity_indicator"
-    private const val KEY_SYSTEMUI_NATIVE_POWER_MENU = "systemui_native_power_menu"
-    private const val KEY_SYSTEMUI_INTERNATIONAL_NOTIFICATION_STYLE =
+    internal const val KEY_SYSTEMUI_NATIVE_POWER_MENU = "systemui_native_power_menu"
+    internal const val KEY_SYSTEMUI_INTERNATIONAL_NOTIFICATION_STYLE =
         "systemui_international_notification_style"
-    private const val KEY_SYSTEMUI_FORCE_TONAL_SPOT = "systemui_force_tonal_spot"
-    private const val KEY_SYSTEMUI_MONET_COLOR_SPEC_MODE = "systemui_monet_color_spec_mode"
+    internal const val KEY_SYSTEMUI_FORCE_TONAL_SPOT = "systemui_force_tonal_spot"
+    internal const val KEY_SYSTEMUI_MONET_COLOR_SPEC_MODE = "systemui_monet_color_spec_mode"
     private const val KEY_SYSTEMUI_HIDE_QS_EDIT = "systemui_hide_qs_edit"
     private const val KEY_SYSTEMUI_HIDE_QS_SETTINGS = "systemui_hide_qs_settings"
     private const val KEY_SYSTEMUI_HIDE_QS_TOP_CARRIER = "systemui_hide_qs_top_carrier"
     private const val KEY_SYSTEMUI_HIDE_QS_MORE = "systemui_hide_qs_more"
-    private const val KEY_SYSTEMUI_FORCE_NATIVE_CLIPBOARD_OVERLAY = "systemui_force_native_clipboard_overlay"
+    internal const val KEY_SYSTEMUI_FORCE_NATIVE_CLIPBOARD_OVERLAY = "systemui_force_native_clipboard_overlay"
     private const val KEY_SETTINGS_INTERNATIONAL = "settings_international_enabled"
     private const val KEY_SETTINGS_FORCE_APP_AUTO_START = "settings_force_app_auto_start"
     private const val KEY_SETTINGS_INTERNATIONAL_WALLET = "settings_international_wallet"
@@ -917,7 +917,7 @@ object LspConfig {
     internal const val KEY_SETTINGS_C15_ABOUT_LAYOUT = "settings_c15_about_layout"
     private const val KEY_SETTINGS_SKIP_SPECIAL_PERMISSION_RISK_CONFIRM = "settings_skip_special_permission_risk_confirm"
     private const val KEY_SETTINGS_RESTORE_APP_OPEN_BUTTON = "settings_restore_app_open_button"
-    private const val KEY_WALLPAPERS_RED_ONE_ENTRY = "wallpapers_red_one_entry"
+    internal const val KEY_WALLPAPERS_RED_ONE_ENTRY = "wallpapers_red_one_entry"
     internal const val KEY_SETTINGS_UNLOCK_REFRESH_RATE = "settings_unlock_refresh_rate"
     private const val KEY_SETTINGS_DISABLE_ADAPTIVE_REFRESH_RATE = "settings_disable_adaptive_refresh_rate"
     internal const val RETIRED_GLOBAL_EXTREME_REFRESH_KEY =
@@ -939,19 +939,19 @@ object LspConfig {
         "mobile_network_hide_phone_number"
     private const val KEY_MOBILE_NETWORK_FORCE_CARRIER_OPTIONS =
         "mobile_network_force_carrier_options"
-    private const val KEY_APP_MARKET_REGION_RESTRICTION_BYPASS =
+    internal const val KEY_APP_MARKET_REGION_RESTRICTION_BYPASS =
         "app_market_region_restriction_bypass"
-    private const val KEY_APP_MARKET_REMOVE_SPLASH_RECOMMENDATIONS =
+    internal const val KEY_APP_MARKET_REMOVE_SPLASH_RECOMMENDATIONS =
         "app_market_remove_splash_recommendations"
     private const val KEY_APP_MARKET_REMOVE_UPDATE_DOWNLOAD_RECOMMENDATIONS =
         "app_market_remove_update_download_recommendations"
-    private const val KEY_APP_MARKET_REMOVE_MINE_RECOMMENDATIONS =
+    internal const val KEY_APP_MARKET_REMOVE_MINE_RECOMMENDATIONS =
         "app_market_remove_mine_recommendations"
-    private const val KEY_APP_MARKET_HIDE_SEARCH_HOME_RECOMMENDATIONS =
+    internal const val KEY_APP_MARKET_HIDE_SEARCH_HOME_RECOMMENDATIONS =
         "app_market_hide_search_home_recommendations"
-    private const val KEY_APP_MARKET_HIDE_SEARCH_RESULT_RECOMMENDATIONS =
+    internal const val KEY_APP_MARKET_HIDE_SEARCH_RESULT_RECOMMENDATIONS =
         "app_market_hide_search_result_recommendations"
-    private const val KEY_APP_MARKET_HIDE_DETAIL_RECOMMENDATIONS =
+    internal const val KEY_APP_MARKET_HIDE_DETAIL_RECOMMENDATIONS =
         "app_market_hide_detail_recommendations"
     private const val KEY_ATHENA_C17_SWIPE_UP_PROTECTION = "athena_c17_vpn_protection_enabled"
     private const val KEY_OK_GOOGLE_HOTWORD_COMPATIBILITY = "ok_google_hotword_compatibility_enabled"
