@@ -4,6 +4,5 @@ internal enum class SystemAdaptationVersion(
     val label: String,
 ) {
     ColorOs17("ColorOS 17"),
-    ColorOs16("ColorOS 16"),
-    OxygenOs15("OxygenOS 15");
+    Unsupported("Unsupported"),
 }

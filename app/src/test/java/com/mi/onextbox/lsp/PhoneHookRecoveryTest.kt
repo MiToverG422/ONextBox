@@ -32,7 +32,7 @@ class PhoneHookRecoveryTest {
         var selected = SystemAdaptationVersion.ColorOs17
         val gate = AdaptationProfileGate { selected }
         gate.bind()
-        selected = SystemAdaptationVersion.ColorOs16
+        selected = SystemAdaptationVersion.Unsupported
         assertTrue(NetworkIdentitySettings.activeProfiles(enabled, gate.isBoundProfileActive()).isEmpty())
         assertFalse(NetworkIdentitySettings.activeProfiles(enabled, true).isEmpty())
     }

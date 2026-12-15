@@ -4,9 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SystemAdaptationVersionTest {
-    @Test fun detectsTheActualColorOs16And17RomVersions() {
-        assertEquals(SystemAdaptationVersion.ColorOs16, detect("ro.build.version.oplusrom" to "V16.1.0"))
+    @Test fun supportsOnlyColorOs17() {
+        assertNull(detect("ro.build.version.oplusrom" to "V16.1.0"))
         assertEquals(SystemAdaptationVersion.ColorOs17, detect("ro.build.version.oplusrom" to "V17.0.0"))
+    }
+
+    @Test fun pkx110ColorOs1702UsesTheColorOs17Profile() {
+        assertEquals(SystemAdaptationVersion.ColorOs17, detect("ro.build.display.id" to "PKX110_17.0.2.300"))
+        assertEquals(SystemAdaptationVersion.ColorOs17, detect("ro.build.version.oplusrom" to "V17.0.2.300"))
+        assertEquals(SystemAdaptationVersion.ColorOs17, detect("ro.build.version.oplusrom.display" to "ColorOS 17.0.2"))
+        assertNull(detect("ro.build.version.oplusrom.display" to "OxygenOS 17.0.2"))
     }
 
     @Test fun publicDisplayVersionTakesPriorityOverTheUnderlyingRomVersion() {
@@ -18,7 +25,7 @@ class SystemAdaptationVersionTest {
 
     @Test fun displayVersionKeepsPriorityWhenConfidentialMetadataIsActive() {
         for (flag in listOf("ro.version.confidential", "persist.version.confidential")) {
-            assertEquals(flag, SystemAdaptationVersion.ColorOs16, detect(
+            assertNull(flag, detect(
                 flag to "TRUE",
                 "ro.build.version.oplusrom.confidential" to "V17.0.0",
                 "ro.build.version.oplusrom.display" to "16.0",
@@ -28,7 +35,7 @@ class SystemAdaptationVersionTest {
     }
 
     @Test fun normalRomPropertiesTakePriorityOverConfidentialFallback() {
-        assertEquals(SystemAdaptationVersion.ColorOs16, detect(
+        assertNull(detect(
             "ro.version.confidential" to "true",
             "ro.build.version.oplusrom.confidential" to "V17.0.0",
             "ro.build.version.oplusrom" to "V16.1.0",
@@ -46,7 +53,7 @@ class SystemAdaptationVersionTest {
     }
 
     @Test fun inactiveConfidentialVersionDoesNotOverrideThePublicRomVersion() {
-        assertEquals(SystemAdaptationVersion.ColorOs16, detect(
+        assertNull(detect(
             "ro.version.confidential" to "false",
             "ro.build.version.oplusrom.confidential" to "V17.0.0",
             "ro.build.version.oplusrom" to "V16.1.0",
@@ -55,7 +62,7 @@ class SystemAdaptationVersionTest {
 
     @Test fun missingOrMalformedRomPropertiesAllowLowerPriorityDetection() {
         assertNull(SystemAdaptationDetection.detect({ null }))
-        assertEquals(SystemAdaptationVersion.ColorOs16, detect(
+        assertNull(detect(
             "ro.build.version.oplusrom.display" to " ",
             "ro.build.version.oplusrom" to "unavailable",
             "ro.build.display.id" to "PMA110_16.0.10.501(CN01)",
@@ -63,14 +70,14 @@ class SystemAdaptationVersionTest {
     }
 
     @Test fun failedPropertyReadsDoNotPreventRemainingPropertiesFromBeingDetected() {
-        assertEquals(SystemAdaptationVersion.ColorOs16, SystemAdaptationDetection.detect({ key ->
+        assertNull(SystemAdaptationDetection.detect({ key ->
             if (key == "ro.build.version.oplusrom") "V16.1.0" else throw SecurityException(key)
         }))
         assertNull(SystemAdaptationDetection.detect({ throw SecurityException(it) }))
     }
 
-    @Test fun unknownMajorVersionsContinueThroughFallbackMetadata() {
-        for (displayVersion in listOf("V1.0.0", "ColorOS 18.0")) {
+    @Test fun placeholderVersionsContinueThroughFallbackMetadata() {
+        for (displayVersion in listOf("V1.0.0", "unknown")) {
             assertEquals(SystemAdaptationVersion.ColorOs17, detect(
                 "ro.build.version.oplusrom.display" to displayVersion,
                 "ro.build.version.oplusrom" to "V17.0.0",
@@ -84,14 +91,14 @@ class SystemAdaptationVersionTest {
     }
 
     @Test fun firmwareDisplayCanDetectTheVersionWhenRomPropertiesAreUnavailable() {
-        assertEquals(SystemAdaptationVersion.ColorOs16, detect(
+        assertNull(detect(
             "ro.build.display.id" to "PMA110_16.0.10.501(CN01)",
         ))
         assertEquals(SystemAdaptationVersion.ColorOs17, SystemAdaptationDetection.detect(
             property = { null },
             buildDisplay = "PMA110_17.0.0.101(CN01)",
         ))
-        assertEquals(SystemAdaptationVersion.ColorOs16, SystemAdaptationDetection.detect(
+        assertNull(SystemAdaptationDetection.detect(
             property = { throw IllegalStateException(it) },
             buildDisplay = "PMA110_16.0.10.501(CN01)",
         ))
@@ -113,53 +120,15 @@ class SystemAdaptationVersionTest {
         assertNull(SystemAdaptationDetection.detect({ null }, "PMA110_11.C.10_0100_202610250000"))
     }
 
-    @Test fun detectedVersionsDoNotProbeOtherAdapters() {
-        for (version in SystemAdaptationVersion.entries) {
-            var probes = 0
-            assertEquals(version, SystemAdaptationDetection.resolve(version) {
-                probes++
-                false
-            })
-            assertEquals(0, probes)
+    @Test fun unsupportedSystemsDoNotFallThroughToInternalVersions() {
+        for (other in listOf("OxygenOS 15.0", "OxygenOS 17.0", "ColorOS 16.1", "ColorOS 18.0")) {
+            assertNull(other, detect(
+                "ro.build.version.oplusrom.display" to other,
+                "ro.build.version.oplusrom" to "V17.0.0",
+                "ro.build.display.id" to "PMA110_17.0.0.101(CN01)",
+            ))
         }
-    }
-
-    @Test fun unknownVersionUsesColorOs17BeforeTryingColorOs16() {
-        val tried = mutableListOf<SystemAdaptationVersion>()
-        assertEquals(SystemAdaptationVersion.ColorOs17, SystemAdaptationDetection.resolve(null) {
-            tried += it
-            true
-        })
-        assertEquals(listOf(SystemAdaptationVersion.ColorOs17), tried)
-
-        tried.clear()
-        assertEquals(SystemAdaptationVersion.ColorOs16, SystemAdaptationDetection.resolve(null) {
-            tried += it
-            it == SystemAdaptationVersion.ColorOs16
-        })
-        assertEquals(listOf(SystemAdaptationVersion.ColorOs17, SystemAdaptationVersion.ColorOs16), tried)
-    }
-
-    @Test fun unsupportedAdaptersLeaveTheDefaultAtColorOs17() {
-        val tried = mutableListOf<SystemAdaptationVersion>()
-        assertEquals(SystemAdaptationVersion.ColorOs17, SystemAdaptationDetection.resolve(null) {
-            tried += it
-            false
-        })
-        assertEquals(listOf(SystemAdaptationVersion.ColorOs17, SystemAdaptationVersion.ColorOs16), tried)
-    }
-
-    @Test fun aFailedProbeStillAllowsTheNextAdapterAndThenTheDefault() {
-        val tried = mutableListOf<SystemAdaptationVersion>()
-        assertEquals(SystemAdaptationVersion.ColorOs16, SystemAdaptationDetection.resolve(null) {
-            tried += it
-            if (it == SystemAdaptationVersion.ColorOs17) throw LinkageError("Missing C17 API")
-            true
-        })
-        assertEquals(listOf(SystemAdaptationVersion.ColorOs17, SystemAdaptationVersion.ColorOs16), tried)
-        assertEquals(SystemAdaptationVersion.ColorOs17, SystemAdaptationDetection.resolve(null) {
-            throw LinkageError("Missing API")
-        })
+        assertNull(SystemAdaptationDetection.detect({ null }, "unknown"))
     }
 
     private fun detect(vararg properties: Pair<String, String>): SystemAdaptationVersion? =

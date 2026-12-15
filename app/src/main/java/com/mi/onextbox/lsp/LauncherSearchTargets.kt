@@ -17,18 +17,14 @@ internal data class LauncherSearchTargets(
     val refreshMethod: String,
     val removePreference: String,
     val addPreference: String,
-    val proxyField: String? = null,
 ) {
-    val namedApi: Boolean get() = proxyField != null
-
     fun resolveProxyField(managerClass: Class<*>, implementationClass: Class<*>): Field? {
         val candidates = managerClass.declaredFields.filter { field ->
             Modifier.isStatic(field.modifiers) &&
                 implementationClass.isAssignableFrom(field.type) &&
                 !managerClass.isAssignableFrom(field.type)
         }
-        return if (proxyField != null) candidates.singleOrNull { it.name == proxyField }
-        else candidates.singleOrNull()
+        return candidates.singleOrNull()
     }
 
     fun isAvailable(loader: ClassLoader): Boolean = isAvailable { HostClassLookup.load(it, false, loader) }
@@ -64,28 +60,6 @@ internal data class LauncherSearchTargets(
     }.getOrDefault(false)
 
     companion object {
-        fun forVersion(version: SystemAdaptationVersion): LauncherSearchTargets = when (version) {
-            SystemAdaptationVersion.OxygenOs15 -> error("No OxygenOS 15 launcher adapter")
-            SystemAdaptationVersion.ColorOs16 -> ColorOs16
-            SystemAdaptationVersion.ColorOs17 -> ColorOs17
-        }
-
-        val ColorOs16 = LauncherSearchTargets(
-            manager = "com.android.launcher.bottomsearch.BottomSearchManager",
-            implementation = "com.android.launcher.bottomsearch.IBottomSearch",
-            injector = "com.android.launcher.bottomsearch.BottomSearchManagerInjector",
-            injectorMethod = "init",
-            utils = "com.android.launcher.bottomsearch.BottomSearchUtils",
-            domesticSupport = "com.android.launcher.bottomsearch.DomesticBottomSearch\$Companion",
-            domesticSupportMethod = "isSupportSeries",
-            enabledMethod = "isBottomSearchEnabled",
-            switchOnMethod = "isSearchSwitchOn",
-            saveSwitchMethod = "saveSearchSwitch",
-            refreshMethod = "oplusAddOrDeleteBottomWidget",
-            removePreference = "removePreference",
-            addPreference = "addPreference",
-            proxyField = "mBottomSearchProxy",
-        )
         val ColorOs17 = LauncherSearchTargets(
             manager = "com.android.launcher.bottomsearch.i",
             implementation = "com.android.launcher.bottomsearch.e",
