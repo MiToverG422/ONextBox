@@ -5,6 +5,7 @@ internal class SystemUiActivationChanges<T>(private val globalKeys: Set<String>,
     private val observers = linkedMapOf<T, Set<String>>()
     private val forced = linkedSetOf<T>()
     private var baseline: Map<String, Any?> = emptyMap()
+    private var previousReady: Boolean? = null
     private var published = false
     private var invalidateAll = false
     val isEmpty: Boolean get() = observers.isEmpty()
@@ -19,6 +20,7 @@ internal class SystemUiActivationChanges<T>(private val globalKeys: Set<String>,
         forced.remove(observer)
         if (observers.isEmpty()) {
             baseline = emptyMap()
+            previousReady = null
             published = false
             invalidateAll = false
         }
@@ -33,8 +35,10 @@ internal class SystemUiActivationChanges<T>(private val globalKeys: Set<String>,
 
     fun force(matches: (T) -> Boolean): Boolean = forced.addAll(observers.keys.filter(matches))
 
-    fun drain(values: Map<String, Any?>): List<T> {
-        val global = invalidateAll || published && globalKeys.any { baseline[it] != values[it] }
+    fun drain(values: Map<String, Any?>, ready: Boolean = true): List<T> {
+        val readyChanged = previousReady != null && previousReady != ready
+        previousReady = ready
+        val global = invalidateAll || readyChanged || published && globalKeys.any { baseline[it] != values[it] }
         val result = observers.filter { (observer, keys) ->
             observer in forced || global || published && keys.any { baseline[it] != values[it] }
         }.keys.toList()

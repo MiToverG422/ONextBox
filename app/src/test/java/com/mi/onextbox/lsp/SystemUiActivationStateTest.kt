@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SystemUiActivationStateTest {
+    @Test fun readinessReconcilesEvenWhenTheSelectedValuesAreIdentical() {
+        val changes = SystemUiActivationChanges<String>(setOf("ready"), "revision")
+        changes.add("default-on", setOf("feature"), refresh = true)
+        assertEquals(listOf("default-on"), changes.drain(emptyMap(), ready = true))
+        changes.changed("revision")
+        assertEquals(listOf("default-on"), changes.drain(emptyMap(), ready = false))
+        changes.changed("revision")
+        assertEquals(listOf("default-on"), changes.drain(emptyMap(), ready = true))
+        assertTrue(changes.drain(emptyMap(), ready = true).isEmpty())
+    }
+
     private fun changes() = SystemUiActivationChanges<String>(setOf("ready", "safe"), "revision")
 
     @Test fun onePublicationOnlyRefreshesGroupsWhoseSettingsActuallyChanged() {
