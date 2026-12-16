@@ -226,12 +226,15 @@ private class BootregVideoController(
                 surfaceTexture.setDefaultBufferSize(width, height)
                 updateTransform()
             }
-            player.setOnInfoListener { _, what, _ ->
-                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+            player.setOnInfoListener { source, what, _ ->
+                if (source === mediaPlayer && what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
                     textureView.visibility = if (layerVisible) View.VISIBLE else View.INVISIBLE
                     textureView.alpha = if (layerVisible) 1f else 0f
                     if (!firstFrameReported) {
                         firstFrameReported = true
+                        // The texture callback may have already arrived while alpha was zero.
+                        // AnimationHapticPlayback consumes only one frame per playback cycle.
+                        onHapticFrame(source)
                         onFirstFrame()
                     }
                 }
@@ -300,7 +303,10 @@ private class BootregVideoController(
     }
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
-        val currentPlayer = mediaPlayer ?: return
+        mediaPlayer?.let(::onHapticFrame)
+    }
+
+    private fun onHapticFrame(currentPlayer: MediaPlayer) {
         if (prepared && playbackAllowed && layerVisible && !completed && !seeking && textureView.alpha > 0f) {
             haptics?.onFrame { currentPlayer.currentPosition.toLong() }
         }

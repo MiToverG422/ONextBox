@@ -1,9 +1,29 @@
 package com.mi.onextbox.ui.onboarding
 
+import com.mi.onextbox.R
 import org.junit.Assert.*
 import org.junit.Test
 
 class AnimationHapticPlaybackTest {
+    @Test fun introDoesNotWaitForRichTapOrDisableItForLaterPages() {
+        assertTrue(useGuideWaveform(R.raw.c17_welcome_startup_haptic, richTapUnavailable = false))
+        for (track in listOf(R.raw.c17_guide_next_morph_haptic, R.raw.c17_vibration_res_of_complete_page)) {
+            assertFalse(useGuideWaveform(track, richTapUnavailable = false))
+            assertTrue(useGuideWaveform(track, richTapUnavailable = true))
+        }
+    }
+
+    @Test fun renderingStartAndTextureUpdateStartOnlyOneTrackInEitherOrder() {
+        for (first in listOf(0L, 14L)) {
+            val positions = mutableListOf<Long>()
+            val playback = AnimationHapticPlayback({ positions += it }, {})
+            playback.setAllowed(true)
+            playback.onFrame { first }
+            playback.onFrame { error("Second callback must not restart the same track") }
+            assertEquals(listOf(first), positions)
+        }
+    }
+
     @Test fun waitsForAVisibleFrameAndDoesNotRestartOnRecompositionOrEveryFrame() {
         val positions = mutableListOf<Long>()
         var reads = 0

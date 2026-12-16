@@ -12,8 +12,14 @@ import android.os.Message
 import android.os.Messenger
 import android.os.SystemClock
 import android.util.Log
+import com.mi.onextbox.R
 
-/** All page handoffs, service callbacks and fallback vibrations are ordered on one looper. */
+// The first pulse starts at 560 ms. Cold-starting the RichTap process and waiting
+// for its Prepare/Play round trip can consume that entire window.
+internal fun useGuideWaveform(raw: Int, richTapUnavailable: Boolean): Boolean =
+    raw == R.raw.c17_welcome_startup_haptic || richTapUnavailable
+
+/** All page handoffs, service callbacks and waveform vibrations are ordered on one looper. */
 internal class GuideHapticRouter private constructor(private val context: Context) {
     private val handler = Handler(HandlerThread("ONextBox-GuideHaptic").apply { start() }.looper)
     private val replies: Messenger = Messenger(Handler(handler.looper) { message ->
@@ -45,6 +51,14 @@ internal class GuideHapticRouter private constructor(private val context: Contex
         val deadline: Long,
     )
 
+    fun prepare(raw: Int) {
+        handler.post {
+            if (useGuideWaveform(raw, disabled)) {
+                runCatching { loadWave(raw) }.onFailure { Log.w(TAG, "Cannot prepare guide waveform", it) }
+            }
+        }
+    }
+
     fun play(owner: Any, raw: Int, position: Long, current: () -> Boolean) {
         val now = SystemClock.elapsedRealtime()
         handler.post {
@@ -53,7 +67,9 @@ internal class GuideHapticRouter private constructor(private val context: Contex
             stopActive()
             val track = Track(owner, raw, now - position, ++sequence, current, now + 1500)
             active = track
-            if (disabled) {
+            if (useGuideWaveform(raw, disabled)) {
+                // A pending connection for the previous page must not start this track again.
+                disconnect()
                 playWave(track)
                 return@post
             }
@@ -112,12 +128,14 @@ internal class GuideHapticRouter private constructor(private val context: Contex
         active?.let(::playWave)
     }
 
+    private fun loadWave(raw: Int) = waves.getOrPut(raw) {
+        context.resources.openRawResource(raw).bufferedReader().use { AnimationHapticPattern(it.readText()) }
+    }
+
     private fun playWave(track: Track) {
         if (!track.current()) return
         runCatching {
-            val pattern = waves.getOrPut(track.raw) {
-                context.resources.openRawResource(track.raw).bufferedReader().use { AnimationHapticPattern(it.readText()) }
-            }
+            val pattern = loadWave(track.raw)
             val position = SystemClock.elapsedRealtime() - track.origin
             val remaining = pattern.fromPosition(position) ?: return
             if (!track.current()) return

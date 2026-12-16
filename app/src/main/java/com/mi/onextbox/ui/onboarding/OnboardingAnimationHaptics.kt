@@ -28,6 +28,7 @@ internal class OnboardingAnimationHaptics(
     }
 
     init {
+        router.prepare(patternResId)
         runCatching {
             appContext.contentResolver.registerContentObserver(
                 Settings.System.getUriFor(Settings.System.HAPTIC_FEEDBACK_ENABLED), false, settingsObserver,
