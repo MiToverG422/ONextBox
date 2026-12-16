@@ -9,6 +9,7 @@ import com.mi.onextbox.lsp.compat.ModernHookRegistry
 import com.mi.onextbox.lsp.compat.HotReloadLifecycle
 import com.mi.onextbox.lsp.compat.HookActivationScope
 import com.mi.onextbox.lsp.compat.ModernHookRuntime
+import com.mi.onextbox.lsp.compat.ModernHotReloadSession
 import com.mi.onextbox.lsp.compat.ModernReflect as Reflect
 import io.github.libxposed.api.XposedInterface
 import java.util.concurrent.ConcurrentHashMap
@@ -362,12 +363,20 @@ internal object FluidCloudMaterialHooker {
         if (!installed.add(loader)) return
         val prefix = "$TAG:plugin:${System.identityHashCode(loader)}"
         // Do not clear native template layers if this plugin's replacement inputs failed.
-        if (expandedMaterial.install(loader, prefix).isFailure) return
-        installTemplates(loader, prefix)
-        FluidCloudTemplateMaterialHooks.install(loader, prefix, material, ::enabled, ::logged, ::diagnose)
+        val layout = expandedMaterial.install(loader, prefix).getOrElse {
+            installed.remove(loader)
+            // Older versions hooked the shared setter even when builder lookup failed.
+            // Retire that orphan only if no plugin successfully rebinds it during replay.
+            ModernHotReloadSession.current?.retireStableHooks(setOf(
+                ModernHookRegistry.FEATURE_ID_PREFIX + "$TAG:expanded:params",
+            ))
+            return
+        }
+        installTemplates(loader, prefix, layout)
+        FluidCloudTemplateMaterialHooks.install(loader, prefix, layout, material, ::enabled, ::logged, ::diagnose)
     }
 
-    private fun installTemplates(loader: ClassLoader, prefix: String) {
+    private fun installTemplates(loader: ClassLoader, prefix: String, layout: FluidCloudPluginLayout) {
         runCatching {
             val target = Reflect.findClassIfExists(FluidCloudMaterialRules.SINGLE_BACKGROUND, loader)
                 ?: Reflect.findClass("${FluidCloudMaterialRules.PAGE_PACKAGE}.SingleCardPage\$bind\$1\$5\$4", loader)
@@ -382,15 +391,17 @@ internal object FluidCloudMaterialHooker {
             })
         }.onFailure { diagnose("Single-card template hook unavailable", it) }
         runCatching {
-            val target = Reflect.findClass(FluidCloudMaterialRules.MINI_BACKGROUND, loader)
+            val target = Reflect.findClass(layout.miniBackground, loader)
             val method = target.declaredMethods.single { it.name == "a" && it.parameterCount == 2 }
+            val branchField = if (layout.merged) "c" else "b"
+            val pageField = if (layout.merged) "d" else "c"
             ModernHookRegistry.installFast("$prefix:mini", method, XposedInterface.Hooker { chain ->
                 val result = chain.proceed()
                 runCatching {
                     val receiver = requireNotNull(chain.thisObject)
-                    val branch = Reflect.getObjectField(receiver, "b") as Int
+                    val branch = (Reflect.getObjectField(receiver, branchField) as Number).toInt()
                     if (FluidCloudMaterialRules.shouldClearMiniBackground(enabled(), branch)) {
-                        val page = Reflect.getObjectField(receiver, "c")!!
+                        val page = Reflect.getObjectField(receiver, pageField)!!
                         clearTemplate(Reflect.getObjectField(page, "k") as View)
                     }
                 }.onFailure { diagnose("Cannot clear mini-card template background", it) }

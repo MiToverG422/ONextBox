@@ -91,7 +91,7 @@ internal class FluidCloudNotificationMaterial(
         if (refresh) {
             native.update(config, view.context,
                 (Reflect.callMethod(config, "getCornerRadius") as Number).toFloat(),
-                (Reflect.callMethod(config, "getRadiusWeight") as? Number)?.toFloat() ?: 0f, key)
+                (Reflect.callMethod(config, "getRadiusWeight") as? Number)?.toFloat() ?: 0f, key, proxy)
             state.key = key
             state.mix = Reflect.callMethod(config, "getPlatformMixConfig")
         }
@@ -254,8 +254,12 @@ internal class FluidCloudNotificationMaterial(
         private val feature = Reflect.findClass("com.oplusos.systemui.common.feature.FeatureOption", loader)
         private val shape = Reflect.findClass("com.oplus.systemui.notification.base.radius.SmoothRoundExKt", loader)
         private val metaDrawables = WeakHashMap<Any, WeakReference<Any>>()
-        val notificationCard = Reflect.findClass("com.oplus.systemui.notification.blur.ViewBlurManager\$CardType", loader)
-            .getField(FluidCloudMaterialRules.NOTIFICATION_CARD).get(null)!!
+        private val cardType = Reflect.findClass("com.oplus.systemui.notification.blur.ViewBlurManager\$CardType", loader)
+        val notificationCard = cardType.getField(FluidCloudMaterialRules.NOTIFICATION_CARD).get(null)!!
+        private val motionMix = FluidCloudMotionMix(
+            Reflect.findClass("com.oplus.systemui.notification.blur.ViewBlurManager", loader),
+            cardType, mode, proxy,
+        )
         val platformType = singleton(
             "com.oplusos.systemui.common.blurability.ViewBlurProxy\$BlurType\$BlurTypePlatformStatic", loader,
         )
@@ -323,7 +327,10 @@ internal class FluidCloudNotificationMaterial(
                     currentManager?.let { Reflect.callMethod(it, "useMotionBlur") == true } ?: false, "ONextBox Fluid Cloud")
         }
 
-        fun update(config: Any, context: Context, radius: Float, weight: Float, key: FluidCloudMaterialRules.StyleKey) {
+        fun update(
+            config: Any, context: Context, radius: Float, weight: Float,
+            key: FluidCloudMaterialRules.StyleKey, currentProxy: Any? = null,
+        ) {
             val selection = mode.getField(key.mode).get(null)!!
             val currentManager = manager()
             val source = reference(selection)
@@ -368,8 +375,9 @@ internal class FluidCloudNotificationMaterial(
             Reflect.callMethod(config, "setSupportMetaBall", source?.let { Reflect.getObjectField(it, "isSupportMetaBall") }
                 ?: (Reflect.callStaticMethod(feature, "isExpRegion") != true))
             if (currentManager != null) {
-                Reflect.callMethod(config, "setMotionBlurMixConfig",
-                    Reflect.callMethod(currentManager, "headsupCardMotionMixConfig", notificationCard, selection))
+                motionMix.apply(currentManager, notificationCard, selection, currentProxy) {
+                    Reflect.callMethod(config, "setMotionBlurMixConfig", it)
+                }
             }
             source?.let {
                 Reflect.callMethod(config, "setMotionBlurRadius", Reflect.callMethod(it, "getMotionBlurRadius"))
@@ -468,7 +476,7 @@ internal class FluidCloudNotificationMaterial(
             val view = owner.get() ?: return
             val next = native.key(view.context, bounds.width(), bounds.height(), revision)
             if (next == key) return
-            native.update(config, view.context, radius, weight, next)
+            native.update(config, view.context, radius, weight, next, proxy)
             Reflect.callMethod(config, "setCardType", 0)
             Reflect.callMethod(proxy, "applyBlurConfig")
             colorLayer = runCatching { native.colorLayer(view.context, radius) }

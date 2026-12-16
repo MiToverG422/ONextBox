@@ -1,5 +1,6 @@
 package com.mi.onextbox.lsp
 
+import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.view.View
@@ -33,6 +34,23 @@ internal class FluidCloudExpandedMaterialHooks(
     }
 
     fun install(loader: ClassLoader, prefix: String) = runCatching {
+        val cards = FluidCloudPluginLayout.CARD_PACKAGE
+        val root = Reflect.findClass("com.oplus.view.ViewRootManager", loader)
+        val overlay = Reflect.findClassIfExists("$cards.CardGradientOverlayView", loader)
+        val (layout, builder) = FluidCloudPluginLayout.resolve(View::class.java, root, overlay) {
+            Reflect.findClassIfExists(it, loader)
+        }
+        val separateOverlay = builder.parameterCount == 3
+        val gradient = Reflect.findClass(layout.gradientClass(separateOverlay), loader)
+        require(Drawable::class.java.isAssignableFrom(gradient))
+        // The merged plugin constructs its gradient in a factory. Only the oldest layout
+        // needs a constructor hook. Resolve every required member before hooking framework code.
+        val gradientTarget = if (separateOverlay) gradient.getDeclaredMethod("draw", Canvas::class.java)
+        else gradient.declaredConstructors.single {
+            it.parameterCount == 4 && it.parameterTypes.take(3).all { type -> type == Int::class.javaPrimitiveType }
+        }
+        val blurModeField = Reflect.findClass(layout.blurOwner(separateOverlay), loader)
+            .getDeclaredField("a").apply { isAccessible = true }
         val params = Reflect.findClass("com.oplus.graphics.OplusBlurParam", loader)
             .getDeclaredMethod("setMaterialParams", Int::class.javaPrimitiveType,
                 FloatArray::class.java, FloatArray::class.java)
@@ -55,32 +73,16 @@ internal class FluidCloudExpandedMaterialHooks(
         })
         ModernHookRuntime.requireModule().deoptimize(params)
 
-        val plugin = FluidCloudMaterialRules.PLUGIN_PACKAGE
-        val target = Reflect.findClass("com.heytap.log.nx.obus.a", loader)
-        val root = Reflect.findClass("com.oplus.view.ViewRootManager", loader)
-        val overlay = Reflect.findClassIfExists("$plugin.seedling.card.ui.view.CardGradientOverlayView", loader)
-        val builder = overlay?.let {
-            runCatching { target.getDeclaredMethod("b", View::class.java, root, it) }.getOrNull()
-        } ?: target.getDeclaredMethod("b", View::class.java, root)
-        val separateOverlay = builder.parameterCount == 3
-        val gradientType = if (separateOverlay) "$plugin.seedling.card.ui.view.f" else "$plugin.seedling.util.d"
-        val gradient = Reflect.findClass(gradientType, loader).declaredConstructors.single {
-            it.parameterCount == (if (separateOverlay) 5 else 4) &&
-                it.parameterTypes.take(3).all { type -> type == Int::class.javaPrimitiveType } &&
-                (!separateOverlay || it.parameterTypes[3] == Float::class.javaPrimitiveType)
-        }
-        val blurModeOwner = if (separateOverlay) "$plugin.seedling.util.d" else "$plugin.seedling.util.e"
         if (separateOverlay) {
-            val draw = gradient.declaringClass.getDeclaredMethod("draw", android.graphics.Canvas::class.java)
-            ModernHookRegistry.installFast("$prefix:expanded:overlayDraw", draw, XposedInterface.Hooker { chain ->
+            ModernHookRegistry.installFast("$prefix:expanded:overlayDraw", gradientTarget, XposedInterface.Hooker { chain ->
                 var owner = (chain.thisObject as Drawable).callback
                 while (owner is Drawable) owner = owner.callback
-                if (owner is View && (overlay?.isInstance(owner) == true || isBackgroundHost(owner)) && enabled()) {
+                if (owner is View && (overlay?.isInstance(owner) == true || isBackgroundHost(owner, layout)) && enabled()) {
                     logged("expanded:overlay", "Expanded card gradient omitted over notification material")
                     null
                 } else chain.proceed()
             })
-        } else ModernHookRegistry.installFast("$prefix:expanded:gradient", gradient, XposedInterface.Hooker { chain ->
+        } else ModernHookRegistry.installFast("$prefix:expanded:gradient", gradientTarget, XposedInterface.Hooker { chain ->
             if (scope.current == null) return@Hooker chain.proceed()
             val args = chain.args.toTypedArray()
             repeat(3) { args[it] = FluidCloudExpandedMaterialRules.GRADIENT_COLOR }
@@ -89,10 +91,9 @@ internal class FluidCloudExpandedMaterialHooks(
 
         ModernHookRegistry.installFast("$prefix:background", builder, XposedInterface.Hooker { chain ->
             val view = chain.getArg(0) as? View
-            val use = enabled() && view != null && isBackgroundHost(view)
+            val use = enabled() && view != null && isBackgroundHost(view, layout)
             val style = if (use) runCatching {
-                val blurMode = Reflect.findClass(blurModeOwner, loader)
-                    .getDeclaredField("a").apply { isAccessible = true }.get(null)!!
+                val blurMode = blurModeField.get(null)!!
                 FluidCloudExpandedBuildScope.Style(Reflect.callMethod(blurMode, "getValue") == true)
             }.onFailure { report("Cannot select native expanded blur branch", it) }.getOrNull() else null
             // A nested, non-target initialization shadows the outer scope. Always restore
@@ -116,15 +117,15 @@ internal class FluidCloudExpandedMaterialHooks(
         })
         ModernHookRuntime.requireModule().deoptimize(builder)
         for ((className, methods) in listOf(
-            "${FluidCloudMaterialRules.PLUGIN_PACKAGE}.seedling.card.ui.view.CardBackgroundView" to
-                listOf("onAttachedToWindow", "onConfigurationChanged"),
-            "${FluidCloudMaterialRules.PLUGIN_PACKAGE}.seedling.card.ui.view.InstantContainer" to listOf("u"),
-            "${FluidCloudMaterialRules.PLUGIN_PACKAGE}.seedling.capsule.g" to listOf("onLayoutChange"),
+            "$cards.CardBackgroundView" to listOf("onAttachedToWindow", "onConfigurationChanged"),
+            "$cards.InstantContainer" to listOf(layout.instantBind),
+            layout.layoutListener to listOf("onLayoutChange"),
         )) runCatching {
             Reflect.findClass(className, loader).declaredMethods.filter { it.name in methods }
                 .forEach { ModernHookRuntime.requireModule().deoptimize(it) }
         }.onFailure { report("Expanded native caller unavailable: $className", it) }
-        logged("expanded:installed:$prefix", "Native expanded Pui material hooks installed; no resource overlay")
+        logged("expanded:installed:$prefix", "Native expanded Pui material hooks installed via ${builder.declaringClass.name}.${builder.name}")
+        layout
     }.onFailure { report("Expanded native material hook unavailable", it) }
 
     /** InstantContainer's template root can itself carry the native outer blur background. */
@@ -135,12 +136,17 @@ internal class FluidCloudExpandedMaterialHooks(
         return true
     }
 
-    private fun isBackgroundHost(view: View): Boolean {
+    private fun isBackgroundHost(view: View, layout: FluidCloudPluginLayout): Boolean {
         if (FluidCloudExpandedMaterialRules.isBackgroundHost(view.javaClass.name, false)) return true
         var parent = view.parent as? View
         while (parent != null) {
             if (parent.javaClass.name == "${FluidCloudMaterialRules.PLUGIN_PACKAGE}.seedling.card.ui.view.InstantContainer") {
-                return runCatching { Reflect.getObjectField(parent, "g") === view }.getOrDefault(false)
+                // In the merged plugin g holds the outgoing view during a card switch.
+                return runCatching {
+                    val current = if (layout.merged) Reflect.callMethod(parent, "getInstantView")
+                        else Reflect.getObjectField(parent, "g")
+                    current === view
+                }.getOrDefault(false)
             }
             parent = parent.parent as? View
         }
