@@ -8,6 +8,12 @@ import android.view.View
 
 internal object InstallerCleanupTargets {
     const val SCHEMA = "installer-targets:10"
+
+    // ColorOS 17 and realme UI 17 ship different com.oplus.appdetail builds. Keep the
+    // ColorOS lookups first and only use the realme fallbacks when they find nothing.
+    private fun fallback(primary: () -> List<MethodData>, secondary: () -> List<MethodData>): List<MethodData> =
+        runCatching(primary).getOrNull()?.takeIf { it.isNotEmpty() } ?: secondary()
+
     fun resolve(dex: DexKitBridge, loader: ClassLoader, packageName: String, requested: Set<String>): Map<String, Array<Method>> {
         val result = linkedMapOf(SCHEMA to emptyArray<Method>())
         fun group(name: String, find: () -> List<MethodData>) {
@@ -42,39 +48,87 @@ internal object InstallerCleanupTargets {
                 })
             }
             group("scan-card") {
-                listOf(dex.findMethod { matcher {
-                    declaredClass = "com.oplus.appdetail.modelv2.guide.view.ScanContentFrameLayout"
-                    returnType = "void"; paramTypes()
-                } }.single { it.invokes.any { call ->
-                    call.isConstructor && call.className.startsWith("com.oplus.appdetail.modelv2.guide.view.") &&
-                        loader.loadClass(call.className).let { view ->
-                            view.superclass?.name == "com.oplus.appdetail.base.view.RoundLinearLayout" && view.declaredMethods.isEmpty()
-                        }
-                } })
+                fallback({
+                    listOf(dex.findMethod { matcher {
+                        declaredClass = "com.oplus.appdetail.modelv2.guide.view.ScanContentFrameLayout"
+                        returnType = "void"; paramTypes()
+                    } }.single { it.invokes.any { call ->
+                        call.isConstructor && call.className.startsWith("com.oplus.appdetail.modelv2.guide.view.") &&
+                            loader.loadClass(call.className).let { view ->
+                                view.superclass?.name == "com.oplus.appdetail.base.view.RoundLinearLayout" && view.declaredMethods.isEmpty()
+                            }
+                    } })
+                }, {
+                    // realme UI 17: the scan content children no longer extend RoundLinearLayout.
+                    listOf(dex.findMethod { matcher {
+                        declaredClass = "com.oplus.appdetail.modelv2.guide.view.ScanContentFrameLayout"
+                        returnType = "void"; paramTypes()
+                    } }.single { method -> method.invokes.any { call ->
+                        call.isConstructor && call.className.startsWith("com.oplus.appdetail.modelv2.guide.view.")
+                    } })
+                })
             }
             group("collection-notice") {
-                val factory = dex.findMethod { matcher {
-                    usingStrings("parsingResult", "statMap", "parseExtParam")
-                } }.single { it.paramCount == 5 && it.paramTypeNames.last() == "boolean" &&
-                    it.className.startsWith("com.oplus.appdetail.modelv2.parsing.reository.") }
-                val allowed = factory.invokes.distinctBy { it.descriptor }.single {
-                    it.className == "com.oplus.appdetail.model.entrance.ChannelWhiteListHelper" &&
-                        it.returnTypeName == "boolean" && it.paramTypeNames == listOf("java.lang.String")
-                }
-                listOf(allowed, factory)
+                fallback({
+                    val factory = dex.findMethod { matcher {
+                        usingStrings("parsingResult", "statMap", "parseExtParam")
+                    } }.single { it.paramCount == 5 && it.paramTypeNames.last() == "boolean" &&
+                        it.className.startsWith("com.oplus.appdetail.modelv2.parsing.reository.") }
+                    val allowed = factory.invokes.distinctBy { it.descriptor }.single {
+                        it.className == "com.oplus.appdetail.model.entrance.ChannelWhiteListHelper" &&
+                            it.returnTypeName == "boolean" && it.paramTypeNames == listOf("java.lang.String")
+                    }
+                    listOf(allowed, factory)
+                }, {
+                    // realme UI 17: ChannelWhiteListHelper is obfuscated; the collection notice is shown by parsing dialog.g.
+                    val dialog = dex.findMethod { matcher {
+                        declaredClass = "com.oplus.appdetail.modelv2.parsing.dialog.g"
+                        returnType = "void"
+                    } }.filter {
+                        it.paramTypeNames.firstOrNull() == "com.oplus.appdetail.modelv2.parsing.PackageParsingV2Activity" &&
+                            it.paramTypeNames.getOrNull(1) == "com.heytap.cdo.security.domain.safeguide.InfoCollectPopupInfo"
+                    }
+                    listOf(
+                        dialog.single { it.paramTypeNames == listOf(
+                            "com.oplus.appdetail.modelv2.parsing.PackageParsingV2Activity",
+                            "com.heytap.cdo.security.domain.safeguide.InfoCollectPopupInfo", "boolean") },
+                        dialog.single { it.paramTypeNames == listOf(
+                            "com.oplus.appdetail.modelv2.parsing.PackageParsingV2Activity",
+                            "com.heytap.cdo.security.domain.safeguide.InfoCollectPopupInfo") },
+                    )
+                })
             }
             group("route") {
-                val factory = dex.findMethod {
-                    matcher {
-                        returnType = "androidx.fragment.app.Fragment"
-                        paramTypes("com.oplus.appdetail.model.guide.repository.ExtJumpParam")
+                fallback({
+                    val factory = dex.findMethod {
+                        matcher {
+                            returnType = "androidx.fragment.app.Fragment"
+                            paramTypes("com.oplus.appdetail.model.guide.repository.ExtJumpParam")
+                        }
+                    }.single { it.usingFields.any { field -> field.field.getFieldInstance(loader).name == "NoScanningGuide" } }
+                    val market = factory.invokes.distinctBy { it.descriptor }.single {
+                        it.returnTypeName == "boolean" && it.paramTypeNames == listOf("android.content.Context") &&
+                            it.invokes.any { call -> call.className == "android.content.pm.PackageManager" && call.methodName == "getPackageInfo" }
                     }
-                }.single { it.usingFields.any { field -> field.field.getFieldInstance(loader).name == "NoScanningGuide" } }
-                val market = factory.invokes.distinctBy { it.descriptor }.single {
-                    it.returnTypeName == "boolean" && it.paramTypeNames == listOf("android.content.Context") &&
-                        it.invokes.any { call -> call.className == "android.content.pm.PackageManager" && call.methodName == "getPackageInfo" }
-                }
-                listOf(market, factory)
+                    listOf(market, factory)
+                }, {
+                    // realme UI 17: the route moved into InstallGuideActivity.t and no longer returns a Fragment.
+                    val factory = dex.findMethod { matcher {
+                        declaredClass = "com.oplus.appdetail.model.guide.ui.InstallGuideActivity"
+                        returnType = "void"
+                    } }.single { method ->
+                        method.paramTypeNames == listOf("com.oplus.appdetail.model.guide.ui.InstallGuideActivity") &&
+                            method.usingFields.any { field ->
+                                runCatching { field.field.getFieldInstance(loader).name }.getOrNull() == "NoScanningGuide"
+                            }
+                    }
+                    val gate = factory.invokes.distinctBy { it.descriptor }.single {
+                        it.returnTypeName == "boolean" && it.paramTypeNames == listOf("android.content.Context") &&
+                            it.invokes.any { call -> call.className == "android.content.pm.PackageManager" && call.methodName == "getPackageInfo" } &&
+                            it.invokes.none { call -> call.className == "android.provider.Settings\$Secure" }
+                    }
+                    listOf(gate, factory)
+                })
             }
             group("plain") {
                 listOf("getGuidePageType" to "int", "getShieldWarning" to "java.lang.String").map { (name, type) ->
@@ -85,27 +139,46 @@ internal object InstallerCleanupTargets {
                 }
             }
             group("recommend") {
-                val dispatch = dex.findMethod { matcher {
-                    usingStrings("preCache noExist, request server data"); returnType = "void"
-                } }.single()
-                require(dispatch.className.startsWith("com.oplus.appdetail.model.finish."))
-                val methods = dex.getClassData(dispatch.className)!!.methods
-                val request = methods.single { it.isMethod && it.returnTypeName == "java.lang.Object" &&
-                    it.paramCount == 2 && it.paramTypeNames[0] == dispatch.paramTypeNames[0] }
-                val preload = dex.findMethod { matcher {
-                    declaredClass = dispatch.className
-                    usingStrings("preLoadInstallFinishRecommend failed, installId empty"); returnType = "void"
-                    paramTypes("com.oplus.appdetail.model.guide.repository.ExtJumpParam")
-                } }.single()
-                val complete = methods.single { it.isMethod && it.returnTypeName == "void" && it.paramCount == 2 &&
-                    it.paramTypeNames[0] == "com.heytap.cdo.card.domain.dto.ViewLayerWrapDto" }
-                listOf(request, preload, complete)
+                fallback({
+                    val dispatch = dex.findMethod { matcher {
+                        usingStrings("preCache noExist, request server data"); returnType = "void"
+                    } }.single()
+                    require(dispatch.className.startsWith("com.oplus.appdetail.model.finish."))
+                    val methods = dex.getClassData(dispatch.className)!!.methods
+                    val request = methods.single { it.isMethod && it.returnTypeName == "java.lang.Object" &&
+                        it.paramCount == 2 && it.paramTypeNames[0] == dispatch.paramTypeNames[0] }
+                    val preload = dex.findMethod { matcher {
+                        declaredClass = dispatch.className
+                        usingStrings("preLoadInstallFinishRecommend failed, installId empty"); returnType = "void"
+                        paramTypes("com.oplus.appdetail.model.guide.repository.ExtJumpParam")
+                    } }.single()
+                    val complete = methods.single { it.isMethod && it.returnTypeName == "void" && it.paramCount == 2 &&
+                        it.paramTypeNames[0] == "com.heytap.cdo.card.domain.dto.ViewLayerWrapDto" }
+                    listOf(request, preload, complete)
+                }, {
+                    // realme UI 17: the request lives in a coroutine lambda and the cache helper is in an obfuscated class.
+                    val dispatch = dex.findMethod { matcher {
+                        usingStrings("preCache noExist, request server data"); returnType = "java.lang.Object"
+                    } }.single { it.name == "invokeSuspend" }
+                    val cache = dex.findMethod { matcher {
+                        usingStrings("putCache: key="); returnType = "void"
+                    } }.single()
+                    listOf(dispatch, cache)
+                })
             }
             group("cancel") {
-                listOf("show_cancel_recommend_switch", "cancel_recommend_switch").map { text ->
-                    dex.findMethod { matcher { usingStrings(text); returnType = "boolean"; paramTypes() } }
-                        .single { text in it.usingStrings }
-                }
+                fallback({
+                    listOf("show_cancel_recommend_switch", "cancel_recommend_switch").map { text ->
+                        dex.findMethod { matcher { usingStrings(text); returnType = "boolean"; paramTypes() } }
+                            .single { text in it.usingStrings }
+                    }
+                }, {
+                    // realme UI 17: the two switches are read inline through the shared preference helpers.
+                    listOf(
+                        realmePreferenceReader(dex, "cancel_recommend_switch", "boolean", "getBoolean"),
+                        realmePreferenceReader(dex, "show_cancel_recommend_switch", "java.lang.String", "getString"),
+                    )
+                })
             }
             group("risk-ad") {
                 listOf(dex.findMethod { matcher {
@@ -137,5 +210,15 @@ internal object InstallerCleanupTargets {
             }
         }
         return result
+    }
+
+    // Find the shared preference helper called by a realme UI call site that reads [key].
+    private fun realmePreferenceReader(dex: DexKitBridge, key: String, returnType: String, getter: String): MethodData {
+        val callSites = dex.findMethod { matcher { usingStrings(key) } }
+        return callSites.flatMap { it.invokes }.distinctBy { it.descriptor }.single { method ->
+            method.returnTypeName == returnType && method.paramCount == 3 &&
+                method.paramTypeNames.take(2) == listOf("android.content.Context", "java.lang.String") &&
+                method.invokes.any { call -> call.className == "android.content.SharedPreferences" && call.methodName == getter }
+        }
     }
 }

@@ -144,13 +144,23 @@ internal object InstallerCleanupHooker {
             })
         }
         install("collection-notice", 2) { methods ->
-            val factory = methods[1].let { it.declaringClass.name to it.name }
-            method("collection-notice", 0, methods[0], XposedInterface.Hooker { chain ->
-                if (InstallerCleanupSettings.active(InstallerCleanupSettings.APP_HIDE_COLLECTION_NOTICE) && maySkip() &&
-                    InstallerCleanupRules.noticeCaller(Thread.currentThread().stackTrace.toList(), factory)) true
-                else chain.proceed()
-            })
-            ModernHookRuntime.requireModule().deoptimize(methods[1])
+            if (methods[0].returnType == Boolean::class.javaPrimitiveType) {
+                val factory = methods[1].let { it.declaringClass.name to it.name }
+                method("collection-notice", 0, methods[0], XposedInterface.Hooker { chain ->
+                    if (InstallerCleanupSettings.active(InstallerCleanupSettings.APP_HIDE_COLLECTION_NOTICE) && maySkip() &&
+                        InstallerCleanupRules.noticeCaller(Thread.currentThread().stackTrace.toList(), factory)) true
+                    else chain.proceed()
+                })
+                ModernHookRuntime.requireModule().deoptimize(methods[1])
+            } else {
+                // realme UI 17: skip the two parsing dialog.g show methods instead of widening the whitelist helper.
+                methods.take(2).forEachIndexed { index, target ->
+                    method("collection-notice", index, target, XposedInterface.Hooker { chain ->
+                        if (InstallerCleanupSettings.active(InstallerCleanupSettings.APP_HIDE_COLLECTION_NOTICE) && maySkip()) null
+                        else chain.proceed()
+                    })
+                }
+            }
         }
         install("route", 2) { methods ->
             val factory = methods[1].let { it.declaringClass.name to it.name }
@@ -167,24 +177,43 @@ internal object InstallerCleanupHooker {
                 })
             }
         }
-        install("recommend", 3) { methods ->
+        val recommendTargets = targets["recommend"]
+        // The realme UI 17 fallback resolves two targets (coroutine request + cache helper).
+        val recommendCount = if (recommendTargets != null && recommendTargets.size >= 3 &&
+            recommendTargets[2].parameterTypes.firstOrNull()?.name == "com.heytap.cdo.card.domain.dto.ViewLayerWrapDto") 3
+        else minOf(2, recommendTargets?.size ?: 0)
+        install("recommend", recommendCount) { methods ->
             methods.take(2).forEachIndexed { index, target ->
                 method("recommend", index, target, XposedInterface.Hooker { chain ->
                     if (InstallerCleanupSettings.active(InstallerCleanupSettings.APP_REMOVE_ADS)) null else chain.proceed()
                 })
             }
-            method("recommend", 2, methods[2], XposedInterface.Hooker { chain ->
-                if (!InstallerCleanupSettings.active(InstallerCleanupSettings.APP_REMOVE_ADS)) chain.proceed() else {
-                    val args = chain.args.toTypedArray(); args[0] = null
-                    chain.proceed(args)
-                }
-            })
+            if (recommendCount >= 3) {
+                method("recommend", 2, methods[2], XposedInterface.Hooker { chain ->
+                    if (!InstallerCleanupSettings.active(InstallerCleanupSettings.APP_REMOVE_ADS)) chain.proceed() else {
+                        val args = chain.args.toTypedArray(); args[0] = null
+                        chain.proceed(args)
+                    }
+                })
+            }
         }
         install("cancel", 2) { methods ->
-            methods.take(2).forEachIndexed { index, target ->
-                method("cancel", index, target, XposedInterface.Hooker { chain ->
-                    if (InstallerCleanupSettings.active(InstallerCleanupSettings.APP_REMOVE_ADS)) false else chain.proceed()
+            if (methods[0].parameterCount == 3) {
+                // realme UI 17 reads both switches through shared preference helpers; only flip the cancel-recommend keys.
+                method("cancel", 0, methods[0], XposedInterface.Hooker { chain ->
+                    if (InstallerCleanupSettings.active(InstallerCleanupSettings.APP_REMOVE_ADS) &&
+                        chain.getArg(1) == "cancel_recommend_switch") false else chain.proceed()
                 })
+                method("cancel", 1, methods[1], XposedInterface.Hooker { chain ->
+                    if (InstallerCleanupSettings.active(InstallerCleanupSettings.APP_REMOVE_ADS) &&
+                        chain.getArg(1) == "show_cancel_recommend_switch") "0" else chain.proceed()
+                })
+            } else {
+                methods.take(2).forEachIndexed { index, target ->
+                    method("cancel", index, target, XposedInterface.Hooker { chain ->
+                        if (InstallerCleanupSettings.active(InstallerCleanupSettings.APP_REMOVE_ADS)) false else chain.proceed()
+                    })
+                }
             }
         }
         install("risk-ad", 1) { methods ->
